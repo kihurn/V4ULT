@@ -233,8 +233,10 @@ class Store:
         """Match by filename; a note at exactly the linked path wins over its namesakes."""
         stem = target.rsplit("/", 1)[-1].casefold().removesuffix(".md")
         rows = self._query(
-            "SELECT path FROM notes WHERE stem = ? ORDER BY path = ? DESC, path LIMIT 1",
-            (stem, target.removesuffix(".md") + ".md"),
+            # shortcut: lower() folds ASCII only, so a non-ASCII folder must match case.
+            "SELECT path FROM notes WHERE stem = ? "
+            "ORDER BY lower(path) = lower(?) DESC, path LIMIT 1",
+            (stem, target.lower().removesuffix(".md") + ".md"),
         )
         return rows[0][0] if rows else None
 

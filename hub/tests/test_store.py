@@ -247,3 +247,11 @@ def test_resolve_link_prefers_exact_path(store):
         assert store.resolve_link(target) == "People/Dad.md"
     for target in ("Dad", "Elsewhere/Dad"):
         assert store.resolve_link(target) == "A/Dad.md"
+
+
+def test_resolve_link_path_case_insensitive(store):
+    add(store, "A/Dad.md", "x")
+    add(store, "People/Dad.md", "x")
+    for target in ("people/dad", "PEOPLE/DAD.MD", "People/dad.md"):
+        assert store.resolve_link(target) == "People/Dad.md"
+    assert store.resolve_link("dad") == "A/Dad.md"
