@@ -258,7 +258,11 @@ class Store:
         until: str | None,
         limit: int,
     ) -> list[NoteMeta]:
-        """Newest ``updated`` first. ``since``/``until`` are inclusive ISO dates."""
+        """Newest effective date first: ``updated``, else the file's mtime (UTC date).
+
+        ``since``/``until`` are inclusive; only their date part counts.
+        """
+        effective = "COALESCE(substr(updated, 1, 10), date(mtime, 'unixepoch'))"
         where: list[str] = []
         params: list = []
         if folder:
@@ -267,8 +271,8 @@ class Store:
             params += values
         for clause, value in (
             ("type = ?", type),
-            ("substr(updated, 1, 10) >= ?", since),
-            ("substr(updated, 1, 10) <= ?", until),
+            (f"{effective} >= substr(?, 1, 10)", since),
+            (f"{effective} <= substr(?, 1, 10)", until),
         ):
             if value is not None:
                 where.append(clause)
@@ -276,7 +280,7 @@ class Store:
         sql = "SELECT path, title, type, created, updated FROM notes"
         if where:
             sql += " WHERE " + " AND ".join(where)
-        sql += " ORDER BY updated DESC, path LIMIT ?"
+        sql += f" ORDER BY {effective} DESC, path LIMIT ?"
         return [NoteMeta(*row) for row in self._query(sql, [*params, limit])]
 
     def note_mtimes(self) -> dict[str, float]:

@@ -153,7 +153,8 @@ def test_list_notes_filters_and_order(store):
     assert listed(folder="Lists") == [new, old]
     assert listed(type="task") == [mid]
     assert listed(since="2026-06-01") == [new, mid]
-    assert listed(until="2026-11-29") == [new, mid, old]
+    # Hand.md has no usable date, so its mtime (1970) counts.
+    assert listed(until="2026-11-29") == [new, mid, old, hand]
     assert listed(since="2026-01-05", until="2026-01-05") == [old]
     assert listed(limit=1) == [new]
     assert store.list_notes("Lists", None, None, None, 10) == [
@@ -190,3 +191,31 @@ def test_vec_dim_follows_table_without_upsert(tmp_path):
     back = Store(db, EMB.dim, EMB.name)
     add(back, "a.md", "apple")
     assert paths(back, back.vec_candidates(vec("apple"), 5, None)) == ["a.md"]
+
+
+def test_list_notes_since_with_time_component(store):
+    add(store, "a.md", "---\nupdated: 2026-06-01T08:00:00\n---\nx")
+
+    def listed(since=None, until=None):
+        return [n.path for n in store.list_notes(None, None, since, until, 10)]
+
+    assert listed(since="2026-06-01T23:00:00") == ["a.md"]
+    assert listed(until="2026-06-01T00:00:00") == ["a.md"]
+    assert listed(since="2026-06-02T00:00:00") == []
+    assert listed(until="2026-05-31T23:59:59") == []
+
+
+def test_list_notes_without_updated_uses_mtime(store):
+    noon_june_2 = 1780401600.0  # 2026-06-02T12:00:00Z
+    add(store, "b.md", "x", mtime=noon_june_2)
+    add(store, "c.md", "---\nupdated: 2026-06-03\n---\nx")
+    add(store, "d.md", "---\nupdated: 2026-06-01T23:00:00\n---\nx")
+    # Same effective date as b.md: the path decides, whatever the time of day says.
+    add(store, "a.md", "---\nupdated: 2026-06-02T01:00:00\n---\nx")
+
+    def listed(since=None, until=None):
+        return [n.path for n in store.list_notes(None, None, since, until, 10)]
+
+    assert listed() == ["c.md", "a.md", "b.md", "d.md"]
+    assert listed(since="2026-06-02", until="2026-06-02") == ["a.md", "b.md"]
+    assert store.list_notes(None, None, None, None, 10)[2].updated is None
