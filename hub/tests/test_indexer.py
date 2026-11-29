@@ -5,6 +5,7 @@ import pytest
 from v4ult_hub.config import HubSettings
 from v4ult_hub.embed import HashEmbedder
 from v4ult_hub.indexer import Indexer
+from v4ult_hub.notes import parse_note
 from v4ult_hub.store import Store
 
 
@@ -282,6 +283,34 @@ def test_failed_conflict_report_is_retried(settings):
     for _ in range(3):
         indexer.report_conflicts()
     assert seen == [rel, rel] and indexer.conflicts() == [rel]
+
+
+def test_changelog_is_not_indexed_but_its_conflicts_are_tracked(settings):
+    seen = []
+    indexer, store, _ = build(settings, on_conflict=seen.append)
+    write(settings, "Assistant/Changelog.md", "- every fact")
+    write(settings, "Notes/Changelog.md", "a user note")
+    conflict = "Assistant/Changelog.sync-conflict-20261130-1.md"
+    write(settings, conflict, "theirs")
+    indexer.sync()
+    indexer.index_path("Assistant/Changelog.md")
+    assert set(store.note_mtimes()) == {"Notes/Changelog.md"}
+    assert indexer.conflicts() == [conflict] and seen == [conflict]
+
+
+@pytest.mark.parametrize("scan", ["sync", "full_reindex"])
+def test_scan_drops_paths_that_are_now_ignored(settings, scan):
+    indexer, store, _ = build(settings)
+    write(settings, "keep.md", "keep")
+    indexer.sync()
+    for rel in ("Assistant/Changelog.md", ".stversions/old.md"):
+        write(settings, rel, "stale")
+        note = parse_note(rel, "stale")
+        mtime = (settings.vault_path / rel).stat().st_mtime
+        store.upsert_note(note, mtime, HashEmbedder().embed(["stale"]))
+    getattr(indexer, scan)()
+    assert set(store.note_mtimes()) == {"keep.md"}
+    assert indexer.last_external_change("Assistant/Changelog.md") is None
 
 
 def test_conflict_tracked_and_logged(settings):

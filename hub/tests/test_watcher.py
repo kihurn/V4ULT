@@ -36,6 +36,7 @@ from v4ult_hub.watcher import Debouncer, VaultEventHandler, is_ignored, run_watc
         ".stversions/x~20261129-120000.md",
         "a/.stversions/deep/x.md",
         ".stversions/x.sync-conflict-1.md",
+        "Assistant/Changelog.md",
     ],
 )
 def test_ignored(path):
@@ -44,6 +45,11 @@ def test_ignored(path):
 
 def test_not_ignored():
     assert not is_ignored("Assistant/Profile.md")
+
+
+@pytest.mark.parametrize("path", ["Notes/Changelog.md", "Changelog.md", "x/Assistant/Changelog.md"])
+def test_only_the_hub_changelog_is_ignored(path):
+    assert not is_ignored(path)
 
 
 def test_debounce_waits_2s():

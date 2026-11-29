@@ -1,0 +1,331 @@
+"""Every write the hub makes to the vault goes through here.
+
+The vault belongs to the human: nothing here may lose or half-write their text.
+"""
+
+import ctypes
+import errno
+import hashlib
+import logging
+import os
+import re
+import stat
+import sys
+import tempfile
+import threading
+import unicodedata
+from collections.abc import Callable
+from datetime import date, datetime
+from pathlib import Path
+
+from v4ult_hub.indexer import Indexer, is_ignored
+
+log = logging.getLogger(__name__)
+
+CHANGELOG = "Assistant/Changelog.md"
+
+_UNSAFE = re.compile(r'[/\\:*?"<>|\x00-\x1f\x7f]')
+_NAME_CHARS = 100
+_NAME_BYTES = 240  # Linux allows 255 per filename, ".md" included
+# Windows reserves these names, with or without an extension; Syncthing could not
+# deliver such a note to the desktop.
+_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {
+    f"{port}{digit}" for port in ("COM", "LPT") for digit in "0123456789\u00b9\u00b2\u00b3"
+}
+_REPLACE_LOCK = threading.Lock()  # between hub threads: hash check and replace are one step
+_CHANGELOG_LOCK = threading.Lock()
+
+# Filesystems without hard links answer link() with one of these.
+_NO_LINK = {errno.EPERM, errno.EOPNOTSUPP, errno.ENOSYS, errno.EXDEV, errno.EINVAL}
+_NO_EXCHANGE = {errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP}
+_AT_FDCWD = -100
+_RENAME_EXCHANGE = 2
+_renameat2 = (
+    getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+    if sys.platform == "linux"
+    else None
+)
+if _renameat2:
+    _renameat2.argtypes = [
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_uint,
+    ]
+
+_SEEDS = {
+    "Assistant/Profile.md": "---\ntype: profile\nupdated: {today}\nsources: []\n---\n# Profile\n",
+    "Assistant/Lexicon.md": "# Lexicon\n\n| term | respelling | stt_hint |\n| --- | --- | --- |\n",
+    CHANGELOG: "# Changelog\n",
+}
+
+
+def sanitize_name(name: str) -> str:
+    """A safe filename stem for ``name``; ``ValueError`` if nothing usable is left."""
+    name = unicodedata.normalize("NFC", name)
+    cleaned = _cap(_UNSAFE.sub("-", name).strip(". "))
+    first, dot, rest = cleaned.partition(".")
+    if first.rstrip(" ").upper() in _RESERVED:
+        cleaned = _cap(f"{first.rstrip(' ')}_{dot}{rest}")
+    if not cleaned or is_ignored(f"{cleaned}.md"):
+        raise ValueError(f"unusable name: {name!r}")
+    return cleaned
+
+
+def _cap(name: str) -> str:
+    name = name[:_NAME_CHARS]
+    while len(name.encode()) > _NAME_BYTES:
+        name = name[:-1]
+    return name.strip(". ")
+
+
+def safe_join(vault: Path, folder: str, name: str) -> Path:
+    """``vault/folder/name``, or ``ValueError`` if it resolves outside ``vault/folder``."""
+    path = vault / folder / name
+    base = (vault / folder).resolve()
+    resolved = path.resolve()
+    if (
+        not base.is_relative_to(vault.resolve())
+        or resolved == base
+        or not resolved.is_relative_to(base)
+    ):
+        raise ValueError(f"path escapes its folder: {folder!r} / {name!r}")
+    return path
+
+
+def read_file(path: Path) -> tuple[str | None, str | None]:
+    """Text and content hash from one read; ``(None, None)`` if there is no file.
+
+    Strict UTF-8: rewriting a file decoded with replacements would corrupt it.
+    """
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        return None, None
+    return data.decode("utf-8"), hashlib.sha256(data).hexdigest()
+
+
+def _content_hash(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except FileNotFoundError:
+        return None
+
+
+def is_human_recent(
+    path: Path, indexer: Indexer, now: float, grace_s: float, *, vault: Path
+) -> bool:
+    """Did someone other than the hub change ``path`` within the grace period?"""
+    rel = path.relative_to(vault).as_posix()
+    # Syncthing keeps the sender's mtime, so the arrival time counts as well.
+    arrived = indexer.last_external_change(rel)
+    if arrived is not None and now - arrived < grace_s:
+        return True
+    try:
+        mtime = path.stat().st_mtime
+    except FileNotFoundError:
+        return False
+    # abs: a bad clock on the desktop must not defer a file until that time comes.
+    return abs(now - mtime) < grace_s and not indexer.is_own_write(rel, mtime)
+
+
+def atomic_write(
+    path: Path, text: str, expected_hash: str | None, indexer: Indexer, *, vault: Path
+) -> bool:
+    """Replace ``path`` with ``text`` if it still hashes to ``expected_hash``.
+
+    ``None`` expects no file. Returns False, writing nothing, if the file differs.
+    """
+    rel = path.relative_to(vault).as_posix()
+    data = text.encode("utf-8")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Not ".md", so the watcher ignores it; not a Syncthing prefix, which means "not ours".
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=".v4ult-", suffix=".tmp")
+    ours = os.fstat(fd).st_ino
+    try:
+        with os.fdopen(fd, "wb") as file:
+            file.write(data)
+            file.flush()
+            try:
+                mode = stat.S_IMODE(path.stat().st_mode)
+            except FileNotFoundError:
+                mode = 0o644
+            os.chmod(temp, mode)  # mkstemp makes files private
+            os.fsync(file.fileno())
+            # A rename or link keeps this mtime. Statting the target afterwards could
+            # pick up a human's newer write and claim it as ours.
+            mtime = os.fstat(file.fileno()).st_mtime
+        with _REPLACE_LOCK:
+            if _content_hash(path) != expected_hash:
+                return False
+            indexer.mark_own_write(rel, mtime)  # before the watcher can see the change
+            if expected_hash is None:
+                written = _create(temp, path, data, indexer, rel)
+            else:
+                written = _overwrite(temp, path, expected_hash)
+        if not written:
+            return False
+    finally:
+        _discard(temp, ours)
+    # The write has happened: a failure from here on must not report it as undone.
+    try:
+        sync_dir(path.parent)
+        indexer.index_path(rel)
+    except Exception:
+        log.exception("wrote %s but could not finish up; the watcher will index it", rel)
+    return True
+
+
+def _create(temp: str, path: Path, data: bytes, indexer: Indexer, rel: str) -> bool:
+    """Put a new file at ``path``; False if one has appeared there. Never overwrites."""
+    try:
+        os.link(temp, path)  # unlike a rename, fails if the target exists
+        return True
+    except FileExistsError:
+        return False
+    except OSError as error:
+        if error.errno not in _NO_LINK:
+            raise
+    try:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+        fd = os.open(path, flags, 0o644)
+    except FileExistsError:
+        return False
+    created = os.fstat(fd).st_ino
+    try:
+        with os.fdopen(fd, "wb") as file:
+            file.write(data)
+            file.flush()
+            os.fsync(file.fileno())
+            indexer.mark_own_write(rel, os.fstat(file.fileno()).st_mtime)
+    except BaseException:
+        _discard(path, created)  # half a note is worse than none
+        raise
+    return True
+
+
+def _overwrite(temp: str, path: Path, expected_hash: str) -> bool:
+    """Move ``temp`` over ``path`` without destroying a version nobody has read."""
+    try:
+        swapped = _exchange(temp, path)
+    except FileNotFoundError:
+        return False
+    if not swapped:
+        # shortcut: without renameat2 a change between the hash check and here is lost;
+        # only Linux closes that window.
+        os.replace(temp, path)
+        return True
+    # ``temp`` now holds whatever was at ``path``: check it before throwing it away.
+    try:
+        unchanged = _content_hash(Path(temp)) == expected_hash
+    except BaseException:
+        _swap_back(temp, path)
+        raise
+    if not unchanged:
+        _swap_back(temp, path)
+        return False
+    try:
+        os.unlink(temp)
+    except OSError:
+        log.exception("wrote %s but could not remove %s", path, temp)
+    return True
+
+
+def _exchange(first: str, second: Path) -> bool:
+    """Atomically swap two files. False if this system cannot."""
+    if _renameat2 is None:
+        return False
+    if not _renameat2(
+        _AT_FDCWD, os.fsencode(first), _AT_FDCWD, os.fsencode(second), _RENAME_EXCHANGE
+    ):
+        return True
+    code = ctypes.get_errno()
+    if code in _NO_EXCHANGE:
+        return False
+    raise OSError(code, os.strerror(code), str(second))
+
+
+def _swap_back(temp: str, path: Path) -> None:
+    try:
+        if _exchange(temp, path):
+            return
+    except OSError:
+        log.exception("could not swap %s back", path)
+    # Someone's text is stuck under a hidden name: show it to them as a sync conflict.
+    kept = path.with_name(f"{path.stem}.sync-conflict-{Path(temp).stem.lstrip('.')}.md")
+    log.error("the previous content of %s is kept in %s", path, kept)
+    os.rename(temp, kept)
+
+
+def _discard(path: str | Path, inode: int) -> None:
+    """Remove ``path`` only if it is still the file we made."""
+    try:
+        if os.lstat(path).st_ino == inode:
+            os.unlink(path)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        log.exception("could not remove %s", path)
+
+
+def sync_dir(directory: Path) -> None:
+    if os.name != "posix":
+        return
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def append_changelog(
+    vault: Path,
+    op: str,
+    target: str,
+    text: str,
+    source: str,
+    clock: Callable[[], float],
+    *,
+    indexer: Indexer | None = None,
+) -> None:
+    op, target, text, source = (" ".join(value.split()) for value in (op, target, text, source))
+    _append(vault, f"{op} {target}: {text} (source: {source})", clock, indexer)
+
+
+def append_conflict_line(
+    vault: Path, path: str, clock: Callable[[], float], *, indexer: Indexer | None = None
+) -> None:
+    """Raises on failure, so the conflict is reported again."""
+    _append(vault, f"conflict {' '.join(path.splitlines())}", clock, indexer)
+
+
+def _append(vault: Path, entry: str, clock: Callable[[], float], indexer: Indexer | None) -> None:
+    """Append-only, and never deferred: a log line cannot overwrite anyone's text."""
+    path = vault / CHANGELOG
+    stamp = datetime.fromtimestamp(clock()).astimezone().isoformat(timespec="seconds")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _CHANGELOG_LOCK, open(path, "a+b") as file:
+        if file.seek(0, os.SEEK_END) == 0:
+            file.write(_SEEDS[CHANGELOG].encode())
+        else:
+            file.seek(-1, os.SEEK_END)
+            if file.read(1) != b"\n":
+                file.write(b"\n")
+        file.write(f"- {stamp} {entry}\n".encode(errors="replace"))
+        file.flush()
+        os.fsync(file.fileno())
+        if indexer:
+            indexer.mark_own_write(CHANGELOG, os.fstat(file.fileno()).st_mtime)
+
+
+def seed_vault(vault: Path) -> None:
+    """Create the files the hub expects, leaving existing ones untouched."""
+    for rel, template in _SEEDS.items():
+        path = vault / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with open(path, "xb") as file:
+                file.write(template.format(today=date.today().isoformat()).encode())
+        except FileExistsError:
+            pass

@@ -18,11 +18,14 @@ log = logging.getLogger(__name__)
 
 _HIDDEN_DIRS = {".obsidian", ".trash", ".stversions"}
 _IGNORED = (".syncthing.*", "~syncthing~*", "*.sync-conflict-*", *_HIDDEN_DIRS)
+# Appended on every fact, it would repeat them all in search. Exact path: users may
+# have their own notes called Changelog, and its sync conflicts are still tracked.
+_IGNORED_PATHS = {"Assistant/Changelog.md"}
 _OWN_KEPT_S = 60.0  # far past the grace, after which a mark cannot matter
 
 
 def is_ignored(rel_path: str) -> bool:
-    if not rel_path.lower().endswith(".md"):
+    if not rel_path.lower().endswith(".md") or rel_path in _IGNORED_PATHS:
         return True
     return any(fnmatchcase(part, p) for part in rel_path.split("/") for p in _IGNORED)
 
@@ -115,6 +118,9 @@ class Indexer:
         for rel in indexed.keys() - on_disk.keys():
             self._try(self.record_change, rel)
             self._try(self.index_path, rel)
+        for rel in indexed.keys() & on_disk.keys():
+            if is_ignored(rel):  # indexed before it was ignored
+                self._try(self.index_path, rel)
         found = {rel for rel in on_disk if is_conflict(rel)}
         for rel in sorted(found.union(self.conflicts())):
             self._try(self.refresh_conflict, rel)
