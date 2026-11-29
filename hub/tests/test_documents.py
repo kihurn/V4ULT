@@ -668,3 +668,74 @@ def test_soft_delete_uses_a_no_replace_rename(env, monkeypatch):
     assert env.docs.delete(GROCERIES, "otto").status == "applied"
     assert calls == [(True, 1, False), (False, 1, True)]
     assert read(env, f".trash/{GROCERIES}") == "older\n"
+
+
+def refused_delete(env, caplog):
+    env.now[0] += 10
+    assert env.memory.retry_deferred() == 0
+    assert queued(env) == [] and "note changed since the delete was requested" in caplog.text
+    assert [p for p in (env.vault / ".trash").rglob("*") if p.is_file()] == []
+    assert not [line for line in changelog(env) if " delete " in line]
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_deferred_delete_skips_if_note_changed(env, caplog, restart):
+    path = put(env, GROCERIES, "# Groceries\n", age=1)
+    assert env.docs.delete(GROCERIES, "otto").status == "deferred"
+    path.write_text("# Groceries\nstill typing\n")
+    os.utime(path, (env.now[0] - 1,) * 2)
+    if restart:
+        env.start()
+    refused_delete(env, caplog)
+    assert path.read_text() == "# Groceries\nstill typing\n"
+
+
+def test_delete_of_a_file_changed_meanwhile_stays_undone(env, monkeypatch, caplog):
+    path = put(env, GROCERIES, "old\n")
+    real = vaultio.is_human_recent
+
+    def edit_meanwhile(*args, **kwargs):
+        result = real(*args, **kwargs)
+        path.write_bytes(b"typed just now\n")
+        return result
+
+    monkeypatch.setattr(vaultio, "is_human_recent", edit_meanwhile)
+    assert env.docs.delete(GROCERIES, "otto").status == "deferred"
+    monkeypatch.undo()
+    refused_delete(env, caplog)
+    assert path.read_bytes() == b"typed just now\n"
+
+
+def test_deferred_delete_of_an_unchanged_note_applies_after_restart(env):
+    put(env, GROCERIES, "# Groceries\n", age=1)
+    env.docs.delete(GROCERIES, "otto")
+    env.start()
+    env.now[0] += 10
+    assert env.memory.retry_deferred() == 1
+    assert read(env, f".trash/{GROCERIES}") == "# Groceries\n"
+
+
+def test_delete_queued_behind_an_append_keeps_the_note(env, caplog):
+    put(env, GROCERIES, "# Groceries\n", age=1)
+    append(env, items=["milk"])
+    assert env.docs.delete(GROCERIES, "otto").status == "deferred"
+    env.now[0] += 10
+    assert env.memory.retry_deferred() == 1  # the append
+    env.now[0] += 10
+    env.memory.retry_deferred()
+    assert items(env) == [("milk", False)] and queued(env) == []
+    assert "note changed since the delete was requested" in caplog.text
+
+
+@pytest.mark.parametrize("appears", ["the queued create", "a human file"])
+def test_delete_of_a_note_not_yet_there_never_trashes_it(env, caplog, appears):
+    env.indexer.record_change(GROCERIES)
+    assert create(env).status == "deferred"
+    assert env.docs.delete(GROCERIES, "otto").status == "deferred"
+    if appears == "a human file":
+        put(env, GROCERIES, "human\n")
+    for _ in range(2):
+        env.now[0] += 10
+        env.memory.retry_deferred()
+    assert (env.vault / GROCERIES).is_file() and queued(env) == []
+    assert "note changed since the delete was requested" in caplog.text
