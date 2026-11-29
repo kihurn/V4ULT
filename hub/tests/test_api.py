@@ -80,7 +80,15 @@ def test_routes_match_contract(env):
         for method in route.methods
     }
     assert served == set(ENDPOINTS.values())
-    assert len(env.app.routes) == len(ENDPOINTS)  # no docs or schema routes either
+    # Only /v1/ is Kira's contract. Other routes, such as the hub's own /vault/v1,
+    # are excluded here and checked in test_vault_api.py. Every route class counts.
+    contract = {
+        f"{method} {route.path.replace(':path}', '}')}"
+        for route in env.app.routes
+        if getattr(route, "path", "").startswith("/v1/")
+        for method in route.methods
+    }
+    assert contract == set(ENDPOINTS.values())
 
 
 def test_health_no_auth(env):

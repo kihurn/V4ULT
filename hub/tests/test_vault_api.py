@@ -57,6 +57,11 @@ def client(env):
     return env.client()
 
 
+@pytest.mark.parametrize("url", ["/docs", "/redoc", "/openapi.json"])
+def test_no_docs_or_schema_routes(client, url):
+    assert client.get(url).status_code == 404
+
+
 def new(title="Groceries", folder="Lists", **changes):
     return {"folder": folder, "title": title, "body": "- [ ] milk", "source": "otto/1"} | changes
 
