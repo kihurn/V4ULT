@@ -1,0 +1,91 @@
+"""Hybrid search: keyword and vector candidates fused by reciprocal rank."""
+
+import time
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
+
+from va_contracts.hub import SearchHit, SearchRequest, SearchResponse
+
+from v4ult_hub.embed import Embedder
+from v4ult_hub.store import Store, StoredChunk
+
+_CANDIDATES = 30
+_LINK_WEIGHT = 0.5
+
+
+@dataclass
+class Hit:
+    note_path: str
+    heading: str
+    text: str
+    score: float
+    frontmatter: dict
+    via_link: bool = False
+
+
+def rrf(rankings: list[list[int]], k: int = 60) -> list[tuple[int, float]]:
+    """``(id, fused score)`` pairs, best first."""
+    scores: dict[int, float] = {}
+    for ranking in rankings:
+        for rank, item in enumerate(ranking, 1):
+            scores[item] = scores.get(item, 0.0) + 1 / (k + rank)
+    return sorted(scores.items(), key=lambda pair: pair[1], reverse=True)
+
+
+def _hit(chunk: StoredChunk, score: float, via_link: bool = False) -> Hit:
+    return Hit(chunk.note_path, chunk.heading_path, chunk.text, score, chunk.frontmatter, via_link)
+
+
+def search_core(
+    store: Store,
+    embedder: Embedder,
+    query: str,
+    k: int,
+    types: list[str] | None,
+    folder: str | None,
+    expand_links: bool,
+    clock: Callable[[], float] = time.perf_counter,
+) -> tuple[list[Hit], float]:
+    """The top ``k`` hits and the time taken in milliseconds.
+
+    ``expand_links`` appends the first chunk of each note the hits link to, whatever its
+    type or folder, up to ``2 * k`` hits in total.
+    """
+    start = clock()
+    [vector] = embedder.embed([query])
+    fused = rrf(
+        [
+            store.fts_candidates(query, _CANDIDATES, types, folder),
+            store.vec_candidates(vector, _CANDIDATES, types, folder),
+        ]
+    )[:k]
+    scores = dict(fused)
+    chunks = store.get_chunks(list(scores))
+    hits = [_hit(chunk, scores[chunk.id]) for chunk in chunks]
+    if expand_links:
+        seen = set(scores)
+        # Parents are best first, so a note linked twice gets the higher score.
+        for parent in chunks:
+            for target in parent.links:
+                if len(hits) >= 2 * k:
+                    break
+                path = store.resolve_link(target)
+                linked = store.first_chunk(path) if path else None
+                if linked and linked.id not in seen:
+                    seen.add(linked.id)
+                    hits.append(_hit(linked, scores[parent.id] * _LINK_WEIGHT, via_link=True))
+    return hits, (clock() - start) * 1000
+
+
+def search(
+    store: Store,
+    embedder: Embedder,
+    req: SearchRequest,
+    clock: Callable[[], float] = time.perf_counter,
+) -> SearchResponse:
+    """``search_core`` behind Kira's contract."""
+    types = None if req.types is None else [t.value for t in req.types]
+    hits, took_ms = search_core(
+        store, embedder, req.query, req.k, types, None, req.expand_links, clock
+    )
+    return SearchResponse(hits=[SearchHit(**asdict(hit)) for hit in hits], took_ms=took_ms)
