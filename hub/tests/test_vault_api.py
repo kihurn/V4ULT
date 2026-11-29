@@ -4,13 +4,13 @@ import time
 
 import pytest
 from fastapi.testclient import TestClient
+from served_routes import served_routes
 
 from v4ult_hub.api import create_app
 from v4ult_hub.config import HubSettings
 from v4ult_hub.core import HubCore
 from v4ult_hub.embed import HashEmbedder
 from v4ult_hub.notes import parse_note
-from v4ult_hub.vault_api import router as vault_router
 from v4ult_hub.vault_models import DocumentList, DocumentResponse, WriteResult
 
 TOKEN = "test-token"
@@ -83,7 +83,7 @@ def path_calls(client, path):
 
 
 def test_routes_are_exactly_the_spec(env):
-    served = [(m, r.path) for r in vault_router(env.core).routes for m in r.methods]
+    served = [r for r in served_routes(env.app.routes) if r[1].startswith("/vault")]
     assert sorted(served) == sorted(SPEC_ROUTES)
 
 
@@ -297,3 +297,43 @@ def test_unexpected_error_is_not_500(env, client, caplog):
 def test_surrogate_400(env, client, url, body):
     res = client.post(url, content=json.dumps(body), headers={"content-type": "application/json"})
     assert res.status_code == 400 and "surrogate" in res.json()["detail"]
+
+
+@pytest.mark.parametrize("invisible", ["\u200b", "\u200d", "\u202e", "\ufeff", "\u00ad"])
+def test_invisible_characters_make_no_lookalike_folder(env, client, invisible):
+    for folder in (f"Assistant{invisible}", f"{invisible}assistant/Memory"):
+        res = client.post(DOCS, json=new(title="x", folder=folder))
+        assert res.status_code == 403, folder
+    assert create(client, title=f"Gro{invisible}ceries", folder=f"Li{invisible}sts").path == (
+        GROCERIES
+    )
+    assert {p.name for p in env.vault.iterdir()} == {"Assistant", "Lists"}
+
+
+@pytest.mark.parametrize("bad", ["%ED%A0%80", "%FF", "a%0Ab", "a%00", "a%7F", "a%C2%85"])
+def test_bad_query_source_400(env, client, bad):
+    create(client)
+    env.now += 60
+    res = client.delete(f"{DOCS}/{GROCERIES}?source={MARKER}{bad}")
+    assert res.status_code == 400
+    assert MARKER not in res.text and "\ufffd" not in res.text
+    assert (env.vault / GROCERIES).is_file()
+
+
+@pytest.mark.parametrize("bad", ["\ufffd", "\n", "\t", "\x00", "\x9f"])
+def test_bad_body_source_400(env, client, bad):
+    create(client)
+    env.now += 60
+    before = (env.vault / GROCERIES).read_bytes()
+    source = MARKER + bad
+    calls = [
+        client.post(DOCS, json=new(title="Other", source=source)),
+        client.post(f"{DOCS}/{GROCERIES}/append", json={"items": ["x"], "source": source}),
+        client.post(
+            f"{DOCS}/{GROCERIES}/check", json={"item": "milk", "done": True, "source": source}
+        ),
+    ]
+    for res in calls:
+        assert res.status_code == 400 and MARKER not in res.text
+    assert (env.vault / GROCERIES).read_bytes() == before
+    assert not (env.vault / "Lists/Other.md").exists()

@@ -7,6 +7,7 @@ import errno
 import logging
 import time
 import traceback
+import unicodedata
 from dataclasses import asdict
 
 from fastapi import APIRouter, Request
@@ -46,6 +47,12 @@ def _classify(error: Exception) -> tuple[int, str]:
     if isinstance(error, OSError) and error.errno == errno.ENAMETOOLONG:
         return 404, "no such note"
     return 503, "the hub could not complete the request"
+
+
+def _check_source(source: str) -> None:
+    """``source`` goes into the note and the Changelog. U+FFFD marks bytes that were not UTF-8."""
+    if any(char == "\ufffd" or unicodedata.category(char) == "Cc" for char in source):
+        raise ValueError("source holds a control or replacement character")
 
 
 class _Route(APIRoute):
@@ -116,18 +123,22 @@ def router(core: HubCore) -> APIRouter:
 
     @api.post("/documents", status_code=201)
     def create(req: DocumentCreate) -> WriteResult:
+        _check_source(req.source)
         return core.documents.create(req)
 
     @api.post("/documents/{path:path}/append")
     def append(path: str, req: DocumentAppend) -> WriteResult:
+        _check_source(req.source)
         return core.documents.append(validate_note_path(path), req)
 
     @api.post("/documents/{path:path}/check")
     def check(path: str, req: DocumentCheck) -> WriteResult:
+        _check_source(req.source)
         return core.documents.check(validate_note_path(path), req)
 
     @api.delete("/documents/{path:path}")
     def delete(path: str, source: str) -> WriteResult:
+        _check_source(source)
         return core.documents.delete(validate_note_path(path), source)
 
     return api

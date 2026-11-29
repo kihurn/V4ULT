@@ -90,6 +90,26 @@ def test_sanitize_name_refuses(raw):
         vaultio.sanitize_name(raw)
 
 
+@pytest.mark.parametrize(
+    ("raw", "clean"),
+    [
+        ("Assi\u200bstant", "Assistant"),
+        ("\u202eMom\u2066\ufeff", "Mom"),
+        ("e\u200d\u0301", "\u00e9"),
+        ("C\u200bON", "CON_"),
+        ("a .\u200b", "a"),
+    ],
+)
+def test_sanitize_name_drops_format_characters(raw, clean):
+    assert vaultio.sanitize_name(raw) == clean
+
+
+@pytest.mark.parametrize("raw", ["\u200b", ".\u200e.", "\u00ad "])
+def test_sanitize_name_refuses_only_format_characters(raw):
+    with pytest.raises(ValueError):
+        vaultio.sanitize_name(raw)
+
+
 def test_sanitize_name_fits_a_linux_filename():
     name = vaultio.sanitize_name("\U0001f600" * 100)
     assert len(f"{name}.md".encode()) <= 255

@@ -66,6 +66,9 @@ _SEEDS = {
 
 def sanitize_name(name: str) -> str:
     """A safe filename stem for ``name``; ``ValueError`` if nothing usable is left."""
+    # Invisible format characters (zero width, bidi) would make a look-alike of another
+    # name. Dropped before NFC, which they would otherwise block.
+    name = "".join(char for char in name if unicodedata.category(char) != "Cf")
     name = unicodedata.normalize("NFC", name)
     cleaned = _cap(_UNSAFE.sub("-", name).strip(". "))
     first, dot, rest = cleaned.partition(".")

@@ -6,6 +6,7 @@ import time
 import pytest
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
+from served_routes import served_routes
 from va_contracts.hub import (
     ENDPOINTS,
     HealthResponse,
@@ -74,21 +75,16 @@ def session(session_id="s-1", **changes):
 
 def test_routes_match_contract(env):
     served = {
-        f"{method} {route.path.replace(':path}', '}')}"
-        for route in env.app.routes
-        if isinstance(route, APIRoute)
-        for method in route.methods
+        f"{method} {path.replace(':path}', '}')}"
+        for method, path in served_routes(env.app.routes)
+        # Only /v1/ is Kira's contract; the hub's own /vault/v1 is in test_vault_api.py.
+        if path.startswith("/v1/")
     }
     assert served == set(ENDPOINTS.values())
-    # Only /v1/ is Kira's contract. Other routes, such as the hub's own /vault/v1,
-    # are excluded here and checked in test_vault_api.py. Every route class counts.
-    contract = {
-        f"{method} {route.path.replace(':path}', '}')}"
-        for route in env.app.routes
-        if getattr(route, "path", "").startswith("/v1/")
-        for method in route.methods
-    }
-    assert contract == set(ENDPOINTS.values())
+    # Nothing else at the top: contract routes and the one vault router, no docs or schema.
+    routers = [route for route in env.app.routes if not isinstance(route, APIRoute)]
+    assert [route.original_router.prefix for route in routers] == ["/vault/v1"]
+    assert all(r.path.startswith("/v1/") for r in env.app.routes if isinstance(r, APIRoute))
 
 
 def test_health_no_auth(env):
