@@ -1,0 +1,183 @@
+import threading
+
+import pytest
+
+from v4ult_hub.embed import HashEmbedder
+from v4ult_hub.notes import parse_note
+from v4ult_hub.store import NoteMeta, Store
+
+EMB = HashEmbedder()
+
+
+@pytest.fixture
+def store(tmp_path):
+    return Store(tmp_path / "data" / "index.sqlite", EMB.dim, EMB.name)
+
+
+def add(store, path, md, mtime=1.0):
+    note = parse_note(path, md)
+    store.upsert_note(note, mtime, EMB.embed([c.text for c in note.chunks]))
+
+
+def vec(text):
+    return EMB.embed([text])[0]
+
+
+def paths(store, ids):
+    return [c.note_path for c in store.get_chunks(ids)]
+
+
+def test_upsert_then_fts_finds(store):
+    add(store, "Inbox/home.md", "We live on Jalan Jasmin", mtime=5.0)
+    [chunk] = store.get_chunks(store.fts_candidates("Jalan Jasmin", 5, None))
+    assert (chunk.note_path, chunk.heading_path, chunk.type) == ("Inbox/home.md", "", None)
+    assert chunk.text == "We live on Jalan Jasmin" and chunk.frontmatter == {}
+    assert paths(store, store.vec_candidates(vec("Jalan Jasmin"), 5, None)) == ["Inbox/home.md"]
+    assert store.note_mtimes() == {"Inbox/home.md": 5.0}
+    assert store.count_notes() == 1
+    assert store.stored_embed_model() == EMB.name
+
+
+def test_upsert_replaces_old_chunks(store):
+    add(store, "a.md", "# One\napple\n# Two\nbanana\n")
+    add(store, "a.md", "cherry [[Mom]]", mtime=2.0)
+    assert store.fts_candidates("apple banana", 5, None) == []
+    [chunk] = store.get_chunks(store.vec_candidates(vec("apple"), 5, None))
+    assert chunk.text == "cherry [[Mom]]" and chunk.links == ["Mom"]
+    assert store.note_mtimes() == {"a.md": 2.0} and store.count_notes() == 1
+
+
+def test_failed_upsert_keeps_old_chunks(store):
+    add(store, "a.md", "apple")
+    with pytest.raises(ValueError):
+        store.upsert_note(parse_note("a.md", "banana"), 2.0, [])
+    assert paths(store, store.fts_candidates("apple", 5, None)) == ["a.md"]
+    assert paths(store, store.vec_candidates(vec("apple"), 5, None)) == ["a.md"]
+    assert store.note_mtimes() == {"a.md": 1.0}
+
+
+def test_delete_removes_from_fts_and_vec(store):
+    add(store, "a.md", "apple")
+    store.delete_note("a.md")
+    assert store.fts_candidates("apple", 5, None) == []
+    assert store.vec_candidates(vec("apple"), 5, None) == []
+    assert store.count_notes() == 0 and store.first_chunk("a.md") is None
+    # The freed chunk id is reused: stale FTS rows would resurface here.
+    add(store, "b.md", "banana")
+    assert store.fts_candidates("apple", 5, None) == []
+    assert paths(store, store.fts_candidates("banana", 5, None)) == ["b.md"]
+    store.delete_note("missing.md")
+
+
+def test_type_filter(store):
+    for i in range(10):
+        add(store, f"n{i}.md", "mom trip japan")
+    add(store, "p.md", "---\ntype: person\n---\nramen recipe")
+    assert paths(store, store.fts_candidates("mom ramen", 3, ["person"])) == ["p.md"]
+    # p.md is the farthest vector: filtering after the KNN cut would lose it.
+    assert paths(store, store.vec_candidates(vec("mom trip japan"), 3, ["person"])) == ["p.md"]
+    assert store.fts_candidates("mom", 3, []) == []
+
+
+def test_folder_filter(store):
+    for i in range(10):
+        add(store, f"Notes2/n{i}.md", "milk eggs")
+    add(store, "notes/lower.md", "milk eggs")
+    add(store, "Notes/sub/deep.md", "---\ntype: list\n---\nbread")
+    found = ["Notes/sub/deep.md"]
+    for folder in ("Notes", "Notes/"):
+        assert paths(store, store.fts_candidates("milk bread", 3, None, folder)) == found
+        assert paths(store, store.vec_candidates(vec("milk eggs"), 3, None, folder)) == found
+    assert paths(store, store.vec_candidates(vec("milk"), 3, ["list"], "Notes")) == found
+    assert store.vec_candidates(vec("milk"), 3, ["task"], "Notes") == []
+    assert store.fts_candidates("milk", 3, None, "Note_") == []
+
+
+def test_resolve_link_case_insensitive(store):
+    add(store, "B/Mom.md", "x")
+    add(store, "A/Mom.md", "x")
+    add(store, "Japan Trip.md", "x")
+    assert store.resolve_link("japan trip") == "Japan Trip.md"
+    assert store.resolve_link("MOM") == "A/Mom.md"
+    assert store.resolve_link("Dad") is None
+
+
+def test_fts_query_with_special_chars_does_not_raise(store):
+    add(store, "a.md", "mom's trip in 2026")
+    assert paths(store, store.fts_candidates('mom\'s "trip" -2026:', 5, None)) == ["a.md"]
+    for query in ("", '"-:*', "NEAR( AND OR", "a\x00b"):
+        store.fts_candidates(query, 5, None)
+
+
+def test_get_chunks_keeps_order_and_first_chunk(store):
+    add(store, "a.md", "intro\n# H\nbody")
+    first = store.first_chunk("a.md")
+    ids = store.fts_candidates("intro body", 5, None)
+    assert len(ids) == 2
+    assert [c.id for c in store.get_chunks(ids[::-1] + [999])] == ids[::-1]
+    assert first.text == "intro" and store.get_chunks([]) == []
+
+
+def test_frontmatter_with_dates_is_json_safe(store):
+    add(store, "a.md", "---\ndue: 2026-12-01\n2026: x\n2026-01-02: [2026-01-03]\n---\nbody")
+    assert store.first_chunk("a.md").frontmatter == {
+        "due": "2026-12-01",
+        "2026": "x",
+        "2026-01-02": ["2026-01-03"],
+    }
+
+
+def test_resolve_entity_case_and_alias(store):
+    folder = "Assistant/Memory/People"
+    add(store, f"{folder}/Mom.md", "---\naliases: [Mother, Straße]\n---\n# Mom")
+    add(store, f"{folder}/Mama.md", "---\naliases: [Mom]\n---\n# Mama")
+    add(store, "Notes/Dad.md", "x")
+    assert store.resolve_entity(folder, "mom") == f"{folder}/Mom.md"
+    assert store.resolve_entity(folder, "MOTHER") == f"{folder}/Mom.md"
+    assert store.resolve_entity(folder + "/", "STRASSE") == f"{folder}/Mom.md"
+    assert store.resolve_entity(folder, "Dad") is None
+    assert store.resolve_entity("Assistant/Memory", "Mom") is None
+
+
+def test_list_notes_filters_and_order(store):
+    add(store, "Lists/Old.md", "---\ntype: list\ncreated: 2026-01-01\nupdated: 2026-01-05\n---\nx")
+    add(store, "Lists/New.md", "---\ntype: list\nupdated: 2026-11-29T10:00:00\n---\n# Groceries")
+    add(store, "Tasks/Mid.md", "---\ntype: task\nupdated: '2026-06-01'\n---\nx")
+    add(store, "Notes/Hand.md", "---\nupdated: someday\n---\nx")
+
+    def listed(folder=None, type=None, since=None, until=None, limit=10):
+        return [n.path for n in store.list_notes(folder, type, since, until, limit)]
+
+    new, mid, old, hand = "Lists/New.md", "Tasks/Mid.md", "Lists/Old.md", "Notes/Hand.md"
+    assert listed() == [new, mid, old, hand]
+    assert listed(folder="Lists") == [new, old]
+    assert listed(type="task") == [mid]
+    assert listed(since="2026-06-01") == [new, mid]
+    assert listed(until="2026-11-29") == [new, mid, old]
+    assert listed(since="2026-01-05", until="2026-01-05") == [old]
+    assert listed(limit=1) == [new]
+    assert store.list_notes("Lists", None, None, None, 10) == [
+        NoteMeta(new, "Groceries", "list", None, "2026-11-29T10:00:00"),
+        NoteMeta(old, "Old", "list", "2026-01-01", "2026-01-05"),
+    ]
+
+
+def test_reopen_keeps_index_until_model_or_dim_changes(tmp_path):
+    db = tmp_path / "index.sqlite"
+    assert Store(db, EMB.dim, EMB.name).stored_embed_model() is None
+    add(Store(db, EMB.dim, EMB.name), "a.md", "apple")
+    assert Store(db, EMB.dim, EMB.name).count_notes() == 1
+
+    changed = Store(db, 8, "other")
+    assert changed.stored_embed_model() == EMB.name
+    assert changed.count_notes() == 0 and changed.fts_candidates("apple", 5, None) == []
+    changed.upsert_note(parse_note("a.md", "apple"), 1.0, [[1.0] * 8])
+    assert changed.stored_embed_model() == "other"
+    assert len(changed.vec_candidates([1.0] * 8, 5, None)) == 1
+
+
+def test_usable_from_other_thread(store):
+    thread = threading.Thread(target=add, args=(store, "a.md", "apple"))
+    thread.start()
+    thread.join()
+    assert store.count_notes() == 1
