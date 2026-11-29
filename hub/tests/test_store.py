@@ -181,3 +181,12 @@ def test_usable_from_other_thread(store):
     thread.start()
     thread.join()
     assert store.count_notes() == 1
+
+
+def test_vec_dim_follows_table_without_upsert(tmp_path):
+    db = tmp_path / "index.sqlite"
+    add(Store(db, EMB.dim, EMB.name), "a.md", "apple")
+    Store(db, 8, "other")
+    back = Store(db, EMB.dim, EMB.name)
+    add(back, "a.md", "apple")
+    assert paths(back, back.vec_candidates(vec("apple"), 5, None)) == ["a.md"]

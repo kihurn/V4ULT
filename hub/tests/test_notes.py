@@ -91,7 +91,7 @@ def test_crlf_note():
 
 
 def test_non_dict_frontmatter():
-    n = parse_note("a.md", "---\n- a\n- b\n---\nbody")
+    n = parse_note("a.md", "---\n- a\n---\nbody")
     assert n.frontmatter == {} and n.type is None
     assert [c.text for c in n.chunks] == ["body"]
 

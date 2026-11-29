@@ -112,6 +112,9 @@ class Store:
             CREATE VIRTUAL TABLE IF NOT EXISTS vec_chunks USING vec0(
                 embedding float[{int(self._dim)}]);
         """)
+        # "dim" must describe the table just created, even if nothing is ever upserted.
+        with self._db:
+            self._db.execute("INSERT OR REPLACE INTO meta VALUES ('dim', ?)", (str(self._dim),))
 
     def _meta(self, key: str) -> str | None:
         with self._lock:
@@ -152,9 +155,8 @@ class Store:
                     "INSERT INTO vec_chunks(rowid, embedding) VALUES (?,?)",
                     (chunk_id, sqlite_vec.serialize_float32(vector)),
                 )
-            self._db.executemany(
-                "INSERT OR REPLACE INTO meta VALUES (?,?)",
-                [("embed_model", self._embed_model), ("dim", str(self._dim))],
+            self._db.execute(
+                "INSERT OR REPLACE INTO meta VALUES ('embed_model', ?)", (self._embed_model,)
             )
 
     def delete_note(self, note_path: str) -> None:
