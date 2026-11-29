@@ -161,7 +161,7 @@ Exactly as Kira's M2 plan, Tasks 1–5:
 - Search: 30 candidates each from FTS and vector, fused with RRF `k=60`, top `k`. Optional type filter. Optional one-hop link expansion adds each linked note's first chunk with `via_link=True` and `score = parent_score * 0.5`, at most `2 * k` hits.
 - One search index covers the whole vault: memory, sessions and documents.
 
-**Watcher:** watchdog, 2.0 s debounce. Ignores `.syncthing.*`, `~syncthing~*`, `*.sync-conflict-*`, `.obsidian/**`, `.trash/**` and all non-`.md` files. Renames are delete-old plus index-new. A full mtime sync runs at startup. The watcher records the arrival time of every non-hub change (used by the 5 s grace).
+**Watcher:** watchdog, 2.0 s debounce. Ignores `.syncthing.*`, `~syncthing~*`, `*.sync-conflict-*`, `.obsidian/**`, `.trash/**`, `.stversions/**` (Syncthing file versions) and all non-`.md` files. Renames are delete-old plus index-new. A full mtime sync runs at startup. The watcher records the arrival time of every non-hub change (used by the 5 s grace).
 
 **Sync conflicts are surfaced, not hidden.** `*.sync-conflict-*.md` files are not indexed, but the watcher tracks them: each new one adds a Changelog line (`conflict <path>`), and while any exist `GET /v1/health` reports `status: "degraded"`. The user resolves them in Obsidian.
 
