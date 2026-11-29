@@ -33,6 +33,9 @@ from v4ult_hub.watcher import Debouncer, VaultEventHandler, is_ignored, run_watc
         "img.png",
         ".trash/x.md",
         ".obsidian/plugins/readme.md",
+        ".stversions/x~20261129-120000.md",
+        "a/.stversions/deep/x.md",
+        ".stversions/x.sync-conflict-1.md",
     ],
 )
 def test_ignored(path):
@@ -100,7 +103,7 @@ def rig(tmp_path):
             os.utime(path, (mtime, mtime))
         return path
 
-    r.send, r.due, r.write = send, due, write
+    r.send, r.due, r.write, r.handler = send, due, write, handler
     return r
 
 
@@ -151,7 +154,10 @@ def test_conflict_arriving_by_rename_then_deleted(rig):
     path = rig.write(rel)
     rig.send(FileMovedEvent, ".syncthing.a.sync-conflict-20261129-1.md.tmp", rel)
     rig.send(FileModifiedEvent, rel)
-    assert rig.sink == [rel] and rig.indexer.conflicts() == [rel] and rig.due() == []
+    assert rig.sink == []  # the observer thread never runs the sink
+    assert rig.indexer.conflicts() == [rel] and rig.due() == []
+    rig.indexer.report_conflicts()
+    assert rig.sink == [rel]
     path.unlink()
     rig.send(FileDeletedEvent, rel)
     assert rig.indexer.conflicts() == []
@@ -180,6 +186,28 @@ def test_directory_added_without_file_events(rig):
     rig.send(DirCreatedEvent, "New")
     rig.send(DirModifiedEvent, "New")
     assert rig.due() == ["New/deep/a.md"]
+
+
+def test_old_versions_are_not_conflicts(rig):
+    rel = ".stversions/x.sync-conflict-1.md"
+    rig.write(rel)
+    rig.send(FileCreatedEvent, rel)
+    assert rig.indexer.conflicts() == [] and rig.due() == []
+
+
+def test_arrival_is_the_time_the_event_was_received(rig, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(rig.indexer, "_clock", lambda: now[0])
+    real = rig.indexer.paths_under
+
+    def slow(rel):
+        now[0] += 30
+        return real(rel)
+
+    monkeypatch.setattr(rig.indexer, "paths_under", slow)
+    rig.write("New/a.md")
+    rig.send(DirCreatedEvent, "New")
+    assert rig.indexer.last_external_change("New/a.md") == 100.0
 
 
 def test_handler_error_does_not_escape(rig, monkeypatch):
@@ -259,3 +287,28 @@ def test_watcher_survives_an_indexing_error(rig, monkeypatch):
         stop.set()
         thread.join(5)
     assert not thread.is_alive()
+
+
+def test_watcher_loop_reports_conflicts_and_retries(rig, monkeypatch):
+    calls = []
+
+    def sink(rel):
+        calls.append(threading.current_thread())
+        if len(calls) == 1:
+            raise OSError("changelog busy")
+
+    monkeypatch.setattr(rig.indexer, "_on_conflict", sink)
+    stop, ready = threading.Event(), threading.Event()
+    thread = threading.Thread(
+        target=run_watcher, args=(rig.settings, rig.indexer, stop, ready), daemon=True
+    )
+    thread.start()
+    try:
+        assert ready.wait(5)
+        rig.write("x.sync-conflict-1.md")
+        wait_for(lambda: len(calls) == 2)
+        time.sleep(0.6)
+    finally:
+        stop.set()
+        thread.join(5)
+    assert calls == [thread, thread]

@@ -207,18 +207,103 @@ def test_external_change_survives_later_own_write(settings):
     assert indexer.last_external_change("a.md") == 50_000.0
 
 
+def test_tracking_maps_bounded(settings):
+    now = [50_000.0]
+    indexer, _, _ = build(settings, clock=lambda: now[0])
+    for i in range(5000):
+        indexer.mark_own_write(f"marked/{i}.md", float(i))
+        indexer.record_change(f"gone/{i}.md")
+    now[0] += 61
+    indexer.record_change("last.md")
+    assert list(indexer._seen) == ["last.md"] and indexer._own == {}
+
+
+def test_own_marks_outlive_the_grace(settings):
+    now = [50_000.0]
+    indexer, _, _ = build(settings, clock=lambda: now[0])
+    indexer.mark_own_write("a.md", 1000)
+    now[0] += 59
+    indexer.record_change("b.md")
+    assert indexer.is_own_write("a.md", 1000)
+
+
+def test_delete_drops_history_but_keeps_the_arrival(settings):
+    now = [50_000.0]
+    indexer, _, _ = build(settings, clock=lambda: now[0])
+    path = write(settings, "a.md", "text", mtime=1000)
+    indexer.record_change("a.md")
+    indexer.mark_own_write("a.md", 2000)
+    path.unlink()
+    now[0] += 1
+    indexer.record_change("a.md")
+    assert "a.md" not in indexer._own and len(indexer._seen["a.md"]) == 1
+    assert indexer.last_external_change("a.md") == 50_001.0
+
+
+def test_own_write_burst_not_external(settings):
+    indexer, _, _ = build(settings)
+    for i in range(1, 11):
+        write(settings, "a.md", f"hub {i}", mtime=1000 + i)
+        indexer.mark_own_write("a.md", 1000 + i)
+        if i == 2:
+            indexer.record_change("a.md")
+    assert indexer.last_external_change("a.md") is None
+
+
+def test_sync_records_arrival_for_changed_notes(settings):
+    now = [50_000.0]
+    indexer, _, _ = build(settings, clock=lambda: now[0])
+    write(settings, "same.md", "same", mtime=1000)
+    write(settings, "edited.md", "old", mtime=1000)
+    gone = write(settings, "gone.md", "bye", mtime=1000)
+    indexer.sync()
+    now[0] += 100
+    write(settings, "edited.md", "new", mtime=900)
+    write(settings, "added.md", "hi", mtime=900)
+    gone.unlink()
+    indexer.sync()
+    for rel in ("edited.md", "added.md", "gone.md"):
+        assert indexer.last_external_change(rel) == 50_100.0, rel
+    assert indexer.last_external_change("same.md") is None
+
+
+def test_failed_conflict_report_is_retried(settings):
+    seen = []
+
+    def sink(rel):
+        seen.append(rel)
+        if len(seen) == 1:
+            raise OSError("changelog busy")
+
+    indexer, _, _ = build(settings, on_conflict=sink)
+    rel = "a.sync-conflict-1.md"
+    write(settings, rel, "theirs")
+    indexer.refresh_conflict(rel)
+    for _ in range(3):
+        indexer.report_conflicts()
+    assert seen == [rel, rel] and indexer.conflicts() == [rel]
+
+
 def test_conflict_tracked_and_logged(settings):
     seen = []
     indexer, store, _ = build(settings, on_conflict=seen.append)
     rel = "Notes/a.sync-conflict-20261129-1.md"
     path = write(settings, rel, "theirs")
     indexer.refresh_conflict(rel)
+    assert seen == []  # reporting is a separate step, off the watcher thread
+    indexer.report_conflicts()
     indexer.refresh_conflict(rel)
+    indexer.report_conflicts()
     assert seen == [rel] and indexer.conflicts() == [rel]
     assert store.count_notes() == 0
     path.unlink()
     indexer.refresh_conflict(rel)
+    indexer.report_conflicts()
     assert indexer.conflicts() == [] and seen == [rel]
+    write(settings, rel, "again")  # a new conflict at the same path is reported again
+    indexer.refresh_conflict(rel)
+    indexer.report_conflicts()
+    assert seen == [rel, rel]
 
 
 def test_sync_finds_conflicts_on_disk(settings):
@@ -241,4 +326,5 @@ def test_conflict_sink_may_index(settings):
     indexer, store, _ = build(settings, on_conflict=lambda p: indexer.index_path("log.md"))
     write(settings, "a.sync-conflict-1.md", "theirs")
     indexer.refresh_conflict("a.sync-conflict-1.md")
+    indexer.report_conflicts()
     assert store.count_notes() == 1

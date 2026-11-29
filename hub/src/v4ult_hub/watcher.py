@@ -53,26 +53,27 @@ class VaultEventHandler(FileSystemEventHandler):
         # A directory's "modified" only echoes events its files raise themselves.
         if event.is_directory and event.event_type == "modified":
             return
+        received = self._indexer.now()  # before any slow work: the arrival time
         # A move is both ends: Syncthing delivers every file by renaming a temp file.
         for path in filter(None, (event.src_path, event.dest_path)):
             try:
                 rel = Path(path).relative_to(self._vault).as_posix()
-                self._changed(rel)
+                self._changed(rel, received)
                 # A folder can leave or enter the vault without any per-file events, and
                 # Windows reports its removal as a file event, so any non-.md path may be one.
                 if event.event_type != "modified" and (
                     event.is_directory or not rel.lower().endswith(".md")
                 ):
                     for child in self._indexer.paths_under(rel):
-                        self._changed(child)
+                        self._changed(child, received)
             except Exception:  # raising here would kill the observer thread
                 log.exception("could not handle a change to %s", path)
 
-    def _changed(self, rel_path: str) -> None:
+    def _changed(self, rel_path: str, received: float) -> None:
         if is_conflict(rel_path):  # before is_ignored, which also matches conflicts
             self._indexer.refresh_conflict(rel_path)
         elif not is_ignored(rel_path):
-            self._indexer.record_change(rel_path)
+            self._indexer.record_change(rel_path, received)
             self._debouncer.notify(rel_path)
 
 
@@ -97,6 +98,7 @@ def run_watcher(
                     indexer.index_path(rel_path)
                 except Exception:  # one bad note must not stop the watcher
                     log.exception("could not index %s", rel_path)
+            indexer.report_conflicts()  # here, so the observer never waits on the sink
     finally:
         observer.stop()
         observer.join()

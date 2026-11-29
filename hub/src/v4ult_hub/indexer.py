@@ -16,9 +16,9 @@ from v4ult_hub.store import Store
 
 log = logging.getLogger(__name__)
 
-_HIDDEN_DIRS = {".obsidian", ".trash"}
+_HIDDEN_DIRS = {".obsidian", ".trash", ".stversions"}
 _IGNORED = (".syncthing.*", "~syncthing~*", "*.sync-conflict-*", *_HIDDEN_DIRS)
-_WRITES_KEPT = 8  # per path
+_OWN_KEPT_S = 60.0  # far past the grace, after which a mark cannot matter
 
 
 def is_ignored(rel_path: str) -> bool:
@@ -51,11 +51,15 @@ class Indexer:
         self._embedder = embedder
         self._on_conflict = on_conflict
         self._clock = clock
+        self._grace_s = settings.human_edit_grace_s
         self._store_lock = threading.Lock()  # makes "still current?" and the write one step
         self._state_lock = threading.Lock()
-        self._own: dict[str, deque[float]] = {}
-        self._seen: dict[str, deque[tuple[float, float | None]]] = {}  # arrival, mtime then
+        self._own: dict[str, deque[tuple[float, float]]] = {}  # marked at, mtime
+        self._seen: dict[str, deque[tuple[float, float | None]]] = {}  # arrived at, mtime then
+        self._pruned_at = float("-inf")
         self._conflicts: set[str] = set()
+        self._reported: set[str] = set()  # conflicts the sink has accepted
+        self._report_lock = threading.Lock()
 
     # -- indexing
 
@@ -103,13 +107,18 @@ class Indexer:
             if info is None or is_ignored(rel):
                 continue
             # "!=", not ">": Syncthing keeps the sender's mtime, which may be older.
-            if everything or indexed.get(rel) != info.st_mtime:
+            changed = indexed.get(rel) != info.st_mtime
+            if changed:  # it may have arrived moments before the hub started
+                self._try(self.record_change, rel)
+            if everything or changed:
                 count += self._try(self.index_path, rel)
         for rel in indexed.keys() - on_disk.keys():
+            self._try(self.record_change, rel)
             self._try(self.index_path, rel)
         found = {rel for rel in on_disk if is_conflict(rel)}
         for rel in sorted(found.union(self.conflicts())):
             self._try(self.refresh_conflict, rel)
+        self.report_conflicts()
         return count
 
     def _try(self, action: Callable[[str], None], rel_path: str) -> bool:
@@ -142,28 +151,52 @@ class Indexer:
 
     # -- who changed what
 
+    def now(self) -> float:
+        return self._clock()
+
     def mark_own_write(self, rel_path: str, mtime: float) -> None:
         with self._state_lock:
-            self._own.setdefault(rel_path, deque(maxlen=_WRITES_KEPT)).append(mtime)
+            now = self._clock()
+            self._prune(now)
+            self._own.setdefault(rel_path, deque()).append((now, mtime))
 
     def is_own_write(self, rel_path: str, mtime: float) -> bool:
         with self._state_lock:
-            return mtime in self._own.get(rel_path, ())
+            return any(own == mtime for _, own in self._own.get(rel_path, ()))
 
-    def record_change(self, rel_path: str) -> None:
-        """The watcher saw ``rel_path`` change just now."""
+    def record_change(self, rel_path: str, at: float | None = None) -> None:
+        """``rel_path`` changed; ``at`` is when the event was received, if before now."""
+        at = self._clock() if at is None else at
         info = self._stat(rel_path)
         mtime = info.st_mtime if info else None
         with self._state_lock:
-            seen = self._seen.setdefault(rel_path, deque(maxlen=_WRITES_KEPT))
+            self._prune(self._clock())
+            if mtime is None:  # deleted or renamed away: only that fact still matters
+                self._own.pop(rel_path, None)
+                self._seen.pop(rel_path, None)
+            seen = self._seen.setdefault(rel_path, deque())
             if seen and seen[-1][1] == mtime:  # one write fires several events
                 seen.pop()
-            seen.append((self._clock(), mtime))
+            seen.append((at, mtime))
+
+    def _prune(self, now: float) -> None:
+        """Forget what is too old to matter. The caller holds the state lock."""
+        if now - self._pruned_at < self._grace_s:
+            return
+        self._pruned_at = now
+        for history, keep_s in ((self._own, _OWN_KEPT_S), (self._seen, self._grace_s)):
+            for rel_path in list(history):
+                entries = history[rel_path]
+                while entries and now - entries[0][0] > keep_s:
+                    entries.popleft()
+                if not entries:
+                    del history[rel_path]
 
     def last_external_change(self, rel_path: str) -> float | None:
+        """Newest change the hub did not write; may be forgotten once older than the grace."""
         # Judged now, not at event time: the event can beat the writer's mark_own_write.
         with self._state_lock:
-            own = self._own.get(rel_path, ())
+            own = {mtime for _, mtime in self._own.get(rel_path, ())}
             return max(
                 (at for at, mtime in self._seen.get(rel_path, ()) if mtime not in own),
                 default=None,
@@ -172,16 +205,35 @@ class Indexer:
     # -- sync conflicts
 
     def refresh_conflict(self, rel_path: str) -> None:
-        """Track or forget a sync-conflict file, reporting each new one once."""
+        """Track or forget a sync-conflict file; ``report_conflicts`` tells the sink."""
         exists = self._stat(rel_path) is not None
         with self._state_lock:
-            new = exists and rel_path not in self._conflicts
             if exists:
                 self._conflicts.add(rel_path)
             else:
                 self._conflicts.discard(rel_path)
-        if new:  # outside the lock: the sink writes the vault and re-enters the indexer
-            self._on_conflict(rel_path)
+                self._reported.discard(rel_path)
+
+    def report_conflicts(self) -> None:
+        """Hand each unreported conflict to the sink; a failed one is retried next call."""
+        # Non-blocking: the other caller is already reporting, and the sink may be slow.
+        if not self._report_lock.acquire(blocking=False):
+            return
+        try:
+            with self._state_lock:
+                pending = sorted(self._conflicts - self._reported)
+            for rel_path in pending:
+                # No state or store lock here: the sink writes the vault and re-enters.
+                try:
+                    self._on_conflict(rel_path)
+                except Exception:
+                    log.exception("could not report conflict %s", rel_path)
+                    continue
+                with self._state_lock:
+                    if rel_path in self._conflicts:
+                        self._reported.add(rel_path)
+        finally:
+            self._report_lock.release()
 
     def conflicts(self) -> list[str]:
         with self._state_lock:
