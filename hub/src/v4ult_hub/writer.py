@@ -33,7 +33,14 @@ _FOLDERS = {
 _BULLET = re.compile(r"(\s*[-*+] )(.*)")
 _FENCE = re.compile(r"\s*(`{3,}|~{3,})")
 # Worth retrying; any other OSError would fail the same way for ever.
-_TRANSIENT = {errno.ENOSPC, errno.EIO, errno.EAGAIN, errno.EINTR, errno.EBUSY}
+_TRANSIENT = {
+    errno.ENOSPC,
+    errno.EIO,
+    errno.EAGAIN,
+    errno.EINTR,
+    errno.EBUSY,
+    errno.EROFS,  # a disk remounted read-only after errors usually comes back
+}
 
 
 class _Skip(Exception):

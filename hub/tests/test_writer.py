@@ -361,7 +361,9 @@ def test_concurrent_applies_lose_nothing(env):
     assert len(bullets(env)) == 8
 
 
-@pytest.mark.parametrize("code", [errno.ENOSPC, errno.EIO, errno.EAGAIN, errno.EINTR, errno.EBUSY])
+@pytest.mark.parametrize(
+    "code", [errno.ENOSPC, errno.EIO, errno.EAGAIN, errno.EINTR, errno.EBUSY, errno.EROFS]
+)
 def test_transient_errors_defer(env, monkeypatch, code):
     def boom(*_, **__):
         raise OSError(code, "passing")
@@ -371,7 +373,7 @@ def test_transient_errors_defer(env, monkeypatch, code):
 
 
 @pytest.mark.parametrize(
-    "code", [errno.EACCES, errno.EISDIR, errno.ENOTDIR, errno.ENAMETOOLONG, errno.EROFS, None]
+    "code", [errno.EACCES, errno.EISDIR, errno.ENOTDIR, errno.ENAMETOOLONG, None]
 )
 def test_permanent_errors_skip(env, monkeypatch, code):
     def boom(*_, **__):

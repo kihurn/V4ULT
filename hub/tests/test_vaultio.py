@@ -1,6 +1,7 @@
 import ctypes
 import errno
 import os
+import re
 import sys
 import threading
 import time
@@ -392,6 +393,40 @@ def test_failed_swap_back_keeps_the_human_text_visible(env, monkeypatch):
     assert not write(env, "a.md", "hub", digest)
     [kept] = [f for f in files(env.vault) if f != "a.md"]
     assert is_conflict(kept) and (env.vault / kept).read_bytes() == b"HUMAN TEXT"
+
+
+@linux
+def test_second_human_write_during_swap_back_is_shown_as_conflict(env, monkeypatch):
+    path, digest = old_note(env)
+    real, versions = vaultio._exchange, [b"HUMAN 1", b"HUMAN 2"]
+
+    def exchange(a, b):
+        human_replaces(path, versions.pop(0))  # before the swap, then before the swap back
+        return real(a, b)
+
+    monkeypatch.setattr(vaultio, "_exchange", exchange)
+    assert not write(env, "a.md", "hub", digest)
+    [kept] = [f for f in files(env.vault) if f != "a.md"]
+    assert re.fullmatch(r"a\.sync-conflict-v4ult-\d{8}-\d{6}-\w+\.md", kept)
+    assert is_conflict(kept) and (env.vault / kept).read_bytes() == b"HUMAN 2"
+    assert path.read_bytes() == b"HUMAN 1"
+
+
+@linux
+def test_conflict_name_fits_a_long_note_name(env, monkeypatch):
+    name = vaultio.sanitize_name("😀" * 100) + ".md"
+    path = put(env.vault / name, "old")
+    digest = vaultio.read_file(path)[1]
+    real, versions = vaultio._exchange, [b"HUMAN 1", b"HUMAN 2"]
+
+    def exchange(a, b):
+        human_replaces(path, versions.pop(0))
+        return real(a, b)
+
+    monkeypatch.setattr(vaultio, "_exchange", exchange)
+    assert not write(env, name, "hub", digest)
+    [kept] = [f for f in files(env.vault) if f != name]
+    assert is_conflict(kept) and (env.vault / kept).read_bytes() == b"HUMAN 2"
 
 
 @linux

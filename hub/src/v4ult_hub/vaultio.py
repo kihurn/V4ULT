@@ -73,9 +73,9 @@ def sanitize_name(name: str) -> str:
     return cleaned
 
 
-def _cap(name: str) -> str:
+def _cap(name: str, limit: int = _NAME_BYTES) -> str:
     name = name[:_NAME_CHARS]
-    while len(name.encode()) > _NAME_BYTES:
+    while len(name.encode()) > limit:
         name = name[:-1]
     return name.strip(". ")
 
@@ -163,7 +163,7 @@ def atomic_write(
             if expected_hash is None:
                 written = _create(temp, path, data, indexer, rel)
             else:
-                written = _overwrite(temp, path, expected_hash)
+                written = _overwrite(temp, path, expected_hash, ours)
         if not written:
             return False
     finally:
@@ -205,7 +205,7 @@ def _create(temp: str, path: Path, data: bytes, indexer: Indexer, rel: str) -> b
     return True
 
 
-def _overwrite(temp: str, path: Path, expected_hash: str) -> bool:
+def _overwrite(temp: str, path: Path, expected_hash: str, ours: int) -> bool:
     """Move ``temp`` over ``path`` without destroying a version nobody has read."""
     try:
         swapped = _exchange(temp, path)
@@ -220,10 +220,10 @@ def _overwrite(temp: str, path: Path, expected_hash: str) -> bool:
     try:
         unchanged = _content_hash(Path(temp)) == expected_hash
     except BaseException:
-        _swap_back(temp, path)
+        _swap_back(temp, path, ours)
         raise
     if not unchanged:
-        _swap_back(temp, path)
+        _swap_back(temp, path, ours)
         return False
     try:
         os.unlink(temp)
@@ -246,15 +246,24 @@ def _exchange(first: str, second: Path) -> bool:
     raise OSError(code, os.strerror(code), str(second))
 
 
-def _swap_back(temp: str, path: Path) -> None:
+def _swap_back(temp: str, path: Path, ours: int) -> None:
+    """Undo an exchange. ``ours`` is the inode of the hub's file."""
     try:
         if _exchange(temp, path):
+            if os.lstat(temp).st_ino != ours:  # a second write landed in the gap
+                _show_as_conflict(temp, path)
             return
     except OSError:
         log.exception("could not swap %s back", path)
-    # Someone's text is stuck under a hidden name: show it to them as a sync conflict.
-    kept = path.with_name(f"{path.stem}.sync-conflict-{Path(temp).stem.lstrip('.')}.md")
-    log.error("the previous content of %s is kept in %s", path, kept)
+    _show_as_conflict(temp, path)
+
+
+def _show_as_conflict(temp: str, path: Path) -> None:
+    """Someone's text is stuck under a hidden name: show it to them as a sync conflict."""
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    unique = Path(temp).stem.removeprefix(".v4ult-")  # a rename would overwrite
+    kept = path.with_name(f"{_cap(path.stem, 180)}.sync-conflict-v4ult-{stamp}-{unique}.md")
+    log.error("a newer version of %s is kept in %s", path, kept)
     os.rename(temp, kept)
 
 
