@@ -1,6 +1,9 @@
+import errno
+import json
 import os
 import threading
 import time
+import unicodedata
 from datetime import date
 
 import pytest
@@ -33,7 +36,9 @@ def env(tmp_path):
     e = Env()
     e.vault, e.store, e.now = vault, store, now
     e.indexer = Indexer(settings, store, embedder, clock=lambda: now[0])
-    e.writer = MemoryWriter(settings, store, e.indexer, clock=lambda: now[0])
+    e.restart = lambda: MemoryWriter(settings, store, e.indexer, clock=lambda: now[0])
+    e.writer = e.restart()
+    e.queue_file = settings.data_dir / "deferred.jsonl"
     return e
 
 
@@ -324,7 +329,7 @@ def test_unreadable_note_is_left_alone(env, data, reason):
 
 def test_io_error_defers_instead_of_losing_the_fact(env, monkeypatch):
     def boom(*_, **__):
-        raise OSError("disk full")
+        raise OSError(errno.ENOSPC, "disk full")
 
     real = vaultio.atomic_write
     monkeypatch.setattr(vaultio, "atomic_write", boom)
@@ -354,3 +359,133 @@ def test_concurrent_applies_lose_nothing(env):
         thread.join()
     assert sum(r.applied for r in results) == 8
     assert len(bullets(env)) == 8
+
+
+@pytest.mark.parametrize("code", [errno.ENOSPC, errno.EIO, errno.EAGAIN, errno.EINTR, errno.EBUSY])
+def test_transient_errors_defer(env, monkeypatch, code):
+    def boom(*_, **__):
+        raise OSError(code, "passing")
+
+    monkeypatch.setattr(vaultio, "atomic_write", boom)
+    assert env.writer.apply([op("x")]).deferred == ["person/Mom: x"]
+
+
+@pytest.mark.parametrize(
+    "code", [errno.EACCES, errno.EISDIR, errno.ENOTDIR, errno.ENAMETOOLONG, errno.EROFS, None]
+)
+def test_permanent_errors_skip(env, monkeypatch, code):
+    def boom(*_, **__):
+        raise OSError(code, "permanent")
+
+    monkeypatch.setattr(vaultio, "atomic_write", boom)
+    result = env.writer.apply([op("x")])
+    assert result.skipped == ["person/Mom: cannot write note"] and result.deferred == []
+
+
+def test_directory_in_the_way_is_skipped(env):
+    (env.vault / PEOPLE / "Dad.md").mkdir(parents=True)
+    result = env.writer.apply([op("x", entity="Dad"), op("y", entity="dad")])
+    assert result.deferred == [] and len(result.skipped) == 2
+    assert env.writer.retry_deferred() == 0
+
+
+NFC, NFD = (unicodedata.normalize(form, "Ren\u00e9e") for form in ("NFC", "NFD"))
+
+
+def test_unicode_forms_share_one_note(env):
+    assert NFC != NFD
+    env.writer.apply([op(f"{NFD} sings", entity=NFD)])
+    result = env.writer.apply([op(f"{NFC} sings", entity=NFC)])
+    assert result.applied == 1
+    assert os.listdir(env.vault / PEOPLE) == [f"{NFC}.md"]
+    assert bullets(env, f"{PEOPLE}/{NFC}.md") == [f"- {NFC} sings"]
+
+
+@pytest.mark.parametrize("indexed", [True, False])
+def test_decomposed_human_filename_is_found(env, indexed):
+    put(env, f"{PEOPLE}/{NFD}.md", "# R\n")
+    if indexed:
+        env.indexer.index_path(f"{PEOPLE}/{NFD}.md")
+    env.writer.apply([op("x", entity=NFC)])
+    assert os.listdir(env.vault / PEOPLE) == [f"{NFD}.md"]
+
+
+def test_decomposed_alias_resolves(env):
+    put(env, MOM, f"---\naliases: [{NFD}]\n---\n# Mom\n")
+    env.indexer.index_path(MOM)
+    env.writer.apply([op("x", entity=NFC)])
+    assert os.listdir(env.vault / PEOPLE) == ["Mom.md"]
+
+
+def test_reserved_windows_name(env):
+    env.writer.apply([op("x", entity="Con")])
+    env.writer.apply([op("y", entity="con")])
+    assert os.listdir(env.vault / PEOPLE) == ["Con_.md"]
+
+
+# -- the deferred queue survives a restart
+
+
+def queued(env):
+    return [json.loads(line)["op"]["fact"] for line in env.queue_file.read_text().splitlines()]
+
+
+def test_deferred_op_retried_after_restart(env):
+    put(env, MOM, "# Mom\n", age=1)
+    env.writer.apply([op("one"), op("two", kind="replace", old="one")])
+    assert queued(env) == ["one", "two"]
+    env.now[0] += 10
+    writer = env.restart()
+    assert writer.retry_deferred() == 2
+    assert bullets(env) == ["- two"] and queued(env) == []
+    assert env.restart().retry_deferred() == 0
+
+
+def test_restarted_queue_still_blocks_later_ops(env):
+    put(env, MOM, "# Mom\n", age=1)
+    env.writer.apply([op("one")])
+    env.now[0] += 10
+    assert env.restart().apply([op("two")]).deferred == ["person/Mom: two"]
+    assert queued(env) == ["one", "two"]
+
+
+def test_applied_and_skipped_ops_leave_the_file(env):
+    put(env, MOM, "# Mom\n", age=1)
+    put(env, f"{PEOPLE}/Dad.md", "# Dad\n", age=1)
+    env.writer.apply([op("a"), op("b", entity="Dad")])
+    env.now[0] += 10
+    put(env, MOM, "---\n- broken\n---\n")  # a's note can no longer be updated
+    put(env, f"{PEOPLE}/Dad.md", "# Dad\n", age=1)  # b stays deferred
+    assert env.writer.retry_deferred() == 0
+    assert queued(env) == ["b"]
+
+
+@pytest.mark.parametrize("torn", ['{"key": "x", "op": {"op": "ups', "\x00\x00", "[1]"])
+def test_torn_last_line_ignored(env, torn):
+    put(env, MOM, "# Mom\n", age=1)
+    env.writer.apply([op("whole")])
+    with open(env.queue_file, "a") as file:
+        file.write(torn)
+    writer = env.restart()
+    put(env, f"{PEOPLE}/Dad.md", "# Dad\n", age=1)
+    writer.apply([op("next", entity="Dad")])  # must not be glued to the torn line
+    assert [queued_op.fact for _, queued_op in env.restart()._queue] == ["whole", "next"]
+    env.now[0] += 10
+    assert env.restart().retry_deferred() == 2 and queued(env) == []
+
+
+def test_unwritable_queue_still_defers(env):
+    env.queue_file.mkdir(parents=True)
+    put(env, MOM, "# Mom\n", age=1)
+    writer = env.restart()
+    assert writer.apply([op("x")]).deferred == ["person/Mom: x"]
+    env.now[0] += 10
+    assert writer.retry_deferred() == 1
+
+
+def test_queue_is_fsynced(env, monkeypatch):
+    synced, real = [], os.fsync
+    put(env, MOM, "# Mom\n", age=1)
+    monkeypatch.setattr(os, "fsync", lambda fd: synced.append(fd) or real(fd))
+    env.writer.apply([op("x")])
+    assert synced

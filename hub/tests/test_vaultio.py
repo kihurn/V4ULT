@@ -1,4 +1,8 @@
+import ctypes
+import errno
 import os
+import sys
+import threading
 import time
 from datetime import datetime
 
@@ -7,9 +11,10 @@ import pytest
 from v4ult_hub import vaultio
 from v4ult_hub.config import HubSettings
 from v4ult_hub.embed import HashEmbedder
-from v4ult_hub.indexer import Indexer, is_ignored
+from v4ult_hub.indexer import Indexer, is_conflict, is_ignored
 from v4ult_hub.notes import parse_note
 from v4ult_hub.store import Store
+from v4ult_hub.watcher import run_watcher
 
 
 @pytest.fixture
@@ -55,6 +60,22 @@ def files(vault):
         ("con:", "con-"),
         ("line\r\nbreak\x00", "line--break-"),
         ("x" * 99 + ". y", "x" * 99),
+        ("Rene\u0301e", "Ren\u00e9e"),
+        ("CON", "CON_"),
+        ("con.x", "con_.x"),
+        ("con .x", "con_.x"),
+        ("nul", "nul_"),
+        ("PrN", "PrN_"),
+        ("aux.tar.gz", "aux_.tar.gz"),
+        ("com0", "com0_"),
+        ("COM9", "COM9_"),
+        ("COM\u00b9", "COM\u00b9_"),
+        ("lpt0", "lpt0_"),
+        ("LPT\u00b3.x", "LPT\u00b3_.x"),
+        ("CONSOLE", "CONSOLE"),
+        ("com10", "com10"),
+        ("my con", "my con"),
+        ("con." + "y" * 120, "con_." + "y" * 95),
     ],
 )
 def test_sanitize_name(raw, clean):
@@ -182,6 +203,7 @@ def test_atomic_write_error_leaves_no_temp_file(env, monkeypatch, failing):
     def boom(*_):
         raise OSError("disk full")
 
+    monkeypatch.setattr(vaultio, "_exchange", lambda *_: False)
     monkeypatch.setattr(vaultio.os, failing, boom)
     with pytest.raises(OSError, match="disk full"):
         write(env, "a.md", "hub", digest)
@@ -197,9 +219,11 @@ def test_atomic_write_temp_is_beside_target_fsynced_and_ignored(env, monkeypatch
         seen.append((src, dst))
         real_replace(src, dst)
 
+    monkeypatch.setattr(vaultio, "_exchange", lambda *_: False)
     monkeypatch.setattr(vaultio.os, "replace", replace)
     monkeypatch.setattr(vaultio.os, "fsync", lambda fd: synced.append(fd) or real_fsync(fd))
-    write(env, "Notes/a.md", "x", None)
+    put(env.vault / "Notes/a.md", "old")
+    write(env, "Notes/a.md", "x", vaultio.read_file(env.vault / "Notes/a.md")[1])
     [(src, dst)] = seen
     temp = os.path.basename(src)
     assert os.path.dirname(src) == str(env.vault / "Notes") and dst == env.vault / "Notes/a.md"
@@ -224,6 +248,194 @@ def test_atomic_write_file_mode(env):
     path.chmod(0o600)
     write(env, "old.md", "y", vaultio.read_file(path)[1])
     assert path.stat().st_mode & 0o777 == 0o600
+
+
+# -- create never clobbers
+
+
+def appear_then(real, path):
+    """A human file arrives after the hub's check, just before it creates the note."""
+
+    def call(*args, **kwargs):
+        path.write_bytes(b"HUMAN TEXT")
+        return real(*args, **kwargs)
+
+    return call
+
+
+def test_create_never_overwrites_a_file_that_appears(env, monkeypatch):
+    path = env.vault / "Race.md"
+    monkeypatch.setattr(vaultio.os, "link", appear_then(os.link, path))
+    assert not write(env, "Race.md", "hub", None)
+    assert path.read_bytes() == b"HUMAN TEXT" and files(env.vault) == ["Race.md"]
+
+
+def no_hard_links(*_):
+    raise OSError(errno.EPERM, "no hard links here")
+
+
+def test_create_without_hard_links(env, monkeypatch):
+    monkeypatch.setattr(vaultio.os, "link", no_hard_links)
+    assert write(env, "a.md", "hub", None)
+    path = env.vault / "a.md"
+    assert path.read_bytes() == b"hub" and files(env.vault) == ["a.md"]
+    assert env.indexer.is_own_write("a.md", path.stat().st_mtime)
+
+
+def test_create_without_hard_links_never_overwrites(env, monkeypatch):
+    path = env.vault / "Race.md"
+    monkeypatch.setattr(vaultio.os, "link", appear_then(no_hard_links, path))
+    assert not write(env, "Race.md", "hub", None)
+    assert path.read_bytes() == b"HUMAN TEXT" and files(env.vault) == ["Race.md"]
+
+
+def test_create_without_hard_links_removes_a_partial_file(env, monkeypatch):
+    real, calls = os.fsync, []
+
+    def second_fails(fd):
+        calls.append(fd)
+        if len(calls) == 2:  # the first is the temp file
+            raise OSError(errno.ENOSPC, "disk full")
+        real(fd)
+
+    monkeypatch.setattr(vaultio.os, "link", no_hard_links)
+    monkeypatch.setattr(vaultio.os, "fsync", second_fails)
+    with pytest.raises(OSError, match="disk full"):
+        write(env, "a.md", "hub", None)
+    assert files(env.vault) == []
+
+
+# -- replacing never destroys a newer version
+
+linux = pytest.mark.skipif(sys.platform != "linux", reason="renameat2 is Linux only")
+
+
+def human_replaces(path, text=b"HUMAN TEXT"):
+    other = path.with_name("incoming.tmp")
+    other.write_bytes(text)
+    os.replace(other, path)
+
+
+def old_note(env):
+    path = put(env.vault / "a.md", "old")
+    return path, vaultio.read_file(path)[1]
+
+
+@linux
+def test_exchange_is_used_and_writes(env, monkeypatch):
+    path, digest = old_note(env)
+    real, calls = vaultio._exchange, []
+    monkeypatch.setattr(vaultio, "_exchange", lambda a, b: calls.append(1) or real(a, b))
+    assert write(env, "a.md", "hub", digest)
+    assert calls == [1] and path.read_bytes() == b"hub" and files(env.vault) == ["a.md"]
+    assert env.indexer.is_own_write("a.md", path.stat().st_mtime)
+
+
+@linux
+def test_exchange_swaps_back_a_newer_human_file(env, monkeypatch):
+    path, digest = old_note(env)
+    real, calls = vaultio._exchange, []
+
+    def exchange(a, b):
+        if not calls:
+            human_replaces(path)  # after the hash check, before the swap
+        calls.append(1)
+        return real(a, b)
+
+    monkeypatch.setattr(vaultio, "_exchange", exchange)
+    assert not write(env, "a.md", "hub", digest)
+    assert len(calls) == 2 and path.read_bytes() == b"HUMAN TEXT"
+    assert files(env.vault) == ["a.md"]
+    env.indexer.record_change("a.md")
+    assert env.indexer.last_external_change("a.md") is not None
+
+
+@linux
+def test_exchange_of_a_vanished_file_defers(env, monkeypatch):
+    path, digest = old_note(env)
+    real = vaultio._exchange
+    monkeypatch.setattr(vaultio, "_exchange", lambda a, b: path.unlink() or real(a, b))
+    assert not write(env, "a.md", "hub", digest)
+    assert files(env.vault) == []
+
+
+@linux
+def test_exchange_restores_when_the_check_fails(env, monkeypatch):
+    path, digest = old_note(env)
+    real, calls = vaultio._content_hash, []
+
+    def hashed(target):
+        calls.append(target)
+        if len(calls) == 2:  # reading the swapped-out file
+            raise OSError(errno.EIO, "bad sector")
+        return real(target)
+
+    monkeypatch.setattr(vaultio, "_content_hash", hashed)
+    with pytest.raises(OSError, match="bad sector"):
+        write(env, "a.md", "hub", digest)
+    assert path.read_bytes() == b"old" and files(env.vault) == ["a.md"]
+
+
+@linux
+def test_failed_swap_back_keeps_the_human_text_visible(env, monkeypatch):
+    path, digest = old_note(env)
+    real, calls = vaultio._exchange, []
+
+    def exchange(a, b):
+        calls.append(1)
+        if len(calls) == 1:
+            human_replaces(path)
+            return real(a, b)
+        raise OSError(errno.EIO, "cannot swap back")
+
+    monkeypatch.setattr(vaultio, "_exchange", exchange)
+    assert not write(env, "a.md", "hub", digest)
+    [kept] = [f for f in files(env.vault) if f != "a.md"]
+    assert is_conflict(kept) and (env.vault / kept).read_bytes() == b"HUMAN TEXT"
+
+
+@linux
+@pytest.mark.parametrize("code", [errno.ENOSYS, errno.EINVAL])
+def test_exchange_unsupported_falls_back_to_replace(env, monkeypatch, code):
+    path, digest = old_note(env)
+
+    def unsupported(*_):
+        ctypes.set_errno(code)
+        return -1
+
+    monkeypatch.setattr(vaultio, "_renameat2", unsupported)
+    assert write(env, "a.md", "hub", digest)
+    assert path.read_bytes() == b"hub" and files(env.vault) == ["a.md"]
+
+
+def test_replace_without_exchange(env, monkeypatch):
+    monkeypatch.setattr(vaultio, "_renameat2", None)
+    path, digest = old_note(env)
+    assert write(env, "a.md", "hub", digest)
+    assert path.read_bytes() == b"hub" and files(env.vault) == ["a.md"]
+    assert not write(env, "a.md", "again", digest)
+    assert path.read_bytes() == b"hub" and files(env.vault) == ["a.md"]
+
+
+def test_watcher_sees_hub_writes_as_own(env):
+    stop, ready = threading.Event(), threading.Event()
+    settings = HubSettings(
+        vault_path=env.vault, data_dir=env.vault.parent / "d", token="t", debounce_s=0.2
+    )
+    thread = threading.Thread(
+        target=run_watcher, args=(settings, env.indexer, stop, ready), daemon=True
+    )
+    thread.start()
+    try:
+        assert ready.wait(5)
+        assert write(env, "a.md", "one", None)
+        assert write(env, "a.md", "two", vaultio.read_file(env.vault / "a.md")[1])
+        time.sleep(1.5)
+        assert env.indexer.last_external_change("a.md") is None
+        assert set(env.store.note_mtimes()) == {"a.md"}
+    finally:
+        stop.set()
+        thread.join(5)
 
 
 # -- changelog

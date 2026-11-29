@@ -1,12 +1,17 @@
 """Merges facts from agents into one note per entity, without disturbing human edits."""
 
+import errno
+import json
 import logging
+import os
 import re
+import tempfile
 import threading
 import time
+import unicodedata
 from collections.abc import Callable
 from datetime import date
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 import yaml
 from va_contracts.hub import MemoryOp, NoteType, WriteMemoryResponse
@@ -27,14 +32,20 @@ _FOLDERS = {
 }
 _BULLET = re.compile(r"(\s*[-*+] )(.*)")
 _FENCE = re.compile(r"\s*(`{3,}|~{3,})")
+# Worth retrying; any other OSError would fail the same way for ever.
+_TRANSIENT = {errno.ENOSPC, errno.EIO, errno.EAGAIN, errno.EINTR, errno.EBUSY}
 
 
 class _Skip(Exception):
     """The op can never be applied; the message says why."""
 
 
+def _nfc(text: str) -> str:
+    return unicodedata.normalize("NFC", text)
+
+
 def _one_line(text: str) -> str:
-    return " ".join(text.split())
+    return _nfc(" ".join(text.split()))
 
 
 def _folder(type: NoteType) -> str:
@@ -50,7 +61,65 @@ def entity_note_path(type: NoteType, entity: str) -> str:
 
 
 def normalize_fact(fact: str) -> str:
-    return fact.casefold().strip().rstrip(".").strip()
+    return _nfc(_nfc(fact).casefold()).strip().rstrip(".").strip()
+
+
+class _DeferredFile:
+    """The deferred queue on disk, one JSON object per line, oldest first."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+
+    def load(self) -> list[tuple[str, MemoryOp]]:
+        try:
+            lines = self._path.read_bytes().split(b"\n")
+        except FileNotFoundError:
+            return []
+        except OSError:
+            log.exception("could not read %s", self._path)
+            return []
+        entries = []
+        for line in filter(None, lines):
+            try:
+                record = json.loads(line)
+                entries.append((str(record["key"]), MemoryOp.model_validate(record["op"])))
+            except (ValueError, KeyError, TypeError):  # a crash can tear the last line
+                log.warning("ignoring an unreadable line in %s", self._path)
+        return entries
+
+    def append(self, key: str, op: MemoryOp) -> None:
+        try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            with open(self._path, "a+b") as file:
+                if file.seek(0, os.SEEK_END):
+                    file.seek(-1, os.SEEK_END)
+                    if file.read(1) != b"\n":  # do not glue this line to a torn one
+                        file.write(b"\n")
+                file.write(self._line(key, op))
+                file.flush()
+                os.fsync(file.fileno())
+        except OSError:  # a full disk is why we defer: keep the op in memory
+            log.exception("could not save a deferred op to %s", self._path)
+
+    def rewrite(self, entries: list[tuple[str, MemoryOp]]) -> None:
+        temp = None
+        try:
+            fd, temp = tempfile.mkstemp(dir=self._path.parent, prefix=".deferred-")
+            with os.fdopen(fd, "wb") as file:
+                file.writelines(self._line(key, op) for key, op in entries)
+                file.flush()
+                os.fsync(file.fileno())
+            os.replace(temp, self._path)
+            vaultio.sync_dir(self._path.parent)
+        except OSError:
+            log.exception("could not rewrite %s", self._path)
+        finally:
+            if temp:
+                Path(temp).unlink(missing_ok=True)
+
+    @staticmethod
+    def _line(key: str, op: MemoryOp) -> bytes:
+        return (json.dumps({"key": key, "op": op.model_dump()}) + "\n").encode("ascii")
 
 
 class MemoryWriter:
@@ -67,8 +136,8 @@ class MemoryWriter:
         self._indexer = indexer
         self._clock = clock
         self._lock = threading.Lock()
-        # In memory only: a restart forgets deferred ops.
-        self._queue: list[tuple[str, MemoryOp]] = []  # note key, op; oldest first
+        self._saved = _DeferredFile(settings.data_dir / "deferred.jsonl")
+        self._queue = self._saved.load()  # note key, op; oldest first
 
     def apply(self, ops: list[MemoryOp]) -> WriteMemoryResponse:
         applied, deferred, skipped = 0, [], []
@@ -83,6 +152,7 @@ class MemoryWriter:
                     skipped.append(f"{label}: {reason}")
                 else:
                     self._queue.append((key, op))
+                    self._saved.append(key, op)
                     waiting.add(key)
                     fact = op.old_fact if op.op == "delete" else op.fact
                     deferred.append(f"{label}: {_one_line(fact or '')}")
@@ -99,6 +169,8 @@ class MemoryWriter:
                     waiting.add(key)
                     continue
                 self._queue.remove(entry)
+                # At once: a crash must not replay what is already done.
+                self._saved.rewrite(self._queue)
                 if status == "applied":
                     applied += 1
                 else:
@@ -120,9 +192,12 @@ class MemoryWriter:
             return "skipped", key, "note is not valid UTF-8"
         except UnicodeEncodeError:
             return "skipped", key, "text is not valid Unicode"
-        except OSError:  # possibly passing (disk full, permissions): keep the fact
-            log.exception("could not write %s; will retry", key)
-            return "deferred", key, ""
+        except OSError as error:
+            if error.errno in _TRANSIENT:
+                log.exception("could not write %s; will retry", key)
+                return "deferred", key, ""
+            log.exception("cannot write %s", key)
+            return "skipped", key, "cannot write note"
         return "applied", key, ""
 
     def _resolve(self, op: MemoryOp) -> str:
@@ -141,6 +216,8 @@ class MemoryWriter:
             rel = (
                 self._indexed(folder, name)
                 or self._indexed(folder, stem)
+                # The store compares code points: an alias may be typed decomposed.
+                or self._indexed(folder, unicodedata.normalize("NFD", name))
                 or self._on_disk(folder, stem)
                 or f"{folder}/{stem}.md"
             )
@@ -160,7 +237,11 @@ class MemoryWriter:
         if not directory.is_dir():
             return None
         for path in sorted(directory.iterdir()):
-            if path.suffix.lower() == ".md" and path.stem.casefold() == stem.casefold():
+            if (
+                path.suffix.lower() == ".md"
+                and _nfc(path.stem).casefold() == stem.casefold()
+                and path.is_file()
+            ):
                 return f"{folder}/{path.name}"
         return None
 
