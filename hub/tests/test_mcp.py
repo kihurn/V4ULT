@@ -431,3 +431,32 @@ def test_mcp_errors_carry_only_code_and_message(env, caplog, method, headers):
 )
 def test_mcp_dns_rebinding_protection(env, headers, status):
     assert post(env, headers=AUTH | headers, json=INITIALIZE).status_code == status
+
+
+@pytest.mark.parametrize("current", [False, True])
+@pytest.mark.parametrize(
+    "method, params",
+    [
+        ("prompts/get", {"name": MARK}),
+        ("resources/read", {"uri": f"file:///{MARK}"}),
+        ("completion/complete", {"ref": MARK}),
+        ("logging/setLevel", {"level": MARK}),
+        ("resources/subscribe", {"uri": MARK}),
+        (None, None),  # a batch
+    ],
+)
+def test_mcp_error_messages_do_not_echo(env, caplog, method, params, current):
+    caplog.set_level("INFO")
+    headers = AUTH | JSON
+    if method is None:
+        body = [modern(f"no/{MARK}")]
+    elif current:
+        body = modern(method, **params)
+        name = params.get("name") or params.get("uri")
+        headers |= {"MCP-Protocol-Version": "2026-07-28", "Mcp-Method": method}
+        headers |= {"Mcp-Name": name} if name else {}
+    else:
+        body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+    res = post(env, content=json.dumps(body), headers=headers)
+    assert "error" in res.text and MARK not in res.text, res.text
+    assert MARK not in caplog.text

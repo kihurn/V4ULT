@@ -13,6 +13,8 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp.shared.exceptions import MCPError
+from mcp_types import METHOD_NOT_FOUND
 from pydantic import ValidationError
 from va_contracts.hub import MemoryOp, WriteMemoryRequest
 
@@ -30,7 +32,16 @@ from v4ult_hub.vault_models import (
 log = logging.getLogger(__name__)
 
 _SURROGATE = re.compile("[\ud800-\udfff]")
-_ECHOING = ("Parse error", "Validation error")  # the transport appends the input to these
+# The only error messages passed on, cut to these words: the SDK appends input to some.
+_FIXED = (
+    "Parse error",
+    "Validation error",
+    "Method not found",
+    "Invalid request parameters",
+    "Unsupported protocol version",
+    "Body must be a single JSON-RPC request",
+    "Internal server error",
+)
 _EVENT_DATA = re.compile(rb"(?m)^data: ([^\r\n]+)")
 # DNS-rebinding protection: the names an agent reaches the hub by. No Origin is allowed,
 # so a browser page is refused while clients that send none are not.
@@ -73,6 +84,13 @@ def _explain(tool: str, cause: BaseException | None) -> str:
 
 
 class _HubServer(MCPServer):
+    # Tools only. The SDK's own handlers for these quote an unknown name, to caller and log.
+    async def _handle_get_prompt(self, ctx, params):
+        raise MCPError(code=METHOD_NOT_FOUND, message="Method not found")
+
+    async def _handle_read_resource(self, ctx, params):
+        raise MCPError(code=METHOD_NOT_FOUND, message="Method not found")
+
     async def call_tool(self, name: str, arguments: dict[str, Any], context=None):
         tool = self._tool_manager.get_tool(name)
         if tool is None:
@@ -214,11 +232,11 @@ def _without_echo(app):
 
 
 def _scrubbed(body: bytes) -> bytes:
-    """``body`` without an error's ``data`` or echoed text; anything else unchanged."""
+    """``body`` with any error cut to its code and a fixed message; else unchanged."""
     try:
         reply = json.loads(body)
         code, message = reply["error"]["code"], reply["error"]["message"]
-        message = next((p for p in _ECHOING if message.startswith(p)), message)
+        message = next((p for p in _FIXED if message.startswith(p)), "Request failed")
     except (ValueError, KeyError, TypeError, AttributeError):
         return body
     reply["error"] = {"code": code, "message": message}
