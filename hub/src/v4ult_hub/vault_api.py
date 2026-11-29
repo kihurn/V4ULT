@@ -1,0 +1,133 @@
+"""The hub's own ``/vault/v1`` document API.
+
+Error bodies and log lines are fixed text: they never repeat anything from the request.
+"""
+
+import errno
+import logging
+import time
+import traceback
+from dataclasses import asdict
+
+from fastapi import APIRouter, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
+from starlette.exceptions import HTTPException
+from va_contracts.hub import SearchHit, SearchResponse, validate_note_path
+
+from v4ult_hub.core import HubCore
+from v4ult_hub.search import search_core
+from v4ult_hub.vault_models import (
+    DocumentAppend,
+    DocumentCheck,
+    DocumentCreate,
+    DocumentList,
+    DocumentResponse,
+    VaultSearchRequest,
+    WriteResult,
+)
+
+log = logging.getLogger(__name__)
+
+# First match wins, so the ``OSError`` subclasses come before anything wider.
+_ERRORS = (
+    ((ValueError, RecursionError), 400, "invalid request"),
+    (FileExistsError, 409, "already exists"),
+    (PermissionError, 403, "not allowed there"),
+    ((FileNotFoundError, NotADirectoryError), 404, "no such note"),
+)
+
+
+def _classify(error: Exception) -> tuple[int, str]:
+    for kinds, status, detail in _ERRORS:
+        if isinstance(error, kinds):
+            return status, detail
+    if isinstance(error, OSError) and error.errno == errno.ENAMETOOLONG:
+        return 404, "no such note"
+    return 503, "the hub could not complete the request"
+
+
+class _Route(APIRoute):
+    """Turns every failure into a status with a fixed body: never a 500."""
+
+    def get_route_handler(self):
+        handle = super().get_route_handler()
+
+        async def guarded(request: Request):
+            try:
+                return await handle(request)
+            # Starlette's class: FastAPI's own is a subclass of it.
+            except (HTTPException, RequestValidationError):
+                raise
+            except Exception as error:  # noqa: BLE001 - the last stop before a 500
+                status, detail = _classify(error)
+                # The route template, the type and (for our faults) the code locations:
+                # an error's text, and the real path, can hold the request's own.
+                where = ""
+                if status >= 500:
+                    frames = traceback.extract_tb(error.__traceback__)
+                    where = " at " + " < ".join(f"{f.filename}:{f.lineno}" for f in frames[::-1])
+                log.log(
+                    logging.ERROR if status >= 500 else logging.WARNING,
+                    "%s %s refused: %s%s",
+                    request.method,
+                    self.path,
+                    type(error).__name__,
+                    where,
+                )
+                return JSONResponse({"detail": detail}, status)
+
+        return guarded
+
+
+def router(core: HubCore) -> APIRouter:
+    api = APIRouter(prefix="/vault/v1", route_class=_Route)
+
+    # Plain "def": the core blocks, so FastAPI runs these in its thread pool.
+    @api.post("/search")
+    def search(req: VaultSearchRequest) -> SearchResponse:
+        start = time.perf_counter()
+        hits = search_core(
+            core.store,
+            core.embedder,
+            req.query,
+            req.k,
+            req.types,
+            req.folder,
+            req.expand_links,
+        )
+        took_ms = (time.perf_counter() - start) * 1000
+        return SearchResponse(hits=[SearchHit(**asdict(hit)) for hit in hits], took_ms=took_ms)
+
+    @api.get("/documents")
+    def list_documents(
+        folder: str | None = None,
+        type: str | None = None,
+        since: str | None = None,
+        until: str | None = None,
+        limit: int = 50,
+    ) -> DocumentList:
+        return core.documents.list(folder, type, since, until, limit)
+
+    @api.get("/documents/{path:path}")
+    def read(path: str) -> DocumentResponse:
+        return core.documents.read(validate_note_path(path))
+
+    @api.post("/documents", status_code=201)
+    def create(req: DocumentCreate) -> WriteResult:
+        return core.documents.create(req)
+
+    @api.post("/documents/{path:path}/append")
+    def append(path: str, req: DocumentAppend) -> WriteResult:
+        return core.documents.append(validate_note_path(path), req)
+
+    @api.post("/documents/{path:path}/check")
+    def check(path: str, req: DocumentCheck) -> WriteResult:
+        return core.documents.check(validate_note_path(path), req)
+
+    @api.delete("/documents/{path:path}")
+    def delete(path: str, source: str) -> WriteResult:
+        return core.documents.delete(validate_note_path(path), source)
+
+    return api

@@ -1,0 +1,294 @@
+import json
+import logging
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from v4ult_hub.api import create_app
+from v4ult_hub.config import HubSettings
+from v4ult_hub.core import HubCore
+from v4ult_hub.embed import HashEmbedder
+from v4ult_hub.notes import parse_note
+from v4ult_hub.vault_api import router as vault_router
+from v4ult_hub.vault_models import DocumentList, DocumentResponse, WriteResult
+
+TOKEN = "test-token"
+AUTH = {"Authorization": f"Bearer {TOKEN}"}
+DOCS = "/vault/v1/documents"
+GROCERIES = "Lists/Groceries.md"
+MARKER = "PRIVMARK"
+SPEC_ROUTES = {
+    ("POST", "/vault/v1/search"),
+    ("GET", "/vault/v1/documents"),
+    ("GET", "/vault/v1/documents/{path:path}"),
+    ("POST", "/vault/v1/documents"),
+    ("POST", "/vault/v1/documents/{path:path}/append"),
+    ("POST", "/vault/v1/documents/{path:path}/check"),
+    ("DELETE", "/vault/v1/documents/{path:path}"),
+}
+
+
+class Env:
+    def __init__(self, root):
+        self.vault = root / "vault"
+        self.settings = HubSettings(vault_path=self.vault, data_dir=root / "data", token=TOKEN)
+        self.now = time.time()
+        self.core = HubCore.build(self.settings, HashEmbedder(), clock=lambda: self.now)
+        self.app = create_app(self.core, TOKEN)
+
+    def client(self, host="127.0.0.1", headers=AUTH):
+        return TestClient(self.app, client=(host, 50000), headers=headers)
+
+    def settle(self):
+        """Index the vault and move past the human-edit grace of everything in it."""
+        self.core.indexer.sync()
+        self.now += 60
+
+
+@pytest.fixture
+def env(tmp_path):
+    return Env(tmp_path)
+
+
+@pytest.fixture
+def client(env):
+    env.settle()
+    return env.client()
+
+
+def new(title="Groceries", folder="Lists", **changes):
+    return {"folder": folder, "title": title, "body": "- [ ] milk", "source": "otto/1"} | changes
+
+
+def create(client, **changes):
+    res = client.post(DOCS, json=new(**changes))
+    assert res.status_code == 201, res.text
+    return WriteResult.model_validate(res.json())
+
+
+def path_calls(client, path):
+    """The four routes that take a document path."""
+    return [
+        client.get(f"{DOCS}/{path}"),
+        client.post(f"{DOCS}/{path}/append", json={"items": ["x"], "source": "o"}),
+        client.post(f"{DOCS}/{path}/check", json={"item": "x", "done": True, "source": "o"}),
+        client.delete(f"{DOCS}/{path}", params={"source": "o"}),
+    ]
+
+
+def test_routes_are_exactly_the_spec(env):
+    served = [(m, r.path) for r in vault_router(env.core).routes for m in r.methods]
+    assert sorted(served) == sorted(SPEC_ROUTES)
+
+
+def test_create_then_read_document(env, client):
+    result = create(client, frontmatter={"store": "corner"})
+    assert (result.path, result.status) == (GROCERIES, "applied")
+    res = client.get(f"{DOCS}/{GROCERIES}")
+    assert res.status_code == 200
+    note = DocumentResponse.model_validate(res.json())
+    assert note.path == GROCERIES and note.frontmatter["store"] == "corner"
+    assert note.body.startswith("# Groceries")
+    assert [(i.text, i.done) for i in note.items] == [("milk", False)]
+    # The same normalisation as /v1/notes.
+    assert client.get(f"{DOCS}/Lists//Groceries.md").json()["path"] == GROCERIES
+    again = client.post(DOCS, json=new())
+    assert again.status_code == 409
+
+
+def test_list_documents_by_folder(env, client):
+    create(client)
+    create(client, title="Idea", folder="Notes")
+    res = client.get(DOCS, params={"folder": "Lists"})
+    assert res.status_code == 200
+    listed = DocumentList.model_validate(res.json()).documents
+    assert [(d.path, d.title, d.type) for d in listed] == [(GROCERIES, "Groceries", "lists")]
+
+    def paths(**params):
+        return [d["path"] for d in client.get(DOCS, params=params).json()["documents"]]
+
+    assert {GROCERIES, "Notes/Idea.md"} <= set(paths())
+    assert paths(type="notes") == ["Notes/Idea.md"]
+    assert paths(since="2999-01-01") == [] and paths(until="1999-01-01") == []
+    assert len(paths(limit=1)) == 1
+    assert client.get(DOCS, params={"limit": MARKER}).status_code == 422
+
+
+def test_append_and_check_roundtrip(env, client):
+    path = create(client, folder="Lists/Sub").path
+    env.now += 60
+    body = {"items": ["eggs", "Milk."], "source": "otto/1"}
+    res = client.post(f"{DOCS}/{path}/append", json=body)
+    assert res.status_code == 200 and res.json()["status"] == "applied"
+    env.now += 60
+    done = {"item": "eggs", "done": True, "source": "otto/1"}
+    res = client.post(f"{DOCS}/{path}/check", json=done)
+    assert res.status_code == 200 and res.json()["status"] == "applied"
+    items = client.get(f"{DOCS}/{path}").json()["items"]
+    assert items == [{"text": "milk", "done": False}, {"text": "eggs", "done": True}]
+    env.now += 60
+    res = client.post(f"{DOCS}/{path}/check", json=done | {"item": "caviar"})
+    assert (res.status_code, res.json()["status"]) == (200, "skipped")
+    assert client.post(f"{DOCS}/{path}/append", json={"source": "o"}).status_code == 400
+
+
+def test_delete_then_404(env, client):
+    create(client)
+    env.now += 60
+    assert client.delete(f"{DOCS}/{GROCERIES}").status_code == 422  # source is required
+    res = client.delete(f"{DOCS}/{GROCERIES}", params={"source": "otto/del"})
+    assert res.status_code == 200 and res.json()["status"] == "applied"
+    assert (env.vault / ".trash" / GROCERIES).is_file()
+    assert "(source: otto/del)" in (env.vault / "Assistant/Changelog.md").read_text("utf-8")
+    assert [r.status_code for r in path_calls(client, GROCERIES)] == [404] * 4
+
+
+def test_deferred_create_is_201(env, client):
+    create(client)
+    env.settle()
+    # A human is editing: the delete waits, and so does the create queued behind it.
+    (env.vault / GROCERIES).write_text("# Groceries" + chr(10) + "mine")
+    env.now = (env.vault / GROCERIES).stat().st_mtime + 1
+    res = client.delete(f"{DOCS}/{GROCERIES}", params={"source": "o"})
+    assert (res.status_code, res.json()["status"]) == (200, "deferred")
+    assert create(client).status == "deferred"
+    assert client.post(DOCS, json=new()).status_code == 409  # already queued
+
+
+def test_vault_search_any_type(env, client):
+    create(client, title="Pasta", folder="Recipes", type="recipe", body="Boil the rigatoni.")
+    create(client, title="Rig", folder="Notes", body="rigatoni shop")
+
+    def search(**changes):
+        res = client.post("/vault/v1/search", json={"query": "rigatoni"} | changes)
+        assert res.status_code == 200, res.text
+        return [hit["note_path"] for hit in res.json()["hits"]]
+
+    assert search(types=["recipe"]) == ["Recipes/Pasta.md"]
+    assert search(folder="Notes", types=["recipe", "notes", "made-up"]) == ["Notes/Rig.md"]
+    assert search(types=["made-up"]) == []
+    assert {"Recipes/Pasta.md", "Notes/Rig.md"} <= set(search(k=50, expand_links=True))
+    assert client.post("/vault/v1/search", json={"query": ""}).status_code == 422
+
+
+def test_vault_search_drops_unsafe_paths(env, client):
+    for path in ("Notes/Odd: y.md", "../x.md", "Notes/Rig.md"):
+        note = parse_note(path, "rigatoni")
+        env.core.store.upsert_note(
+            note, 0.0, env.core.embedder.embed(["rigatoni"] * len(note.chunks))
+        )
+    res = client.post("/vault/v1/search", json={"query": "rigatoni", "k": 50})
+    assert res.status_code == 200
+    found = {hit["note_path"] for hit in res.json()["hits"]}
+    assert "Notes/Rig.md" in found and "../x.md" not in found
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda c: c.post(DOCS, json=new(title="x", folder="Assistant")),
+        lambda c: c.post(DOCS, json=new(title="x", folder="assistant/Memory")),
+        lambda c: c.post(DOCS, json=new(title="x", folder="../out")),
+        lambda c: c.post(f"{DOCS}/Assistant/Profile.md/append", json={"text": "x", "source": "o"}),
+        lambda c: c.post(
+            f"{DOCS}/Assistant/Profile.md/check",
+            json={"item": "x", "done": True, "source": "o"},
+        ),
+        lambda c: c.delete(f"{DOCS}/Assistant/Profile.md", params={"source": "o"}),
+    ],
+)
+def test_assistant_write_403(env, client, call):
+    before = (env.vault / "Assistant/Profile.md").read_bytes()
+    assert call(client).status_code == 403
+    assert (env.vault / "Assistant/Profile.md").read_bytes() == before
+    assert client.get(f"{DOCS}/Assistant/Profile.md").status_code == 200  # reading is allowed
+
+
+def test_requires_token_401(env):
+    env.settle()
+    assert env.client(headers={}).get(DOCS).status_code == 401
+    assert env.client(headers={"Authorization": "Bearer no"}).get(DOCS).status_code == 401
+    assert env.client(host="192.168.100.41").get(DOCS).status_code == 403
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        f"..%2F{MARKER}.md",
+        f"%2E%2E%2F{MARKER}.md",
+        f"%2Fetc%2F{MARKER}.md",
+        f"C:/{MARKER}.md",
+        f"a%5C{MARKER}.md",
+        f"{MARKER}%00.md",
+    ],
+)
+def test_unsafe_path_400(env, client, caplog, path):
+    with caplog.at_level(logging.DEBUG, logger="v4ult_hub"):
+        for res in path_calls(client, path):
+            assert res.status_code == 400, res.request.method
+            assert MARKER not in res.text
+    assert MARKER not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("call", "status"),
+    [
+        (lambda c: c.get(f"{DOCS}/.obsidian/{MARKER}.md"), 403),
+        (lambda c: c.get(f"{DOCS}/Notes/{MARKER}.md"), 404),
+        (lambda c: c.get(f"{DOCS}/" + MARKER * 40 + ".md"), 404),
+        (lambda c: c.delete(f"{DOCS}/" + MARKER * 40 + ".md?source=o"), 404),
+        (lambda c: c.post(DOCS, json=new(title="..", folder=MARKER)), 400),
+        (lambda c: c.post(DOCS, json=new(title=MARKER, type="person")), 400),
+        (lambda c: c.post(DOCS, json=new(folder=f"{MARKER}/" * 2000)), None),
+        (lambda c: c.post(DOCS, json={"title": MARKER}), 422),
+        (lambda c: c.post(DOCS, content=f'{{"title": "{MARKER}'), 422),
+    ],
+)
+def test_errors_never_500_or_echo(env, client, caplog, call, status):
+    with caplog.at_level(logging.DEBUG, logger="v4ult_hub.vault_api"):
+        res = call(client)
+    assert res.status_code == status if status else res.status_code < 500
+    if res.status_code >= 400:
+        assert MARKER not in res.text
+    assert MARKER not in caplog.text
+
+
+def test_conflict_does_not_echo(env, client, caplog):
+    create(client, title=MARKER)
+    res = client.post(DOCS, json=new(title=MARKER))
+    assert res.status_code == 409 and MARKER not in res.text
+    assert MARKER not in "".join(
+        r.getMessage() for r in caplog.records if r.name == "v4ult_hub.vault_api"
+    )
+
+
+def test_deeply_nested_frontmatter_400(env, client):
+    nested = "[" * 3000 + "]" * 3000
+    body = f'{{"folder":"Notes","title":"x","source":"o","frontmatter":{{"a":{nested}}}}}'
+    res = client.post(DOCS, content=body, headers={"content-type": "application/json"})
+    assert res.status_code == 400
+    assert not (env.vault / "Notes/x.md").exists()
+
+
+def test_unexpected_error_is_not_500(env, client, caplog):
+    (env.vault / "Notes").mkdir()
+    # Valid YAML that cannot become JSON: a date as a nested key.
+    (env.vault / "Notes/odd.md").write_text(f"---\na:\n  2026-01-01: {MARKER}\n---\n")
+    res = client.get(f"{DOCS}/Notes/odd.md")
+    assert res.status_code == 503 and MARKER not in res.text
+    assert "TypeError" in caplog.text and MARKER not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("url", "body"),
+    [
+        (DOCS, new(body="\ud800")),
+        (DOCS, new(frontmatter={"\ud800": 1})),
+        (f"{DOCS}/{GROCERIES}/append", {"items": ["\udc00"], "source": "o"}),
+        ("/vault/v1/search", {"query": "\ud800"}),
+    ],
+)
+def test_surrogate_400(env, client, url, body):
+    res = client.post(url, content=json.dumps(body), headers={"content-type": "application/json"})
+    assert res.status_code == 400 and "surrogate" in res.json()["detail"]
