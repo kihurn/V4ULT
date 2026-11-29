@@ -27,7 +27,7 @@ def store(tmp_path):
 
 
 def core(store, query, k=5, types=None, folder=None, expand_links=False):
-    return search_core(store, EMB, query, k, types, folder, expand_links)[0]
+    return search_core(store, EMB, query, k, types, folder, expand_links)
 
 
 def test_rrf_prefers_items_in_both_lists():

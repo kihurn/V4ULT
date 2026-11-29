@@ -44,14 +44,12 @@ def search_core(
     types: list[str] | None,
     folder: str | None,
     expand_links: bool,
-    clock: Callable[[], float] = time.perf_counter,
-) -> tuple[list[Hit], float]:
-    """The top ``k`` hits and the time taken in milliseconds.
+) -> list[Hit]:
+    """The top ``k`` hits.
 
     ``expand_links`` appends the first chunk of each note the hits link to, whatever its
     type or folder, up to ``2 * k`` hits in total.
     """
-    start = clock()
     [vector] = embedder.embed([query])
     fused = rrf(
         [
@@ -74,7 +72,7 @@ def search_core(
                 if linked and linked.id not in seen:
                     seen.add(linked.id)
                     hits.append(_hit(linked, scores[parent.id] * _LINK_WEIGHT, via_link=True))
-    return hits, (clock() - start) * 1000
+    return hits
 
 
 def search(
@@ -85,7 +83,7 @@ def search(
 ) -> SearchResponse:
     """``search_core`` behind Kira's contract."""
     types = None if req.types is None else [t.value for t in req.types]
-    hits, took_ms = search_core(
-        store, embedder, req.query, req.k, types, None, req.expand_links, clock
-    )
+    start = clock()
+    hits = search_core(store, embedder, req.query, req.k, types, None, req.expand_links)
+    took_ms = (clock() - start) * 1000
     return SearchResponse(hits=[SearchHit(**asdict(hit)) for hit in hits], took_ms=took_ms)
