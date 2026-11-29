@@ -86,8 +86,21 @@ def _reason(error: Exception) -> str:
     return f"{type(error).__name__}: {error}"
 
 
+def _tokenless_health(client: httpx.Client, method: str, path: str) -> Check:
+    """Health is the one open route: it must answer 200 with no ``Authorization``."""
+    name = "health without token is 200"
+    try:
+        response = client.request(method, path)
+        if response.status_code != 200:
+            return Check(name, False, f"status {response.status_code}")
+        HealthResponse.model_validate(response.json())
+        return Check(name, True)
+    except (httpx.HTTPError, ValueError) as error:
+        return Check(name, False, _reason(error))
+
+
 def run_checks(client: httpx.Client, token: str) -> Iterator[Check]:
-    """Every contract route, then each protected one without a token.
+    """Every contract route, then each again without a token: 401, except health.
 
     ``client`` has the hub as its base URL and sends no ``Authorization`` of its own.
     """
@@ -114,6 +127,7 @@ def run_checks(client: httpx.Client, token: str) -> Iterator[Check]:
             except (httpx.HTTPError, ValueError) as error:
                 yield Check(route, False, _reason(error))
         if route == "health":
+            yield _tokenless_health(client, method, path)
             continue
         name = f"{route} without token is 401"
         try:
