@@ -230,8 +230,11 @@ class Store:
         return chunks[0] if chunks else None
 
     def resolve_link(self, target: str) -> str | None:
+        """Match by filename; a note at exactly the linked path wins over its namesakes."""
+        stem = target.rsplit("/", 1)[-1].casefold().removesuffix(".md")
         rows = self._query(
-            "SELECT path FROM notes WHERE stem = ? ORDER BY path LIMIT 1", (target.casefold(),)
+            "SELECT path FROM notes WHERE stem = ? ORDER BY path = ? DESC, path LIMIT 1",
+            (stem, target.removesuffix(".md") + ".md"),
         )
         return rows[0][0] if rows else None
 
@@ -258,11 +261,11 @@ class Store:
         until: str | None,
         limit: int,
     ) -> list[NoteMeta]:
-        """Newest effective date first: ``updated``, else the file's mtime (UTC date).
+        """Newest effective date first: ``updated``, else the mtime's local date.
 
         ``since``/``until`` are inclusive; only their date part counts.
         """
-        effective = "COALESCE(substr(updated, 1, 10), date(mtime, 'unixepoch'))"
+        effective = "COALESCE(substr(updated, 1, 10), date(mtime, 'unixepoch', 'localtime'))"
         where: list[str] = []
         params: list = []
         if folder:

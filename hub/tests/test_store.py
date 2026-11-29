@@ -1,4 +1,5 @@
 import threading
+from datetime import date, datetime
 
 import pytest
 
@@ -206,7 +207,7 @@ def test_list_notes_since_with_time_component(store):
 
 
 def test_list_notes_without_updated_uses_mtime(store):
-    noon_june_2 = 1780401600.0  # 2026-06-02T12:00:00Z
+    noon_june_2 = datetime(2026, 6, 2, 12).timestamp()  # local: the same day in any zone
     add(store, "b.md", "x", mtime=noon_june_2)
     add(store, "c.md", "---\nupdated: 2026-06-03\n---\nx")
     add(store, "d.md", "---\nupdated: 2026-06-01T23:00:00\n---\nx")
@@ -219,3 +220,30 @@ def test_list_notes_without_updated_uses_mtime(store):
     assert listed() == ["c.md", "a.md", "b.md", "d.md"]
     assert listed(since="2026-06-02", until="2026-06-02") == ["a.md", "b.md"]
     assert store.list_notes(None, None, None, None, 10)[2].updated is None
+
+
+def test_list_notes_mtime_date_is_local(store):
+    # One each side of UTC midnight: any non-zero offset moves one of them to another day.
+    stamps = {"late.md": 1780443000.0, "early.md": 1780360200.0}  # 06-02 23:30Z, 00:30Z
+    for path, mtime in stamps.items():
+        add(store, path, "x", mtime=mtime)
+        day = date.fromtimestamp(mtime).isoformat()
+        assert path in [n.path for n in store.list_notes(None, None, day, day, 10)]
+
+
+def test_resolve_link_path_and_extension(store):
+    add(store, "People/Dad.md", "x")
+    add(store, "v1.2 notes.md", "x")
+    for target in ("People/Dad", "Dad.md", "people/DAD.MD", "Dad"):
+        assert store.resolve_link(target) == "People/Dad.md"
+    assert store.resolve_link("v1.2 notes") == "v1.2 notes.md"
+    assert store.resolve_link("People/") is None
+
+
+def test_resolve_link_prefers_exact_path(store):
+    add(store, "A/Dad.md", "x")
+    add(store, "People/Dad.md", "x")
+    for target in ("People/Dad", "People/Dad.md"):
+        assert store.resolve_link(target) == "People/Dad.md"
+    for target in ("Dad", "Elsewhere/Dad"):
+        assert store.resolve_link(target) == "A/Dad.md"

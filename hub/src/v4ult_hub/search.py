@@ -1,13 +1,22 @@
 """Hybrid search: keyword and vector candidates fused by reciprocal rank."""
 
+import logging
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 
-from va_contracts.hub import SearchHit, SearchRequest, SearchResponse
+from va_contracts.hub import (
+    SearchHit,
+    SearchRequest,
+    SearchResponse,
+    validate_note_path,
+)
 
 from v4ult_hub.embed import Embedder
 from v4ult_hub.store import Store, StoredChunk
+
+_log = logging.getLogger(__name__)
+_warned: set[str] = set()
 
 _CANDIDATES = 30
 _LINK_WEIGHT = 0.5
@@ -36,6 +45,18 @@ def _hit(chunk: StoredChunk, score: float, via_link: bool = False) -> Hit:
     return Hit(chunk.note_path, chunk.heading_path, chunk.text, score, chunk.frontmatter, via_link)
 
 
+def _safe_path(path: str) -> bool:
+    """Whether the contract's ``NotePath`` accepts ``path``; warns once per rejected path."""
+    try:
+        validate_note_path(path)
+    except ValueError:
+        if path not in _warned:
+            _warned.add(path)
+            _log.warning("search skips unsafe note path: %r", path)
+        return False
+    return True
+
+
 def search_core(
     store: Store,
     embedder: Embedder,
@@ -45,31 +66,33 @@ def search_core(
     folder: str | None,
     expand_links: bool,
 ) -> list[Hit]:
-    """The top ``k`` hits.
+    """The top ``k`` hits, skipping notes whose path the contract rejects.
 
     ``expand_links`` appends the first chunk of each note the hits link to, whatever its
     type or folder, up to ``2 * k`` hits in total.
     """
     [vector] = embedder.embed([query])
-    fused = rrf(
-        [
-            store.fts_candidates(query, _CANDIDATES, types, folder),
-            store.vec_candidates(vector, _CANDIDATES, types, folder),
-        ]
-    )[:k]
-    scores = dict(fused)
-    chunks = store.get_chunks(list(scores))
-    hits = [_hit(chunk, scores[chunk.id]) for chunk in chunks]
+    scores = dict(
+        rrf(
+            [
+                store.fts_candidates(query, _CANDIDATES, types, folder),
+                store.vec_candidates(vector, _CANDIDATES, types, folder),
+            ]
+        )
+    )
+    # Filter before cutting to k, so a rejected note takes no slot and expands no links.
+    parents = [c for c in store.get_chunks(list(scores)) if _safe_path(c.note_path)][:k]
+    hits = [_hit(chunk, scores[chunk.id]) for chunk in parents]
     if expand_links:
-        seen = set(scores)
+        seen = {chunk.id for chunk in parents}
         # Parents are best first, so a note linked twice gets the higher score.
-        for parent in chunks:
+        for parent in parents:
             for target in parent.links:
                 if len(hits) >= 2 * k:
                     break
                 path = store.resolve_link(target)
                 linked = store.first_chunk(path) if path else None
-                if linked and linked.id not in seen:
+                if linked and linked.id not in seen and _safe_path(linked.note_path):
                     seen.add(linked.id)
                     hits.append(_hit(linked, scores[parent.id] * _LINK_WEIGHT, via_link=True))
     return hits
