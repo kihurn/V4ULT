@@ -15,6 +15,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.shared.exceptions import MCPError
 from mcp_types import METHOD_NOT_FOUND
+from mcp_types.version import SUPPORTED_PROTOCOL_VERSIONS
 from pydantic import ValidationError
 from va_contracts.hub import MemoryOp, WriteMemoryRequest
 
@@ -199,7 +200,7 @@ def build_mcp(core: HubCore) -> MCPServer:
 
 
 def _without_echo(app):
-    """Strip every JSON-RPC error to its code and message, whatever the HTTP status."""
+    """Strip every JSON-RPC error of what the caller sent, whatever the HTTP status."""
 
     async def wrapped(scope, receive, send) -> None:
         held = []  # the start and body of a JSON reply, until it is complete
@@ -231,15 +232,27 @@ def _without_echo(app):
     return wrapped
 
 
+def _all_known(versions: list) -> bool:
+    return all(version in SUPPORTED_PROTOCOL_VERSIONS for version in versions)
+
+
 def _scrubbed(body: bytes) -> bytes:
-    """``body`` with any error cut to its code and a fixed message; else unchanged."""
+    """``body`` with any error cut to its code, a fixed message and the supported versions.
+
+    Anything else is unchanged.
+    """
     try:
         reply = json.loads(body)
         code, message = reply["error"]["code"], reply["error"]["message"]
         message = next((p for p in _FIXED if message.startswith(p)), "Request failed")
     except (ValueError, KeyError, TypeError, AttributeError):
         return body
+    data = reply["error"].get("data")
     reply["error"] = {"code": code, "message": message}
+    # For version negotiation. Passed on only if every entry is one the SDK itself lists.
+    supported = data.get("supported") if isinstance(data, dict) else None
+    if isinstance(supported, list) and supported and _all_known(supported):
+        reply["error"]["data"] = {"supported": supported}
     return json.dumps(reply).encode()
 
 

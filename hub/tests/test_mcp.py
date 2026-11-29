@@ -8,16 +8,18 @@ import time
 
 import httpx2
 import pytest
+import uvicorn
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp_types.version import HANDSHAKE_PROTOCOL_VERSIONS, MODERN_PROTOCOL_VERSIONS
 from starlette.testclient import TestClient
 
 from v4ult_hub import server
 from v4ult_hub.config import HubSettings
 from v4ult_hub.core import HubCore
 from v4ult_hub.embed import HashEmbedder
-from v4ult_hub.mcp_server import build_mcp, create_mcp_app
+from v4ult_hub.mcp_server import _scrubbed, build_mcp, create_mcp_app
 
 TOKEN = "test-token"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
@@ -386,13 +388,16 @@ def test_mcp_current_protocol_errors_do_not_echo(env, caplog, body, status, expe
     assert MARK not in res.text and MARK not in caplog.text
 
 
-def test_mcp_unknown_protocol_version_is_not_echoed(env):
+def test_mcp_unknown_protocol_version_is_not_echoed(env, caplog):
+    caplog.set_level("INFO")
     body = modern(name="search_notes")
     body["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] = MARK
     res = post_modern(env, body, **{"MCP-Protocol-Version": MARK})
     assert res.status_code == 400
-    assert set(res.json()["error"]) == {"code", "message"}
-    assert MARK not in res.text
+    error = res.json()["error"]
+    assert error["message"] == "Unsupported protocol version"
+    assert error["data"] == {"supported": list(MODERN_PROTOCOL_VERSIONS)}
+    assert MARK not in res.text and MARK not in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -460,3 +465,55 @@ def test_mcp_error_messages_do_not_echo(env, caplog, method, params, current):
     res = post(env, content=json.dumps(body), headers=headers)
     assert "error" in res.text and MARK not in res.text, res.text
     assert MARK not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "data, kept",
+    [
+        ({"supported": ["2026-07-28"], "requested": MARK, "x": MARK}, ["2026-07-28"]),
+        ({"supported": ["2026-07-28", MARK]}, None),  # not the server's own list
+        ({"supported": MARK}, None),
+        ({"supported": [{MARK: 1}]}, None),
+        ({"supported": []}, None),
+        ([MARK], None),
+        (MARK, None),
+    ],
+)
+def test_error_data_keeps_only_the_servers_versions(data, kept):
+    error = {"code": -32022, "message": "Unsupported protocol version", "data": data}
+    body = _scrubbed(json.dumps({"jsonrpc": "2.0", "id": 1, "error": error}).encode())
+    assert MARK.encode() not in body
+    assert json.loads(body)["error"].get("data") == (kept and {"supported": kept})
+
+
+def test_sdk_client_falls_back_to_the_older_protocol(env, monkeypatch):
+    # A client newer than the hub: its first probe names a version the hub does not have.
+    monkeypatch.setattr("mcp.client._probe.LATEST_MODERN_VERSION", "2099-01-01")
+    port = free_port()
+    http = uvicorn.Server(uvicorn.Config(create_mcp_app(env.core, TOKEN), port=port, lifespan="on"))
+    thread = threading.Thread(target=lambda: asyncio.run(http.serve()), daemon=True)
+    thread.start()
+    statuses = []
+
+    async def connect():
+        async def seen(response):
+            statuses.append(response.status_code)
+
+        async with (
+            httpx2.AsyncClient(headers=AUTH, event_hooks={"response": [seen]}) as client,
+            Client(
+                streamable_http_client(f"http://127.0.0.1:{port}/mcp", http_client=client)
+            ) as mcp,
+        ):
+            return mcp.protocol_version, len((await mcp.list_tools()).tools)
+
+    try:
+        deadline = time.monotonic() + 10
+        while not http.started and time.monotonic() < deadline:
+            time.sleep(0.01)
+        version, tools = asyncio.run(connect())
+    finally:
+        http.should_exit = True
+        thread.join(10)
+    assert statuses[0] == 400  # the probe was refused
+    assert version in HANDSHAKE_PROTOCOL_VERSIONS and tools == len(TOOLS)
