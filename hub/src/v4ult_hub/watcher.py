@@ -59,8 +59,10 @@ class VaultEventHandler(FileSystemEventHandler):
                 rel = Path(path).relative_to(self._vault).as_posix()
                 self._changed(rel)
                 # A folder can leave or enter the vault without any per-file events, and
-                # Windows reports its removal as a file event, so is_directory is not asked.
-                if event.event_type != "modified":
+                # Windows reports its removal as a file event, so any non-.md path may be one.
+                if event.event_type != "modified" and (
+                    event.is_directory or not rel.lower().endswith(".md")
+                ):
                     for child in self._indexer.paths_under(rel):
                         self._changed(child)
             except Exception:  # raising here would kill the observer thread

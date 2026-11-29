@@ -195,6 +195,18 @@ def test_earlier_own_write_still_own_before_next_event(settings):
     assert indexer.last_external_change("a.md") is None
 
 
+def test_external_change_survives_later_own_write(settings):
+    now = [50_000.0]
+    indexer, _, _ = build(settings, clock=lambda: now[0])
+    write(settings, "a.md", "human text", mtime=1000)
+    indexer.record_change("a.md")
+    now[0] += 1
+    write(settings, "a.md", "hub text", mtime=2000)
+    indexer.mark_own_write("a.md", 2000)
+    indexer.record_change("a.md")
+    assert indexer.last_external_change("a.md") == 50_000.0
+
+
 def test_conflict_tracked_and_logged(settings):
     seen = []
     indexer, store, _ = build(settings, on_conflict=seen.append)

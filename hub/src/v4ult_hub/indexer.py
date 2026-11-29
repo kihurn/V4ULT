@@ -18,7 +18,7 @@ log = logging.getLogger(__name__)
 
 _HIDDEN_DIRS = {".obsidian", ".trash"}
 _IGNORED = (".syncthing.*", "~syncthing~*", "*.sync-conflict-*", *_HIDDEN_DIRS)
-_OWN_WRITES_KEPT = 8
+_WRITES_KEPT = 8  # per path
 
 
 def is_ignored(rel_path: str) -> bool:
@@ -54,7 +54,7 @@ class Indexer:
         self._store_lock = threading.Lock()  # makes "still current?" and the write one step
         self._state_lock = threading.Lock()
         self._own: dict[str, deque[float]] = {}
-        self._seen: dict[str, tuple[float, float | None]] = {}  # arrival time, mtime then
+        self._seen: dict[str, deque[tuple[float, float | None]]] = {}  # arrival, mtime then
         self._conflicts: set[str] = set()
 
     # -- indexing
@@ -144,7 +144,7 @@ class Indexer:
 
     def mark_own_write(self, rel_path: str, mtime: float) -> None:
         with self._state_lock:
-            self._own.setdefault(rel_path, deque(maxlen=_OWN_WRITES_KEPT)).append(mtime)
+            self._own.setdefault(rel_path, deque(maxlen=_WRITES_KEPT)).append(mtime)
 
     def is_own_write(self, rel_path: str, mtime: float) -> bool:
         with self._state_lock:
@@ -153,14 +153,21 @@ class Indexer:
     def record_change(self, rel_path: str) -> None:
         """The watcher saw ``rel_path`` change just now."""
         info = self._stat(rel_path)
+        mtime = info.st_mtime if info else None
         with self._state_lock:
-            self._seen[rel_path] = (self._clock(), info.st_mtime if info else None)
+            seen = self._seen.setdefault(rel_path, deque(maxlen=_WRITES_KEPT))
+            if seen and seen[-1][1] == mtime:  # one write fires several events
+                seen.pop()
+            seen.append((self._clock(), mtime))
 
     def last_external_change(self, rel_path: str) -> float | None:
         # Judged now, not at event time: the event can beat the writer's mark_own_write.
         with self._state_lock:
-            arrived, mtime = self._seen.get(rel_path, (None, None))
-        return None if mtime is not None and self.is_own_write(rel_path, mtime) else arrived
+            own = self._own.get(rel_path, ())
+            return max(
+                (at for at, mtime in self._seen.get(rel_path, ()) if mtime not in own),
+                default=None,
+            )
 
     # -- sync conflicts
 
