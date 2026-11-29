@@ -49,6 +49,8 @@ def _not_found() -> Iterator[None]:
 
 
 def create_app(core: HubCore, token: str) -> FastAPI:
+    if not token:  # the middleware is only built on the first request
+        raise ValueError("the hub token must not be empty")
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(AccessMiddleware, allowed_clients=core.settings.allowed_clients, token=token)
 

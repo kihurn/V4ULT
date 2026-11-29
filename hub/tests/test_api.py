@@ -248,6 +248,12 @@ def test_health_degraded_on_conflict(env, client):
     assert client.get("/v1/health").json()["status"] == "ok"
 
 
+def test_empty_token_refused_at_startup(env):
+    # Starlette builds middleware on the first request, too late to stop the server starting.
+    with pytest.raises(ValueError, match="token"):
+        create_app(env.core, "")
+
+
 @pytest.mark.parametrize("data_dir", ["vault", "vault/data", "vault/x/../data"])
 def test_data_dir_inside_vault_rejected(tmp_path, data_dir):
     settings = HubSettings(vault_path=tmp_path / "vault", data_dir=tmp_path / data_dir, token=TOKEN)
