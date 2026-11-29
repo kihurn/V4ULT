@@ -230,9 +230,12 @@ class Store:
         return chunks[0] if chunks else None
 
     def resolve_link(self, target: str) -> str | None:
-        """By filename alone: a folder prefix and ``.md`` in the link are ignored."""
+        """Match by filename; a note at exactly the linked path wins over its namesakes."""
         stem = target.rsplit("/", 1)[-1].casefold().removesuffix(".md")
-        rows = self._query("SELECT path FROM notes WHERE stem = ? ORDER BY path LIMIT 1", (stem,))
+        rows = self._query(
+            "SELECT path FROM notes WHERE stem = ? ORDER BY path = ? DESC, path LIMIT 1",
+            (stem, target.removesuffix(".md") + ".md"),
+        )
         return rows[0][0] if rows else None
 
     def resolve_entity(self, folder: str, name: str) -> str | None:

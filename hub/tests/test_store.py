@@ -1,5 +1,5 @@
 import threading
-from datetime import date
+from datetime import date, datetime
 
 import pytest
 
@@ -207,7 +207,7 @@ def test_list_notes_since_with_time_component(store):
 
 
 def test_list_notes_without_updated_uses_mtime(store):
-    noon_june_2 = 1780401600.0  # 2026-06-02T12:00:00Z
+    noon_june_2 = datetime(2026, 6, 2, 12).timestamp()  # local: the same day in any zone
     add(store, "b.md", "x", mtime=noon_june_2)
     add(store, "c.md", "---\nupdated: 2026-06-03\n---\nx")
     add(store, "d.md", "---\nupdated: 2026-06-01T23:00:00\n---\nx")
@@ -238,3 +238,12 @@ def test_resolve_link_path_and_extension(store):
         assert store.resolve_link(target) == "People/Dad.md"
     assert store.resolve_link("v1.2 notes") == "v1.2 notes.md"
     assert store.resolve_link("People/") is None
+
+
+def test_resolve_link_prefers_exact_path(store):
+    add(store, "A/Dad.md", "x")
+    add(store, "People/Dad.md", "x")
+    for target in ("People/Dad", "People/Dad.md"):
+        assert store.resolve_link(target) == "People/Dad.md"
+    for target in ("Dad", "Elsewhere/Dad"):
+        assert store.resolve_link(target) == "A/Dad.md"
