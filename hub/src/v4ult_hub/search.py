@@ -1,13 +1,21 @@
 """Hybrid search: keyword and vector candidates fused by reciprocal rank."""
 
+import logging
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 
-from va_contracts.hub import SearchHit, SearchRequest, SearchResponse
+from va_contracts.hub import (
+    SearchHit,
+    SearchRequest,
+    SearchResponse,
+    validate_note_path,
+)
 
 from v4ult_hub.embed import Embedder
 from v4ult_hub.store import Store, StoredChunk
+
+_log = logging.getLogger(__name__)
 
 _CANDIDATES = 30
 _LINK_WEIGHT = 0.5
@@ -75,6 +83,16 @@ def search_core(
     return hits
 
 
+def _in_contract(hit: Hit) -> bool:
+    """False, with a warning, for a filename the contract's ``NotePath`` rejects."""
+    try:
+        validate_note_path(hit.note_path)
+    except ValueError:
+        _log.warning("search hit dropped, unsafe note path: %r", hit.note_path)
+        return False
+    return True
+
+
 def search(
     store: Store,
     embedder: Embedder,
@@ -86,4 +104,6 @@ def search(
     start = clock()
     hits = search_core(store, embedder, req.query, req.k, types, None, req.expand_links)
     took_ms = (clock() - start) * 1000
-    return SearchResponse(hits=[SearchHit(**asdict(hit)) for hit in hits], took_ms=took_ms)
+    return SearchResponse(
+        hits=[SearchHit(**asdict(hit)) for hit in hits if _in_contract(hit)], took_ms=took_ms
+    )

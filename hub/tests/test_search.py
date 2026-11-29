@@ -84,3 +84,11 @@ def test_search_wraps_core_in_contract(store):
     assert isinstance(res, SearchResponse) and res.took_ms == 250.0
     assert [(h.note_path, h.via_link) for h in res.hits] == [(MOM, False), (TRIP, True)]
     assert res.hits[0].heading == "Mom"
+
+
+@pytest.mark.parametrize("path", ["Weird: x.md", r"Notes/back\slash.md", "Notes/../x.md"])
+def test_invalid_path_hit_dropped(store, caplog, path):
+    add(store, path, "zebra crossing")
+    res = search(store, EMB, SearchRequest(query="zebra crossing", k=10))
+    assert path not in [h.note_path for h in res.hits] and len(res.hits) == 4
+    assert repr(path) in caplog.text
