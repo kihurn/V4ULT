@@ -92,3 +92,15 @@ def test_invalid_path_hit_dropped(store, caplog, path):
     res = search(store, EMB, SearchRequest(query="zebra crossing", k=10))
     assert path not in [h.note_path for h in res.hits] and len(res.hits) == 4
     assert repr(path) in caplog.text
+
+
+def test_unsafe_hit_does_not_reduce_k_or_expand(store, caplog):
+    add(store, "Odd: y.md", "zebra zebra zebra [[Child]]")
+    add(store, "One.md", "zebra zebra grazing near [[Odd: y]]")
+    add(store, "Two.md", "zebra crossing the road slowly today")
+    add(store, "Child.md", "unrelated words")
+    for _ in range(2):
+        hits = core(store, "zebra", k=2, expand_links=True)
+        assert [(h.note_path, h.via_link) for h in hits] == [("One.md", False), ("Two.md", False)]
+    [record] = caplog.records
+    assert record.getMessage().endswith(repr("Odd: y.md"))
