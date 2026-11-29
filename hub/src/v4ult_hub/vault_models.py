@@ -77,3 +77,5 @@ class DocumentOp(BaseModel):
     create: DocumentCreate | None = None
     append: DocumentAppend | None = None
     check: DocumentCheck | None = None
+    # Delete only: the note's hash when the request arrived. None if there was no note yet.
+    expected_hash: str | None = None

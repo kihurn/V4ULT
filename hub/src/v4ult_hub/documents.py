@@ -169,6 +169,11 @@ class DocumentWriter:
             # A queued create may be about to make the note.
             if _fold(rel) not in self._queue.waiting() and not (self._vault / rel).is_file():
                 raise FileNotFoundError(f"no such note: {rel}")
+            if op.action == "delete":
+                # What was asked to be deleted: a deferred retry must not take a later version.
+                path = self._vault / rel
+                digest = vaultio.file_hash(path) if path.is_file() else None
+                op = op.model_copy(update={"expected_hash": digest})
             return self._run(op)
 
     def _run(self, op: DocumentOp) -> WriteResult:
@@ -220,6 +225,8 @@ class DocumentWriter:
         digest = vaultio.file_hash(path)
         if digest is None:
             raise Skip("note not found")
+        if digest != op.expected_hash:
+            raise Skip("note changed since the delete was requested")
         if self._recent(path):
             return False
         trashed = vaultio.move_to_trash(path, digest, vault=self._vault, clock=self._clock)
