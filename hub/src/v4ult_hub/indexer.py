@@ -164,8 +164,11 @@ class Indexer:
         with self._state_lock:
             return any(own == mtime for _, own in self._own.get(rel_path, ()))
 
-    def record_change(self, rel_path: str, at: float | None = None) -> None:
-        """``rel_path`` changed; ``at`` is when the event was received, if before now."""
+    def record_change(self, rel_path: str, at: float | None = None, external: bool = False) -> None:
+        """``rel_path`` changed; ``at`` is when the event was received, if before now.
+
+        ``external`` means someone else is known to have made it, whatever the mtime says.
+        """
         at = self._clock() if at is None else at
         info = self._stat(rel_path)
         mtime = info.st_mtime if info else None
@@ -175,6 +178,8 @@ class Indexer:
                 self._own.pop(rel_path, None)
                 self._seen.pop(rel_path, None)
             seen = self._seen.setdefault(rel_path, deque())
+            if external:
+                mtime = None  # never matches an own mark, nor is replaced by a later one
             if seen and seen[-1][1] == mtime:  # one write fires several events
                 seen.pop()
             seen.append((at, mtime))

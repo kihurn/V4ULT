@@ -124,6 +124,23 @@ def test_syncthing_rename_into_place_is_an_arrival(rig):
     assert rig.due() == ["People/Mom.md"]
 
 
+@pytest.mark.parametrize("temp", [".syncthing.Mom.md.tmp", "~syncthing~Mom.md.tmp"])
+def test_syncthing_delivery_external_even_if_hub_wrote_first(rig, temp):
+    # The hub replaced the file before the observer reached the delivery event.
+    rig.write("People/Mom.md", mtime=1000)
+    rig.indexer.mark_own_write("People/Mom.md", 1000)
+    rig.send(FileMovedEvent, f"People/{temp}", "People/Mom.md")
+    rig.send(FileModifiedEvent, "People/Mom.md")  # the hub's own replace, same mtime
+    assert rig.indexer.last_external_change("People/Mom.md") is not None
+
+
+def test_hub_rename_into_place_stays_own(rig):
+    rig.write("a.md", mtime=1000)
+    rig.indexer.mark_own_write("a.md", 1000)
+    rig.send(FileMovedEvent, "tmp1234.tmp", "a.md")
+    assert rig.indexer.last_external_change("a.md") is None
+
+
 def test_rename_notifies_old_and_new(rig):
     rig.write("b.md")
     rig.send(FileMovedEvent, "a.md", "b.md")
@@ -211,7 +228,7 @@ def test_arrival_is_the_time_the_event_was_received(rig, monkeypatch):
 
 
 def test_handler_error_does_not_escape(rig, monkeypatch):
-    def boom(rel):
+    def boom(*_):
         raise OSError("locked")
 
     monkeypatch.setattr(rig.indexer, "record_change", boom)

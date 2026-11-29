@@ -19,6 +19,8 @@ log = logging.getLogger(__name__)
 # Not "opened"/"closed": the indexer's own reads raise those on Linux.
 _CHANGES = {"created", "modified", "moved", "deleted"}
 _TICK_S = 0.5
+# Syncthing renames these into place; the hub never writes through such a name.
+_SYNCTHING_TEMPS = (".syncthing.", "~syncthing~")
 
 
 class Debouncer:
@@ -54,11 +56,14 @@ class VaultEventHandler(FileSystemEventHandler):
         if event.is_directory and event.event_type == "modified":
             return
         received = self._indexer.now()  # before any slow work: the arrival time
+        delivery = event.event_type == "moved" and Path(event.src_path).name.startswith(
+            _SYNCTHING_TEMPS
+        )
         # A move is both ends: Syncthing delivers every file by renaming a temp file.
         for path in filter(None, (event.src_path, event.dest_path)):
             try:
                 rel = Path(path).relative_to(self._vault).as_posix()
-                self._changed(rel, received)
+                self._changed(rel, received, delivery and path == event.dest_path)
                 # A folder can leave or enter the vault without any per-file events, and
                 # Windows reports its removal as a file event, so any non-.md path may be one.
                 if event.event_type != "modified" and (
@@ -69,11 +74,11 @@ class VaultEventHandler(FileSystemEventHandler):
             except Exception:  # raising here would kill the observer thread
                 log.exception("could not handle a change to %s", path)
 
-    def _changed(self, rel_path: str, received: float) -> None:
+    def _changed(self, rel_path: str, received: float, external: bool = False) -> None:
         if is_conflict(rel_path):  # before is_ignored, which also matches conflicts
             self._indexer.refresh_conflict(rel_path)
         elif not is_ignored(rel_path):
-            self._indexer.record_change(rel_path, received)
+            self._indexer.record_change(rel_path, received, external)
             self._debouncer.notify(rel_path)
 
 
