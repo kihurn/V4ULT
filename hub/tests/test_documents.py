@@ -12,7 +12,7 @@ from v4ult_hub import vaultio
 from v4ult_hub.config import HubSettings
 from v4ult_hub.documents import DocumentWriter
 from v4ult_hub.embed import HashEmbedder
-from v4ult_hub.indexer import Indexer
+from v4ult_hub.indexer import Indexer, is_conflict
 from v4ult_hub.notes import parse_note
 from v4ult_hub.store import Store
 from v4ult_hub.vault_models import (
@@ -286,7 +286,9 @@ def test_new_file_during_the_move_keeps_both(env, monkeypatch):
     monkeypatch.setattr(vaultio, "_rename_new", rename)
     assert env.docs.delete(GROCERIES, "otto").status == "deferred"
     assert path.read_bytes() == b"brand new\n"
-    assert read(env, f".trash/{GROCERIES}") == "edited\n"
+    [kept] = [n for n in os.listdir(path.parent) if n != "Groceries.md"]
+    assert is_conflict(f"Lists/{kept}") and (path.parent / kept).read_text() == "edited\n"
+    assert [p for p in (env.vault / ".trash").rglob("*") if p.is_file()] == []
 
 
 @pytest.mark.parametrize("without", ["renameat2", "renameat2 and hard links"])
@@ -557,6 +559,28 @@ def test_queued_create_gives_way_to_a_human_file(env):
     env.now[0] += 10
     assert env.memory.retry_deferred() == 0
     assert os.listdir(env.vault / "Lists") == ["groceries.md"] and queued(env) == []
+
+
+def test_create_over_a_note_with_a_queued_append_conflicts(env):
+    put(env, GROCERIES, "# Groceries\n", age=1)
+    append(env, items=["x"])
+    before = queued(env)
+    with pytest.raises(FileExistsError):
+        create(env)
+    assert queued(env) == before
+
+
+def test_create_after_a_queued_delete_replaces_the_note(env):
+    put(env, GROCERIES, "old version\n", age=1)
+    assert env.docs.delete(GROCERIES, "otto").status == "deferred"
+    assert create(env, body="new version").status == "deferred"
+    with pytest.raises(FileExistsError):
+        create(env)  # one create is already waiting
+    for _ in range(2):  # the delete's own arrival may hold the create back once
+        env.now[0] += 10
+        env.memory.retry_deferred()
+    assert read(env, f".trash/{GROCERIES}") == "old version\n"
+    assert "new version" in read(env) and queued(env) == []
 
 
 def test_ops_after_a_queued_delete(env):

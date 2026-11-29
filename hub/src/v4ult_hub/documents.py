@@ -111,13 +111,13 @@ class DocumentWriter:
         self._compose(request).encode("utf-8")  # unusable text is refused now, not later
         with self._queue.lock:
             key = _fold(rel)
-            queued = any(
-                r["key"] == key and r.get("doc", {}).get("action") == "create"
-                for r in self._queue.entries
-            )
+            queued = {
+                r.get("doc", {}).get("action") for r in self._queue.entries if r["key"] == key
+            }
             path = self._vault / rel
-            if queued or (
-                key not in self._queue.waiting() and _entry_named(path.parent, path.name)
+            # A queued delete is the one thing that makes an existing title free.
+            if "create" in queued or (
+                "delete" not in queued and _entry_named(path.parent, path.name)
             ):
                 raise FileExistsError(f"title already exists: {rel}")
             return self._run(op)

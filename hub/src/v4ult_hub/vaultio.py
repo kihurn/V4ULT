@@ -320,8 +320,17 @@ def move_to_trash(
 
 
 def _restore(trashed: Path, path: Path) -> None:
-    if not _rename_new(trashed, path):
-        log.error("a new %s appeared; the version being deleted stays in %s", path, trashed)
+    """Put a wrongly moved version back; beside a newer file if one has appeared."""
+    if _rename_new(trashed, path):
+        return
+    # Nobody has seen this text: left in .trash it would stay hidden.
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    kept = _conflict_path(path, stamp)
+    attempt = 1
+    while not _rename_new(trashed, kept):
+        attempt += 1
+        kept = _conflict_path(path, f"{stamp}-{attempt}")
+    log.error("a new %s appeared; the version being deleted is kept in %s", path, kept)
 
 
 def _swap_back(temp: str, path: Path, ours: int) -> None:
@@ -336,11 +345,15 @@ def _swap_back(temp: str, path: Path, ours: int) -> None:
     _show_as_conflict(temp, path)
 
 
+def _conflict_path(path: Path, tag: str) -> Path:
+    return path.with_name(f"{_cap(path.stem, 180)}.sync-conflict-v4ult-{tag}.md")
+
+
 def _show_as_conflict(temp: str, path: Path) -> None:
     """Someone's text is stuck under a hidden name: show it to them as a sync conflict."""
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     unique = Path(temp).stem.removeprefix(".v4ult-")  # a rename would overwrite
-    kept = path.with_name(f"{_cap(path.stem, 180)}.sync-conflict-v4ult-{stamp}-{unique}.md")
+    kept = _conflict_path(path, f"{stamp}-{unique}")
     log.error("a newer version of %s is kept in %s", path, kept)
     os.rename(temp, kept)
 
