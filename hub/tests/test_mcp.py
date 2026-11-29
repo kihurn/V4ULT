@@ -337,3 +337,60 @@ def test_watcher_crash_at_start_exits_at_once(run_main, monkeypatch):
     assert run_main(lambda self: served.append(self), free_port()) == 1
     assert time.monotonic() - started < server._WATCHER_READY_S / 2
     assert not served
+
+
+def modern(method="tools/call", **params):
+    meta = {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+    }
+    return {"jsonrpc": "2.0", "id": 1, "method": method, "params": {"_meta": meta, **params}}
+
+
+def post_modern(env, body, **headers):
+    fixed = {
+        "Content-Type": "application/json",
+        "MCP-Protocol-Version": "2026-07-28",
+        "Mcp-Method": "tools/call",
+        "Mcp-Name": "search_notes",
+    }
+    return post(env, content=json.dumps(body), headers=AUTH | fixed | headers)
+
+
+@pytest.mark.parametrize(
+    "body, status, expected",
+    [
+        (modern(name="search_notes", arguments=MARK), 400, "Invalid request parameters"),
+        (
+            modern(name="search_notes", arguments={"query": MARK, "k": MARK}),
+            200,
+            "search_notes: invalid arguments: k",
+        ),
+        (
+            modern(name="search_notes", arguments={"query": f"{MARK}\ud800"}),
+            200,
+            "request text holds a lone surrogate",
+        ),
+        (
+            {"jsonrpc": "2.0", "id": 1, "method": 5, "params": MARK},
+            400,
+            "Body must be a single JSON-RPC request",
+        ),
+    ],
+)
+def test_mcp_current_protocol_errors_do_not_echo(env, caplog, body, status, expected):
+    caplog.set_level("INFO")
+    res = post_modern(env, body)
+    assert res.status_code == status and expected in res.text
+    assert MARK not in res.text and MARK not in caplog.text
+
+
+def test_mcp_unknown_protocol_version_is_the_one_echo(env):
+    body = modern(name="search_notes")
+    body["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] = MARK
+    res = post_modern(env, body, **{"MCP-Protocol-Version": MARK})
+    error = res.json()["error"]
+    assert res.status_code == 400 and error["message"] == "Unsupported protocol version"
+    # The protocol requires the version back, for negotiation. Nothing else comes back.
+    assert error.pop("data")["requested"] == MARK
+    assert MARK not in json.dumps(error)
