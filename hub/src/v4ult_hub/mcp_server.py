@@ -12,6 +12,7 @@ from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import ValidationError
 from va_contracts.hub import MemoryOp, WriteMemoryRequest
 
@@ -30,6 +31,10 @@ log = logging.getLogger(__name__)
 
 _SURROGATE = re.compile("[\ud800-\udfff]")
 _ECHOING = ("Parse error", "Validation error")  # the transport appends the input to these
+_EVENT_DATA = re.compile(rb"(?m)^data: ([^\r\n]+)")
+# DNS-rebinding protection: the names an agent reaches the hub by. No Origin is allowed,
+# so a browser page is refused while clients that send none are not.
+_HOSTS = ["10.10.10.2:*", "127.0.0.1:*", "localhost:*"]
 
 
 def _has_surrogate(value: object) -> bool:
@@ -176,39 +181,47 @@ def build_mcp(core: HubCore) -> MCPServer:
 
 
 def _without_echo(app):
-    """Cut the transport's protocol errors down to their fixed first words."""
+    """Strip every JSON-RPC error to its code and message, whatever the HTTP status."""
 
     async def wrapped(scope, receive, send) -> None:
-        held = []
+        held = []  # the start and body of a JSON reply, until it is complete
 
         async def filtered(message) -> None:
-            if message["type"] == "http.response.start" and message["status"] == 400:
-                held.append(message)
-            elif held and message["type"] == "http.response.body":
+            if message["type"] == "http.response.start":
+                headers = dict(message["headers"])
+                if headers.get(b"content-type", b"").startswith(b"application/json"):
+                    held.append(message)
+                    return
+            elif message["type"] == "http.response.body":
+                if not held:  # an event stream, or plain text: errors can only be in events
+                    body = _EVENT_DATA.sub(lambda m: b"data: " + _scrubbed(m[1]), message["body"])
+                    await send(message | {"body": body})
+                    return
                 held.append(message.get("body", b""))
                 if not message.get("more_body", False):
-                    start, body = held[0], _trimmed(b"".join(held[1:]))
+                    start, body = held[0], _scrubbed(b"".join(held[1:]))
                     headers = [h for h in start["headers"] if h[0].lower() != b"content-length"]
                     headers.append((b"content-length", b"%d" % len(body)))
                     await send(start | {"headers": headers})
                     await send({"type": "http.response.body", "body": body})
                     held.clear()
-            else:
-                await send(message)
+                return
+            await send(message)
 
         await app(scope, receive, filtered)
 
     return wrapped
 
 
-def _trimmed(body: bytes) -> bytes:
+def _scrubbed(body: bytes) -> bytes:
+    """``body`` without an error's ``data`` or echoed text; anything else unchanged."""
     try:
         reply = json.loads(body)
-        message = reply["error"]["message"]
-        prefix = next(p for p in _ECHOING if message.startswith(p))
-    except (ValueError, KeyError, TypeError, AttributeError, StopIteration):
+        code, message = reply["error"]["code"], reply["error"]["message"]
+        message = next((p for p in _ECHOING if message.startswith(p)), message)
+    except (ValueError, KeyError, TypeError, AttributeError):
         return body
-    reply["error"] = {"code": reply["error"]["code"], "message": prefix}
+    reply["error"] = {"code": code, "message": message}
     return json.dumps(reply).encode()
 
 
@@ -218,8 +231,7 @@ def create_mcp_app(core: HubCore, token: str):
         # Stateless: no sessions to lose on a restart, no open streams to hold up shutdown.
         stateless_http=True,
         json_response=True,
-        # On a loopback bind the SDK also refuses every other Host header.
-        host=core.settings.host,
+        transport_security=TransportSecuritySettings(allowed_hosts=_HOSTS),
     )
     return AccessMiddleware(
         _without_echo(app), core.settings.allowed_clients, token, open_paths=set()
