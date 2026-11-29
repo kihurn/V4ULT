@@ -43,7 +43,7 @@ _TRANSIENT = {
 }
 
 
-class _Skip(Exception):
+class Skip(Exception):
     """The op can never be applied; the message says why."""
 
 
@@ -51,7 +51,7 @@ def _nfc(text: str) -> str:
     return unicodedata.normalize("NFC", text)
 
 
-def _one_line(text: str) -> str:
+def one_line(text: str) -> str:
     return _nfc(" ".join(text.split()))
 
 
@@ -64,20 +64,103 @@ def _folder(type: NoteType) -> str:
 def entity_note_path(type: NoteType, entity: str) -> str:
     if type is NoteType.profile:
         return _PROFILE
-    return f"{_folder(type)}/{vaultio.sanitize_name(_one_line(entity))}.md"
+    return f"{_folder(type)}/{vaultio.sanitize_name(one_line(entity))}.md"
 
 
 def normalize_fact(fact: str) -> str:
     return _nfc(_nfc(fact).casefold()).strip().rstrip(".").strip()
 
 
-class _DeferredFile:
-    """The deferred queue on disk, one JSON object per line, oldest first."""
+def outcome(write: Callable[[], bool], label: str) -> tuple[str, str]:
+    """Run a write and say what became of it: ``(applied|deferred|skipped, reason)``.
+
+    ``write`` returns False to be tried again later.
+    """
+    try:
+        done = write()
+    except Skip as skip:
+        return "skipped", str(skip)
+    except vaultio.FrontmatterError as error:
+        return "skipped", str(error)
+    except UnicodeDecodeError:
+        return "skipped", "note is not valid UTF-8"
+    except UnicodeEncodeError:
+        return "skipped", "text is not valid Unicode"
+    except ValueError:
+        log.exception("cannot apply a change to %s", label)
+        return "skipped", "invalid request"
+    except OSError as error:
+        if error.errno in _TRANSIENT:
+            log.exception("could not write %s; will retry", label)
+            return "deferred", ""
+        log.exception("cannot write %s", label)
+        return "skipped", "cannot write note"
+    return ("applied" if done else "deferred"), ""
+
+
+class DeferredQueue:
+    """Changes waiting for a note to settle, oldest first, kept on disk across restarts.
+
+    One object per file, shared by every writer. A record is
+    ``{"key": note, "<kind>": payload}``; records of a kind nobody has registered are
+    kept as they are.
+    """
 
     def __init__(self, path: Path) -> None:
         self._path = path
+        self.lock = threading.RLock()  # held by writers for the whole of a write
+        self._handlers: dict[str, Callable[[dict, set[str]], tuple[str, str, str]]] = {}
+        self.entries = self._load()
 
-    def load(self) -> list[tuple[str, MemoryOp]]:
+    def register(self, kind: str, handler: Callable[[dict, set[str]], tuple]) -> None:
+        """``handler(payload, waiting)`` returns ``(status, note key, reason)``."""
+        self._handlers[kind] = handler
+
+    def waiting(self) -> set[str]:
+        return {record["key"] for record in self.entries}
+
+    def add(self, kind: str, key: str, payload: dict) -> None:
+        with self.lock:
+            record = {"key": key, kind: payload}
+            self.entries.append(record)
+            try:
+                self._path.parent.mkdir(parents=True, exist_ok=True)
+                with open(self._path, "a+b") as file:
+                    if file.seek(0, os.SEEK_END):
+                        file.seek(-1, os.SEEK_END)
+                        if file.read(1) != b"\n":  # do not glue this line to a torn one
+                            file.write(b"\n")
+                    file.write(self._line(record))
+                    file.flush()
+                    os.fsync(file.fileno())
+            except OSError:  # a full disk is why we defer: keep the change in memory
+                log.exception("could not save a deferred change to %s", self._path)
+
+    def retry(self) -> int:
+        """Try every change again. Returns how many were applied. Does not raise."""
+        applied = 0
+        with self.lock:
+            waiting: set[str] = set()
+            for record in list(self.entries):
+                kind = next((k for k in self._handlers if k in record), None)
+                status, key, reason = "deferred", record["key"], ""
+                if kind:
+                    try:
+                        status, key, reason = self._handlers[kind](record[kind], waiting)
+                    except Exception:  # a bug must not lose the change or stop the rest
+                        log.exception("could not retry a change to %s", key)
+                if status == "deferred":
+                    waiting.add(key)
+                    continue
+                self.entries.remove(record)
+                self._rewrite()  # at once: a crash must not replay what is already done
+                if status == "applied":
+                    applied += 1
+                else:
+                    log.warning("dropping a deferred change to %s: %s", record["key"], reason)
+        return applied
+
+    def _load(self) -> list[dict]:
         try:
             lines = self._path.read_bytes().split(b"\n")
         except FileNotFoundError:
@@ -85,35 +168,23 @@ class _DeferredFile:
         except OSError:
             log.exception("could not read %s", self._path)
             return []
-        entries = []
+        records = []
         for line in filter(None, lines):
             try:
                 record = json.loads(line)
-                entries.append((str(record["key"]), MemoryOp.model_validate(record["op"])))
+                if not isinstance(record["key"], str):
+                    raise TypeError("key is not text")
+                records.append(record)
             except (ValueError, KeyError, TypeError):  # a crash can tear the last line
                 log.warning("ignoring an unreadable line in %s", self._path)
-        return entries
+        return records
 
-    def append(self, key: str, op: MemoryOp) -> None:
-        try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
-            with open(self._path, "a+b") as file:
-                if file.seek(0, os.SEEK_END):
-                    file.seek(-1, os.SEEK_END)
-                    if file.read(1) != b"\n":  # do not glue this line to a torn one
-                        file.write(b"\n")
-                file.write(self._line(key, op))
-                file.flush()
-                os.fsync(file.fileno())
-        except OSError:  # a full disk is why we defer: keep the op in memory
-            log.exception("could not save a deferred op to %s", self._path)
-
-    def rewrite(self, entries: list[tuple[str, MemoryOp]]) -> None:
+    def _rewrite(self) -> None:
         temp = None
         try:
             fd, temp = tempfile.mkstemp(dir=self._path.parent, prefix=".deferred-")
             with os.fdopen(fd, "wb") as file:
-                file.writelines(self._line(key, op) for key, op in entries)
+                file.writelines(self._line(record) for record in self.entries)
                 file.flush()
                 os.fsync(file.fileno())
             os.replace(temp, self._path)
@@ -125,8 +196,8 @@ class _DeferredFile:
                 Path(temp).unlink(missing_ok=True)
 
     @staticmethod
-    def _line(key: str, op: MemoryOp) -> bytes:
-        return (json.dumps({"key": key, "op": op.model_dump()}) + "\n").encode("ascii")
+    def _line(record: dict) -> bytes:
+        return (json.dumps(record, default=str) + "\n").encode("ascii")
 
 
 class MemoryWriter:
@@ -136,90 +207,73 @@ class MemoryWriter:
         store: Store,
         indexer: Indexer,
         clock: Callable[[], float] = time.time,
+        *,
+        queue: DeferredQueue | None = None,
     ) -> None:
         self._vault = settings.vault_path
         self._grace_s = settings.human_edit_grace_s
         self._store = store
         self._indexer = indexer
         self._clock = clock
-        self._lock = threading.Lock()
-        self._saved = _DeferredFile(settings.data_dir / "deferred.jsonl")
-        self._queue = self._saved.load()  # note key, op; oldest first
+        self.queue = queue or DeferredQueue(settings.data_dir / "deferred.jsonl")
+        self.queue.register("op", self._replay)
 
     def apply(self, ops: list[MemoryOp]) -> WriteMemoryResponse:
         applied, deferred, skipped = 0, [], []
-        with self._lock:
-            waiting = {key for key, _ in self._queue}
+        with self.queue.lock:
+            waiting = self.queue.waiting()
             for op in ops:
                 status, key, reason = self._attempt(op, waiting)
-                label = f"{op.type.value}/{_one_line(op.entity)}"
+                label = f"{op.type.value}/{one_line(op.entity)}"
                 if status == "applied":
                     applied += 1
                 elif status == "skipped":
                     skipped.append(f"{label}: {reason}")
                 else:
-                    self._queue.append((key, op))
-                    self._saved.append(key, op)
+                    self.queue.add("op", key, op.model_dump())
                     waiting.add(key)
                     fact = op.old_fact if op.op == "delete" else op.fact
-                    deferred.append(f"{label}: {_one_line(fact or '')}")
+                    deferred.append(f"{label}: {one_line(fact or '')}")
         return WriteMemoryResponse(applied=applied, deferred=deferred, skipped=skipped)
 
     def retry_deferred(self) -> int:
-        """Try queued ops again, oldest first. Returns how many were applied."""
-        applied = 0
-        with self._lock:
-            waiting: set[str] = set()
-            for entry in list(self._queue):
-                status, key, reason = self._attempt(entry[1], waiting)
-                if status == "deferred":
-                    waiting.add(key)
-                    continue
-                self._queue.remove(entry)
-                # At once: a crash must not replay what is already done.
-                self._saved.rewrite(self._queue)
-                if status == "applied":
-                    applied += 1
-                else:
-                    log.warning("dropping deferred op on %s: %s", key, reason)
-        return applied
+        """Try every queued change again, documents included. Returns how many applied."""
+        return self.queue.retry()
+
+    def _replay(self, payload: dict, waiting: set[str]) -> tuple[str, str, str]:
+        try:
+            op = MemoryOp.model_validate(payload)
+        except ValueError:
+            return "skipped", "", "unreadable queue entry"
+        return self._attempt(op, waiting)
 
     def _attempt(self, op: MemoryOp, waiting: set[str]) -> tuple[str, str, str]:
         """``(applied|deferred|skipped, note key, skip reason)``."""
         key = f"{op.type.value}/{op.entity}".casefold()
-        try:
+
+        def write() -> bool:
+            nonlocal key
             rel = self._resolve(op)
             key = rel.casefold()
             # Ops on one note apply in order: none may overtake a deferred one.
-            if key in waiting or not self._write(op, rel):
-                return "deferred", key, ""
-        except _Skip as skip:
-            return "skipped", key, str(skip)
-        except UnicodeDecodeError:
-            return "skipped", key, "note is not valid UTF-8"
-        except UnicodeEncodeError:
-            return "skipped", key, "text is not valid Unicode"
-        except OSError as error:
-            if error.errno in _TRANSIENT:
-                log.exception("could not write %s; will retry", key)
-                return "deferred", key, ""
-            log.exception("cannot write %s", key)
-            return "skipped", key, "cannot write note"
-        return "applied", key, ""
+            return key not in waiting and self._write(op, rel)
+
+        status, reason = outcome(write, f"{op.type.value}/{op.entity}")
+        return status, key, reason
 
     def _resolve(self, op: MemoryOp) -> str:
         """The note for this entity: an existing one under any case or alias, else a new path."""
         if op.type is NoteType.session:
-            raise _Skip("session ops not allowed")
+            raise Skip("session ops not allowed")
         if op.type is NoteType.profile:
             folder, rel = "Assistant", _PROFILE
         else:
             folder = _folder(op.type)
-            name = _one_line(op.entity)
+            name = one_line(op.entity)
             try:
                 stem = vaultio.sanitize_name(name)
             except ValueError:
-                raise _Skip("invalid entity name") from None
+                raise Skip("invalid entity name") from None
             rel = (
                 self._indexed(folder, name)
                 or self._indexed(folder, stem)
@@ -231,7 +285,7 @@ class MemoryWriter:
         try:
             vaultio.safe_join(self._vault, folder, PurePosixPath(rel).name)
         except ValueError:
-            raise _Skip("note path leaves the vault") from None
+            raise Skip("note path leaves the vault") from None
         return rel
 
     def _indexed(self, folder: str, name: str) -> str | None:
@@ -252,7 +306,7 @@ class MemoryWriter:
             if path.is_file():
                 return f"{folder}/{path.name}"
         if matches:  # something else holds the name; a twin in another case would collide
-            raise _Skip("cannot write note")
+            raise Skip("cannot write note")
         return None
 
     def _write(self, op: MemoryOp, rel: str) -> bool:
@@ -286,27 +340,25 @@ class MemoryWriter:
 
     def _merge(self, op: MemoryOp, text: str | None) -> str | None:
         """The note's new text, or None if it needs no change."""
-        fact = _one_line(op.fact)
+        fact = one_line(op.fact)
         if op.op != "delete" and not normalize_fact(fact):
-            raise _Skip("empty fact")
+            raise Skip("empty fact")
         if text is None:
             if op.op != "upsert":
-                raise _Skip("old_fact not found")
-            title = "Profile" if op.type is NoteType.profile else _one_line(op.entity)
+                raise Skip("old_fact not found")
+            title = "Profile" if op.type is NoteType.profile else one_line(op.entity)
             text = f"---\ntype: {op.type.value}\n---\n# {title}\n"
-        bom = "﻿" if text.startswith("﻿") else ""
-        newline = "\r\n" if "\r\n" in text else "\n"
-        head, body = _split_frontmatter(text.removeprefix("﻿").replace("\r\n", "\n"))
+        bom, newline, head, body = vaultio.split_note(text)
         lines = _edit_facts(body.split("\n"), op, fact)
         if lines is None:
             return None
         today = date.fromtimestamp(self._clock()).isoformat()
-        head = _stamp_frontmatter(head, op.type.value, today, _one_line(op.source))
-        return bom + f"---\n{head}\n---\n{chr(10).join(lines)}".replace("\n", newline)
+        head = _stamp_frontmatter(head, op.type.value, today, one_line(op.source))
+        return vaultio.join_note(bom, newline, head, "\n".join(lines))
 
 
 def _edit_facts(lines: list[str], op: MemoryOp, fact: str) -> list[str] | None:
-    bullets = _bullets(lines)
+    bullets = list_items(lines)
     wanted = normalize_fact(fact)
     if op.op == "upsert":
         if any(normalize_fact(content) == wanted for _, content in bullets.values()):
@@ -315,10 +367,10 @@ def _edit_facts(lines: list[str], op: MemoryOp, fact: str) -> list[str] | None:
             lines.pop()
         return [*lines, f"- {fact}", ""]
 
-    old = normalize_fact(_one_line(op.old_fact or ""))
+    old = normalize_fact(one_line(op.old_fact or ""))
     matches = [i for i, (_, content) in bullets.items() if old and normalize_fact(content) == old]
     if not matches:
-        raise _Skip("old_fact not found")
+        raise Skip("old_fact not found")
     new_lines = dict(enumerate(lines))
     for i in matches:
         del new_lines[i]
@@ -332,7 +384,7 @@ def _edit_facts(lines: list[str], op: MemoryOp, fact: str) -> list[str] | None:
     return None if result == lines else result
 
 
-def _bullets(lines: list[str]) -> dict[int, tuple[str, str]]:
+def list_items(lines: list[str]) -> dict[int, tuple[str, str]]:
     """``line number: (marker, content)`` of list items outside code blocks."""
     code: set[int] = set()
     start, fence = None, ""
@@ -349,31 +401,9 @@ def _bullets(lines: list[str]) -> dict[int, tuple[str, str]]:
     return {i: (match[1], match[2]) for i, match in found if match}
 
 
-def _split_frontmatter(text: str) -> tuple[str | None, str]:
-    lines = text.split("\n")
-    if lines[0].rstrip() == "---":
-        for end in range(1, len(lines)):
-            if lines[end].rstrip() == "---":
-                return "\n".join(lines[1:end]), "\n".join(lines[end + 1 :])
-    return None, text
-
-
-def _load_frontmatter(head: str) -> dict:
-    try:
-        meta = yaml.safe_load(head)
-    except (yaml.YAMLError, ValueError):
-        meta = head  # not a mapping, so rejected below
-    if meta is None:
-        return {}
-    if not isinstance(meta, dict):
-        raise _Skip("frontmatter is not valid YAML")
-    return meta
-
-
 def _stamp_frontmatter(head: str | None, type: str, today: str, source: str) -> str:
-    """Set ``updated`` and ``sources`` by editing their lines, so all else stays as typed."""
-    meta = _load_frontmatter(head or "")
-    sources = meta.get("sources")
+    """Set ``updated`` and ``sources``; add ``type`` if the note has none."""
+    sources = vaultio.load_frontmatter(head or "").get("sources")
     if not isinstance(sources, list):
         sources = [] if sources is None else [sources]
     if source not in sources:
@@ -381,34 +411,8 @@ def _stamp_frontmatter(head: str | None, type: str, today: str, source: str) -> 
     rendered = yaml.safe_dump(
         {"sources": sources}, default_flow_style=None, allow_unicode=True, width=10**9
     )
-    lines = head.split("\n") if head else []
-    _set_key(lines, "updated", f"updated: {today}")
-    _set_key(lines, "sources", rendered.rstrip("\n"))
-    if "type" not in meta:
-        lines.append(f"type: {type}")
-    result = "\n".join(lines)
-
-    def others(mapping: dict) -> str:
-        return repr({k: v for k, v in mapping.items() if k not in ("updated", "sources", "type")})
-
-    # Line editing cannot handle every YAML shape; refuse rather than damage one.
-    try:
-        changed = others(_load_frontmatter(result)) != others(meta)
-    except _Skip:
-        changed = True
-    if changed:
-        raise _Skip("frontmatter cannot be updated safely")
-    return result
-
-
-def _set_key(lines: list[str], key: str, rendered: str) -> None:
-    """Replace a top-level key and its continuation lines, or append it."""
-    pattern = re.compile(rf"""(['"]?){key}\1\s*:""")
-    for start, line in enumerate(lines):
-        if pattern.match(line):
-            end = start + 1
-            while end < len(lines) and lines[end].startswith((" ", "\t", "-")):
-                end += 1
-            lines[start:end] = rendered.split("\n")
-            return
-    lines.extend(rendered.split("\n"))
+    return vaultio.set_frontmatter(
+        head,
+        {"updated": f"updated: {today}", "sources": rendered.rstrip("\n")},
+        {"type": f"type: {type}"},
+    )

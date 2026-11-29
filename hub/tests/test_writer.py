@@ -471,7 +471,7 @@ def test_torn_last_line_ignored(env, torn):
     writer = env.restart()
     put(env, f"{PEOPLE}/Dad.md", "# Dad\n", age=1)
     writer.apply([op("next", entity="Dad")])  # must not be glued to the torn line
-    assert [queued_op.fact for _, queued_op in env.restart()._queue] == ["whole", "next"]
+    assert [r["op"]["fact"] for r in env.restart().queue.entries] == ["whole", "next"]
     env.now[0] += 10
     assert env.restart().retry_deferred() == 2 and queued(env) == []
 

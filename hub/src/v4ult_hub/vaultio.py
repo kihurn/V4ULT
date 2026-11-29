@@ -18,6 +18,8 @@ from collections.abc import Callable
 from datetime import date, datetime
 from pathlib import Path
 
+import yaml
+
 from v4ult_hub.indexer import Indexer, is_ignored
 
 log = logging.getLogger(__name__)
@@ -39,6 +41,7 @@ _CHANGELOG_LOCK = threading.Lock()
 _NO_LINK = {errno.EPERM, errno.EOPNOTSUPP, errno.ENOSYS, errno.EXDEV, errno.EINVAL}
 _NO_EXCHANGE = {errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP}
 _AT_FDCWD = -100
+_RENAME_NOREPLACE = 1
 _RENAME_EXCHANGE = 2
 _renameat2 = (
     getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
@@ -234,16 +237,91 @@ def _overwrite(temp: str, path: Path, expected_hash: str, ours: int) -> bool:
 
 def _exchange(first: str, second: Path) -> bool:
     """Atomically swap two files. False if this system cannot."""
+    return _rename_flagged(first, second, _RENAME_EXCHANGE)
+
+
+def _rename_flagged(first: str | Path, second: Path, flag: int) -> bool:
+    """``renameat2`` with ``flag``. False if this system cannot; raises on other errors."""
     if _renameat2 is None:
         return False
-    if not _renameat2(
-        _AT_FDCWD, os.fsencode(first), _AT_FDCWD, os.fsencode(second), _RENAME_EXCHANGE
-    ):
+    if not _renameat2(_AT_FDCWD, os.fsencode(first), _AT_FDCWD, os.fsencode(second), flag):
         return True
     code = ctypes.get_errno()
     if code in _NO_EXCHANGE:
         return False
     raise OSError(code, os.strerror(code), str(second))
+
+
+def _rename_new(source: Path, target: Path) -> bool:
+    """Move ``source`` to ``target`` unless something is there. False if something is."""
+    try:
+        if _rename_flagged(source, target, _RENAME_NOREPLACE):
+            return True
+    except FileExistsError:
+        return False
+    try:
+        inode = os.lstat(source).st_ino
+        os.link(source, target)  # fails if the target exists
+    except FileExistsError:
+        return False
+    except OSError as error:
+        if error.errno not in _NO_LINK:
+            raise
+        # shortcut: without hard links another process could create the target between
+        # the test and the rename; neither Linux nor NTFS takes this path.
+        if os.path.lexists(target):
+            return False
+        os.rename(source, target)
+        return True
+    _discard(source, inode)  # not a newer file that has since taken the name
+    return True
+
+
+def file_hash(path: Path) -> str | None:
+    return _content_hash(path)
+
+
+def move_to_trash(
+    path: Path, expected_hash: str, *, vault: Path, clock: Callable[[], float]
+) -> Path | None:
+    """Soft delete: move ``path`` under ``.trash/``, overwriting nothing.
+
+    None, with the file left in place, if it no longer hashes to ``expected_hash``.
+    """
+    rel = path.relative_to(vault)
+    folder = safe_join(vault, ".", (Path(".trash") / rel).as_posix()).parent
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.fromtimestamp(clock()).strftime("%Y%m%d-%H%M%S")
+    stem = _cap(path.stem, 180)
+    target = folder / path.name
+    attempt = 1
+    try:
+        while not _rename_new(path, target):
+            suffix = stamp if attempt == 1 else f"{stamp}-{attempt}"
+            target = folder / f"{stem} {suffix}.md"
+            attempt += 1
+    except FileNotFoundError:
+        return None
+    # Whatever was moved must be what the caller saw.
+    try:
+        unchanged = _content_hash(target) == expected_hash
+    except BaseException:
+        _restore(target, path)
+        raise
+    if not unchanged:
+        _restore(target, path)
+        return None
+    try:
+        sync_dir(folder)
+        sync_dir(path.parent)
+    except OSError:
+        log.exception("moved %s to the trash but could not sync the folders", path)
+    return target
+
+
+def _restore(trashed: Path, path: Path) -> None:
+    if not _rename_new(trashed, path):
+        log.error("a new %s appeared; the version being deleted stays in %s", path, trashed)
 
 
 def _swap_back(temp: str, path: Path, ours: int) -> None:
@@ -286,6 +364,81 @@ def sync_dir(directory: Path) -> None:
         os.fsync(fd)
     finally:
         os.close(fd)
+
+
+class FrontmatterError(ValueError):
+    """The note's frontmatter cannot be read or safely changed."""
+
+
+def split_note(text: str) -> tuple[str, str, str | None, str]:
+    """``(BOM, line ending, frontmatter or None, body)``, the last two with ``\\n`` endings."""
+    bom = "\ufeff" if text.startswith("\ufeff") else ""
+    newline = "\r\n" if "\r\n" in text else "\n"
+    text = text.removeprefix("\ufeff").replace("\r\n", "\n")
+    lines = text.split("\n")
+    if lines[0].rstrip() == "---":
+        for end in range(1, len(lines)):
+            if lines[end].rstrip() == "---":
+                return bom, newline, "\n".join(lines[1:end]), "\n".join(lines[end + 1 :])
+    return bom, newline, None, text
+
+
+def join_note(bom: str, newline: str, head: str, body: str) -> str:
+    return bom + f"---\n{head}\n---\n{body}".replace("\n", newline)
+
+
+def load_frontmatter(head: str) -> dict:
+    try:
+        meta = yaml.safe_load(head)
+    except (yaml.YAMLError, ValueError):
+        meta = head  # not a mapping, so rejected below
+    if meta is None:
+        return {}
+    if not isinstance(meta, dict):
+        raise FrontmatterError("frontmatter is not valid YAML")
+    return meta
+
+
+def set_frontmatter(
+    head: str | None, updates: dict[str, str], defaults: dict[str, str] | None = None
+) -> str:
+    """Set keys by editing their lines, so everything else stays as typed.
+
+    ``updates`` and ``defaults`` map a key to its rendered YAML; a default is only added
+    when the key is missing.
+    """
+    defaults = defaults or {}
+    meta = load_frontmatter(head or "")
+    lines = head.split("\n") if head else []
+    for key, rendered in updates.items():
+        _set_key(lines, key, rendered)
+    lines += [rendered for key, rendered in defaults.items() if key not in meta]
+    result = "\n".join(lines)
+
+    def others(mapping: dict) -> str:
+        return repr({k: v for k, v in mapping.items() if k not in {*updates, *defaults}})
+
+    # Line editing cannot handle every YAML shape; refuse rather than damage one.
+    try:
+        changed = others(load_frontmatter(result)) != others(meta)
+    except FrontmatterError:
+        changed = True
+    if changed:
+        raise FrontmatterError("frontmatter cannot be updated safely")
+    return result
+
+
+def _set_key(lines: list[str], key: str, rendered: str) -> None:
+    """Replace a top-level key and its continuation lines, or append it."""
+    pattern = re.compile(rf"""(['"]?){key}\1\s*:""")
+    for start, line in enumerate(lines):
+        if pattern.match(line):
+            end = start + 1
+            while end < len(lines) and lines[end].startswith((" ", "\t", "-")):
+                end += 1
+            lines[start:end] = rendered.split("\n")
+            return
+    lines.extend(rendered.split("\n"))
 
 
 def append_changelog(
