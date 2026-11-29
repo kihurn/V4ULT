@@ -8,4 +8,8 @@ test-results/
 *.tsbuildinfo
 .agents/
 .codex/
-docs/
+docs/*
+!docs/superpowers/
+docs/superpowers/*
+!docs/superpowers/specs/
+!docs/superpowers/plans/
