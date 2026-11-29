@@ -163,8 +163,11 @@ class LexiconWriter:
         self._path = settings.data_dir / "lexicon_pending.jsonl"
         self._queue = self._load()  # entry, source; oldest first
 
-    def add_terms(self, entries: list[LexiconEntry], source: str) -> int:
-        """Queue the new terms, then write the queue. Returns how many rows were written."""
+    def add_terms(self, entries: list[LexiconEntry], source: str) -> tuple[int, int]:
+        """Queue the new terms, then write the queue.
+
+        Returns ``(rows written, terms still queued)``; both can count earlier calls' terms.
+        """
         with self._lock:
             queued = {_key(entry.term) for entry, _ in self._queue}
             added = []
@@ -179,7 +182,8 @@ class LexiconWriter:
             if added:
                 self._queue += added
                 self._save()  # before the write, so a crash loses nothing
-            return self._flush()
+            written = self._flush()
+            return written, len(self._queue)
 
     def retry_deferred(self) -> int:
         with self._lock:

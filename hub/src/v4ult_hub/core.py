@@ -1,0 +1,129 @@
+"""The hub's operations, shared by its front ends."""
+
+import logging
+import time
+from collections.abc import Callable
+from datetime import datetime
+
+from va_contracts.hub import (
+    HealthResponse,
+    LexiconEntry,
+    LexiconResponse,
+    NoteResponse,
+    ProfileResponse,
+    SearchRequest,
+    SearchResponse,
+    WriteMemoryRequest,
+    WriteMemoryResponse,
+    validate_note_path,
+)
+from va_contracts.session import SessionIngest, SessionIngestResponse
+
+from v4ult_hub import vaultio
+from v4ult_hub.config import HubSettings
+from v4ult_hub.documents import DocumentWriter
+from v4ult_hub.embed import Embedder, FastEmbedder
+from v4ult_hub.indexer import Indexer
+from v4ult_hub.lexicon import LexiconWriter, read_lexicon
+from v4ult_hub.search import search
+from v4ult_hub.sessions import ingest_session
+from v4ult_hub.store import Store
+from v4ult_hub.writer import MemoryWriter
+
+log = logging.getLogger(__name__)
+
+_PROFILE = "Assistant/Profile.md"
+_LEXICON_SOURCE = "rest/v1"  # the contract's lexicon route carries no source
+
+
+class HubCore:
+    def __init__(
+        self,
+        settings: HubSettings,
+        store: Store,
+        embedder: Embedder,
+        indexer: Indexer,
+        memory: MemoryWriter,
+        documents: DocumentWriter,
+        lexicon_writer: LexiconWriter,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self.settings = settings
+        self.store = store
+        self.embedder = embedder
+        self.indexer = indexer
+        self.memory = memory
+        self.documents = documents
+        self.lexicon_writer = lexicon_writer
+        self._clock = clock
+
+    @classmethod
+    def build(
+        cls,
+        settings: HubSettings,
+        embedder: Embedder | None = None,
+        clock: Callable[[], float] = time.time,
+    ) -> "HubCore":
+        """Wire up one hub per ``data_dir``. Does not index: call ``indexer.sync``."""
+        vault = settings.vault_path
+        if settings.data_dir.resolve().is_relative_to(vault.resolve()):
+            # Raw transcripts live in data_dir, and everything in the vault is synced.
+            raise ValueError(f"data_dir must be outside the vault: {settings.data_dir}")
+        vaultio.seed_vault(vault)
+        embedder = embedder or FastEmbedder(settings.embed_model)
+        store = Store(settings.data_dir / "index.sqlite", embedder.dim, embedder.name)
+
+        def log_conflict(path: str) -> None:
+            vaultio.append_conflict_line(vault, path, clock, indexer=indexer)
+
+        indexer = Indexer(settings, store, embedder, on_conflict=log_conflict, clock=clock)
+        memory = MemoryWriter(settings, store, indexer, clock)
+        documents = DocumentWriter(settings, store, indexer, clock, queue=memory.queue)
+        lexicon = LexiconWriter(settings, indexer, clock)
+        return cls(settings, store, embedder, indexer, memory, documents, lexicon, clock)
+
+    def search(self, req: SearchRequest) -> SearchResponse:
+        return search(self.store, self.embedder, req)
+
+    def get_note(self, path: str) -> NoteResponse:
+        """From disk. ``ValueError`` for an unsafe path, ``OSError`` if it cannot be shown."""
+        validate_note_path(path)
+        note = self.documents.read(path)
+        return NoteResponse(note_path=path, frontmatter=note.frontmatter, body=note.body)
+
+    def profile(self) -> ProfileResponse:
+        path = self.settings.vault_path / _PROFILE
+        note = self.documents.read(_PROFILE)
+        updated = datetime.fromtimestamp(path.stat().st_mtime).astimezone()
+        return ProfileResponse(markdown=note.body, updated_at=updated)
+
+    def lexicon(self) -> LexiconResponse:
+        return LexiconResponse(entries=read_lexicon(self.settings.vault_path))
+
+    def add_lexicon(self, entries: list[LexiconEntry]) -> int:
+        """Returns how many rows were written; the rest are retried later."""
+        written, pending = self.lexicon_writer.add_terms(entries, _LEXICON_SOURCE)
+        if pending:
+            log.info("%d lexicon term(s) pending, %d written", pending, written)
+        return written
+
+    def write_memory(self, req: WriteMemoryRequest) -> WriteMemoryResponse:
+        return self.memory.apply(req.ops)
+
+    def ingest(self, req: SessionIngest) -> SessionIngestResponse:
+        """``ValueError`` if the session id cannot be made into a filename."""
+        return ingest_session(
+            self.settings,
+            self.memory,
+            self.indexer,
+            req,
+            lexicon=self.lexicon_writer,
+            clock=self._clock,
+        )
+
+    def health(self) -> HealthResponse:
+        return HealthResponse(
+            status="degraded" if self.indexer.conflicts() else "ok",
+            notes_indexed=self.store.count_notes(),
+            embed_model=self.embedder.name,
+        )

@@ -103,7 +103,7 @@ def session_notes(env):
 def test_lexicon_round_trip(env):
     assert read_lexicon(env.vault) == []
     terms = [entry("Jalan Jasmin"), entry("Cheras", "CHEH-rahs"), entry("A|B", "a | b", False)]
-    assert env.lexicon.add_terms(terms, "otto/1") == 3
+    assert env.lexicon.add_terms(terms, "otto/1") == (3, 0)
     assert read_lexicon(env.vault) == terms
     assert text_of(env, LEXICON).startswith(SEED)
     lines = changelog(env)
@@ -114,10 +114,10 @@ def test_lexicon_round_trip(env):
 def test_add_terms_dedupes(env):
     put(env, LEXICON, SEED + "| cheras | mine | true |\n")
     batch = [entry("CHERAS", "other"), entry("Ipoh"), entry("  ipoh  "), entry(" \n ")]
-    assert env.lexicon.add_terms(batch, "otto/1") == 1
+    assert env.lexicon.add_terms(batch, "otto/1") == (1, 0)
     assert read_lexicon(env.vault) == [entry("cheras", "mine"), entry("Ipoh")]
     env.now[0] += 60
-    assert env.lexicon.add_terms(batch, "otto/1") == 0
+    assert env.lexicon.add_terms(batch, "otto/1") == (0, 0)
     assert len(changelog(env)) == 1
 
 
@@ -134,7 +134,7 @@ def test_lexicon_keeps_hand_rows(env, newline):
     after = "\nAnother table:\n\n| city | x |\n|---|---|\n| Penang | y |\n".replace("\n", newline)
     put(env, LEXICON, before + after)
 
-    assert env.lexicon.add_terms([entry("Klang"), entry("cheras"), entry("kepong")], "o") == 1
+    assert env.lexicon.add_terms([entry("Klang"), entry("cheras"), entry("kepong")], "o") == (1, 0)
     new_row = f"| Klang |  | true |{newline}"
     assert text_of(env, LEXICON) == before + new_row + after
     assert read_lexicon(env.vault) == [
@@ -147,25 +147,25 @@ def test_lexicon_keeps_hand_rows(env, newline):
 
 def test_lexicon_without_table_or_final_newline(env):
     put(env, LEXICON, "just prose")
-    assert env.lexicon.add_terms([entry("Ipoh")], "o") == 1
+    assert env.lexicon.add_terms([entry("Ipoh")], "o") == (1, 0)
     assert text_of(env, LEXICON) == (
         "just prose\n\n| term | respelling | stt_hint |\n| --- | --- | --- |\n| Ipoh |  | true |\n"
     )
     env.now[0] += 60
     put(env, LEXICON, SEED + "| a |")
-    assert env.lexicon.add_terms([entry("b\n| injected | x")], "o") == 1
+    assert env.lexicon.add_terms([entry("b\n| injected | x")], "o") == (1, 0)
     assert [e.term for e in read_lexicon(env.vault)] == ["a", "b | injected | x"]
 
 
 def test_lexicon_deferred_then_retried(env):
     path = put(env, LEXICON, SEED, age=1.0)
-    assert env.lexicon.add_terms([entry("Ipoh")], "otto/1") == 0
+    assert env.lexicon.add_terms([entry("Ipoh")], "otto/1") == (0, 1)
     assert path.read_bytes() == SEED.encode() and changelog(env) == []
     restarted = env.restart()  # the queue survives a restart
     assert restarted.retry_deferred() == 0
     put(env, LEXICON, SEED + "| Klang | mine | true |\n", age=1.0)
     env.now[0] += 60
-    assert restarted.add_terms([entry("klang", "late")], "otto/2") == 1
+    assert restarted.add_terms([entry("klang", "late")], "otto/2") == (1, 0)
     assert read_lexicon(env.vault) == [entry("Klang", "mine"), entry("Ipoh")]
     assert "(source: otto/1)" in changelog(env)[0]
     assert restarted.retry_deferred() == 0 and env.restart().retry_deferred() == 0
@@ -176,7 +176,7 @@ def test_lexicon_non_utf8_left_alone(env):
     path.parent.mkdir(parents=True)
     path.write_bytes(b"| caf\xe9 |\n")
     os.utime(path, (env.now[0] - 60,) * 2)
-    assert env.lexicon.add_terms([entry("Ipoh")], "o") == 0
+    assert env.lexicon.add_terms([entry("Ipoh")], "o") == (0, 1)
     assert path.read_bytes() == b"| caf\xe9 |\n"
     assert [e.term for e in read_lexicon(env.vault)] == ["caf�"]
 
