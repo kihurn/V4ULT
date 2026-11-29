@@ -56,6 +56,8 @@ class HubCore:
         self.documents = documents
         self.lexicon_writer = lexicon_writer
         self._clock = clock
+        # The server points this at its watcher thread.
+        self.watcher_alive: Callable[[], bool] = lambda: True
 
     @classmethod
     def build(
@@ -89,7 +91,7 @@ class HubCore:
         """From disk. ``ValueError`` for an unsafe path, ``OSError`` if it cannot be shown."""
         validate_note_path(path)
         note = self.documents.read(path)
-        return NoteResponse(note_path=path, frontmatter=note.frontmatter, body=note.body)
+        return NoteResponse(note_path=note.path, frontmatter=note.frontmatter, body=note.body)
 
     def profile(self) -> ProfileResponse:
         path = self.settings.vault_path / _PROFILE
@@ -123,7 +125,7 @@ class HubCore:
 
     def health(self) -> HealthResponse:
         return HealthResponse(
-            status="degraded" if self.indexer.conflicts() else "ok",
+            status="ok" if self.watcher_alive() and not self.indexer.conflicts() else "degraded",
             notes_indexed=self.store.count_notes(),
             embed_model=self.embedder.name,
         )

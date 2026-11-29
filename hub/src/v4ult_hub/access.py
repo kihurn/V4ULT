@@ -4,6 +4,7 @@ Pure ASGI, so the REST and MCP apps share it.
 """
 
 import hmac
+from ipaddress import ip_address, ip_network
 
 
 class AccessMiddleware:
@@ -17,20 +18,31 @@ class AccessMiddleware:
         if not token:
             raise ValueError("the hub token must not be empty")
         self._app = app
-        self._allowed = set(allowed_clients)
+        # A bare address is a network of one; host bits set in a CIDR entry are refused.
+        self._allowed = [ip_network(entry) for entry in allowed_clients]
         self._token = token.encode()
         self._open = frozenset(open_paths)
 
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] != "lifespan":
+            # Only the peer address: forwarding headers are anyone's to write.
             client = scope.get("client")
-            if not client or client[0] not in self._allowed:
+            if not client or not self._allows(client[0]):
                 await _refuse(scope, send, 403, b"client not allowed")
                 return
             if scope["path"] not in self._open and not self._authorized(scope):
                 await _refuse(scope, send, 401, b"missing or wrong bearer token")
                 return
         await self._app(scope, receive, send)
+
+    def _allows(self, host: str) -> bool:
+        try:
+            address = ip_address(host)
+        except ValueError:
+            return False
+        # A dual-stack socket reports IPv4 peers as ::ffff:a.b.c.d.
+        address = getattr(address, "ipv4_mapped", None) or address
+        return any(address in network for network in self._allowed)
 
     def _authorized(self, scope) -> bool:
         header = dict(scope["headers"]).get(b"authorization", b"")

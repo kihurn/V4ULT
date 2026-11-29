@@ -138,6 +138,8 @@ def test_get_note(env, client):
     (env.vault / ".trash/x.md").write_text("gone")
     for missing in ("Notes/None.md", ".trash/x.md", "Assistant", "x" * 300 + ".md"):
         assert client.get(f"/v1/notes/{missing}").status_code == 404, missing
+    messy = client.get("/v1/notes/Assistant%2F%2F.%2FChangelog.md")
+    assert messy.json()["note_path"] == "Assistant/Changelog.md"
 
 
 def test_profile_on_fresh_vault(env):
@@ -175,19 +177,54 @@ def test_bad_session_id_400(env, client, session_id):
     assert not (env.vault / "Assistant/Sessions").exists()
 
 
+def post_raw(client, route, body):
+    headers = {"Content-Type": "application/json"}
+    # json.dumps escapes a lone surrogate; httpx's own encoder would refuse it.
+    return client.post(route, content=json.dumps(body), headers=headers)
+
+
+MARK = "PRIVMARK"
+
+
+def files(root):
+    return {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
 @pytest.mark.parametrize(
-    "route, body, status",
+    "route, body",
     [
-        ("/v1/sessions", session(summary="\ud800"), 400),
-        ("/v1/memory", {"ops": [upsert("\ud800")]}, 200),  # the writer skips the fact
-        ("/v1/memory", {"ops": [upsert(entity="\ud800")]}, 422),
+        ("/v1/lexicon", {"entries": [{"term": f"{MARK}\ud800"}]}),
+        ("/v1/lexicon", {"entries": [{"term": MARK, "respelling": "\udfff"}]}),
+        ("/v1/memory", {"ops": [upsert(MARK) | {"source": "\ud800"}]}),
+        ("/v1/memory", {"ops": [upsert(MARK, entity="\ud800")]}),
+        ("/v1/memory", {"ops": [], "\ud800": MARK}),
+        ("/v1/sessions", session(f"{MARK}\ud800")),
+        ("/v1/sessions", session(summary=f"{MARK}\ud800")),
+        ("/v1/search", {"query": f"{MARK}\ud800", "k": "not a number"}),
     ],
 )
-def test_unencodable_text_never_500(client, route, body, status):
-    headers = {"Content-Type": "application/json"}
-    # json.dumps escapes the lone surrogate; httpx's own encoder would refuse it.
-    res = client.post(route, content=json.dumps(body), headers=headers)
-    assert res.status_code == status
+def test_lone_surrogate_400(env, client, caplog, route, body):
+    caplog.set_level("DEBUG", logger="v4ult_hub")
+    before = files(env.vault)
+    res = post_raw(client, route, body)
+    assert res.status_code == 400
+    assert MARK not in res.text and MARK not in caplog.text
+    assert files(env.vault) == before
+    assert not (env.settings.data_dir / "transcripts").exists()
+
+
+def test_surrogate_pair_accepted(client):
+    res = post_raw(client, "/v1/lexicon", {"entries": [{"term": "smile \U0001f600"}]})
+    assert res.status_code == 200
+    assert res.json()["entries"][0]["term"] == "smile \U0001f600"
+
+
+def test_bad_request_never_logs_the_input(client, caplog):
+    caplog.set_level("DEBUG", logger="v4ult_hub")
+    res = client.post("/v1/sessions", json=session(f"{MARK}.sync-conflict-1"))
+    assert res.status_code == 400
+    assert "ValueError" in caplog.text and "/v1/sessions" in caplog.text
+    assert MARK not in caplog.text
 
 
 def test_lexicon_add_and_get(client):
@@ -233,6 +270,37 @@ def test_middleware_without_client_or_token():
     assert [m.get("status", m.get("code")) for m in sent] == [403, None, 1008]
     with pytest.raises(ValueError):
         AccessMiddleware(app, ["127.0.0.1"], "")
+
+
+@pytest.mark.parametrize(
+    "allowed, host, ok",
+    [
+        (["10.10.10.1"], "::ffff:10.10.10.1", True),
+        (["10.10.10.1"], "10.10.10.1", True),
+        (["10.10.10.1"], "10.10.10.2", False),
+        (["10.10.10.1"], "::ffff:10.10.10.2", False),
+        (["10.10.10.0/24"], "10.10.10.77", True),
+        (["10.10.10.0/24"], "10.10.11.1", False),
+        (["::1"], "0:0:0:0:0:0:0:1", True),
+        (["127.0.0.1"], "testclient", False),
+    ],
+)
+def test_client_allowlist(env, allowed, host, ok):
+    env.core.settings.allowed_clients = allowed
+    res = TestClient(create_app(env.core, TOKEN), client=(host, 1)).get("/v1/health")
+    assert res.status_code == (200 if ok else 403)
+
+
+@pytest.mark.parametrize("entry", ["desktop", "10.10.10.1/24"])
+def test_bad_allowlist_refused_at_startup(env, entry):
+    env.core.settings.allowed_clients = [entry]
+    with pytest.raises(ValueError):
+        create_app(env.core, TOKEN)
+
+
+def test_health_degraded_without_watcher(env, client):
+    env.core.watcher_alive = lambda: False
+    assert client.get("/v1/health").json()["status"] == "degraded"
 
 
 def test_health_degraded_on_conflict(env, client):
@@ -291,7 +359,30 @@ def test_retry_loop_survives_a_failing_path(env):
     assert calls == [1, 1]
 
 
-def test_main_runs_and_shuts_down(tmp_path, monkeypatch):
+@pytest.fixture
+def run_main(tmp_path, monkeypatch):
+    """``server.main`` with a fake embedder and the given uvicorn ``run``; the exit code."""
+    monkeypatch.setenv("V4ULT_HUB_TOKEN", TOKEN)
+    monkeypatch.setattr("v4ult_hub.core.FastEmbedder", lambda name: HashEmbedder())
+
+    def start(run):
+        monkeypatch.setattr("uvicorn.Server.run", run)
+        before = signal.getsignal(signal.SIGTERM)
+        try:
+            with pytest.raises(SystemExit) as stopped:
+                server.main(
+                    ["--vault", str(tmp_path / "v"), "--data-dir", str(tmp_path / "d")]
+                    + ["--rest-port", "8799", "--mcp-port", "8800"]
+                )
+        finally:
+            signal.signal(signal.SIGTERM, before)
+        assert not {"watcher", "retry"} & {t.name for t in threading.enumerate() if not t.daemon}
+        return stopped.value.code
+
+    return start
+
+
+def test_main_runs_and_shuts_down(tmp_path, run_main):
     seen = {}
 
     def run(self):
@@ -299,20 +390,67 @@ def test_main_runs_and_shuts_down(tmp_path, monkeypatch):
         seen["threads"] = {t.name for t in threading.enumerate()}
         signal.raise_signal(signal.SIGTERM)  # as uvicorn does after its own shutdown
 
-    monkeypatch.setenv("V4ULT_HUB_TOKEN", TOKEN)
-    monkeypatch.setattr("v4ult_hub.core.FastEmbedder", lambda name: HashEmbedder())
-    monkeypatch.setattr("uvicorn.Server.run", run)
-    before = signal.getsignal(signal.SIGTERM)
-    try:
-        with pytest.raises(SystemExit) as stopped:
-            server.main(
-                ["--vault", str(tmp_path / "v"), "--data-dir", str(tmp_path / "d")]
-                + ["--rest-port", "8799", "--mcp-port", "8800"]
-            )
-    finally:
-        signal.signal(signal.SIGTERM, before)
-    assert stopped.value.code == 0
+    assert run_main(run) == 0
     assert (seen["port"], seen["host"]) == (8799, "0.0.0.0")
     assert {"watcher", "retry"} <= seen["threads"]
     assert not {"watcher", "retry"} & {t.name for t in threading.enumerate()}
     assert (tmp_path / "v/Assistant/Profile.md").is_file()
+
+
+def test_x_forwarded_for_ignored(run_main, monkeypatch):
+    monkeypatch.setenv("V4ULT_HUB_ALLOWED_CLIENTS", '["10.10.10.1"]')
+    seen = []
+
+    def run(self):
+        self.config.load()  # the app as uvicorn would serve it, its own wrappers included
+        client = TestClient(self.config.loaded_app, client=("127.0.0.1", 5000))
+        seen.append(client.get("/v1/health", headers={"X-Forwarded-For": "10.10.10.1"}))
+        signal.raise_signal(signal.SIGTERM)
+
+    run_main(run)
+    assert [res.status_code for res in seen] == [403]
+
+
+@pytest.mark.parametrize("fails", ["raises", "hangs"])
+def test_watcher_not_ready_exits_nonzero(run_main, monkeypatch, caplog, fails):
+    def watcher(settings, indexer, stop, ready):
+        if fails == "raises":
+            raise OSError("inotify limit reached")
+        stop.wait()
+
+    monkeypatch.setattr(server, "run_watcher", watcher)
+    monkeypatch.setattr(server, "_WATCHER_READY_S", 0.2)
+    served = []
+    assert run_main(lambda self: served.append(self)) == 1
+    assert not served
+    assert any(r.levelname == "ERROR" and "watcher" in r.message for r in caplog.records)
+
+
+@pytest.mark.parametrize("fails", [True, False])
+def test_watcher_dying_later_exits_nonzero(run_main, monkeypatch, caplog, fails):
+    die = threading.Event()
+    seen = []
+
+    def watcher(settings, indexer, stop, ready):
+        ready.set()
+        die.wait(5)
+        if fails:
+            raise RuntimeError("boom")
+
+    def run(self):
+        client = TestClient(self.config.app, client=("127.0.0.1", 5000))
+        seen.append(client.get("/v1/health").json()["status"])
+        die.set()
+        deadline = time.monotonic() + 5
+        while not self.should_exit and time.monotonic() < deadline:
+            time.sleep(0.01)
+        seen.append(self.should_exit)
+        for thread in threading.enumerate():
+            if thread.name == "watcher":
+                thread.join(5)
+        seen.append(client.get("/v1/health").json()["status"])
+
+    monkeypatch.setattr(server, "run_watcher", watcher)
+    assert run_main(run) == 1
+    assert seen == ["ok", True, "degraded"]
+    assert any(r.levelname == "ERROR" and "watcher" in r.message for r in caplog.records)
