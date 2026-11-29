@@ -64,6 +64,38 @@ def test_bom_does_not_hide_frontmatter():
     assert parse_note("a.md", "﻿---\ntype: place\n---\nx").type == "place"
 
 
+def test_heading_only_note_kept():
+    n = parse_note("Lists/Groceries.md", "---\ntype: list\n---\n# Groceries\n")
+    assert [(c.heading_path, c.text) for c in n.chunks] == [("Groceries", "Groceries")]
+    n = parse_note("a.md", "# A\n\n## [[Mom]]\n")
+    assert [(c.heading_path, c.text, c.links) for c in n.chunks] == [
+        ("A", "A", []),
+        ("A > [[Mom]]", "[[Mom]]", ["Mom"]),
+    ]
+
+
+def test_title_is_first_level_one_heading():
+    md = "## Sub\nx\n```\n# no\n```\n# Real\n# Later\n"
+    assert parse_note("a.md", md).title == "Real"
+    assert parse_note("a.md", "## Sub\nx\n").title is None
+
+
+def test_crlf_note():
+    md = "---\r\ntype: list\r\n---\r\n# A\r\n```sh\r\n# not a heading\r\n```\r\n## B\r\ntext\r\n"
+    n = parse_note("a.md", md)
+    assert n.type == "list"
+    assert [(c.heading_path, c.text) for c in n.chunks] == [
+        ("A", "```sh\n# not a heading\n```"),
+        ("A > B", "text"),
+    ]
+
+
+def test_non_dict_frontmatter():
+    n = parse_note("a.md", "---\n- a\n- b\n---\nbody")
+    assert n.frontmatter == {} and n.type is None
+    assert [c.text for c in n.chunks] == ["body"]
+
+
 def test_contract_importable():
     from va_contracts.hub import ENDPOINTS
 

@@ -10,6 +10,7 @@ dependencies = [
     "fastembed",
     "watchdog",
     "python-frontmatter",
+    "pyyaml",
     "mcp",
     "pydantic-settings",
     "va-contracts",

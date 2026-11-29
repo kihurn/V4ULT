@@ -26,6 +26,7 @@ class ParsedNote:
     chunks: list[Chunk]
     links: list[str]
     aliases: list[str] = field(default_factory=list)
+    title: str | None = None  # first level-1 heading
 
 
 def extract_links(text: str) -> list[str]:
@@ -38,17 +39,22 @@ def extract_links(text: str) -> list[str]:
     return list(dict.fromkeys(t for t in targets if t))
 
 
-def _split_chunks(body: str) -> list[Chunk]:
+def _split_chunks(body: str) -> tuple[list[Chunk], str | None]:
     chunks: list[Chunk] = []
+    heading_only: list[Chunk] = []
+    title: str | None = None
     headings: list[tuple[int, str]] = []
     lines: list[str] = []
     fence = ""
 
+    def chunk(text: str) -> Chunk:
+        path = " > ".join(name for _, name in headings)
+        return Chunk(path, text, extract_links(text))
+
     def flush() -> None:
         text = "\n".join(lines).strip()
         if text:
-            path = " > ".join(title for _, title in headings)
-            chunks.append(Chunk(path, text, extract_links(text)))
+            chunks.append(chunk(text))
         lines.clear()
 
     for line in body.splitlines():
@@ -67,8 +73,13 @@ def _split_chunks(body: str) -> list[Chunk]:
         while headings and headings[-1][0] >= level:
             headings.pop()
         headings.append((level, heading[2]))
+        if heading[2]:
+            heading_only.append(chunk(heading[2]))
+            if level == 1 and title is None:
+                title = heading[2]
     flush()
-    return chunks
+    # A note that is only headings (an empty list) must still be searchable.
+    return chunks or heading_only, title
 
 
 def _aliases(value: object) -> list[str]:
@@ -88,11 +99,13 @@ def parse_note(note_path: str, text: str) -> ParsedNote:
         # Notes are hand-written: bad YAML must not make a note unsearchable.
         meta, body = {}, text
     note_type = meta.get("type")
+    chunks, title = _split_chunks(body)
     return ParsedNote(
         note_path=note_path,
         frontmatter=meta,
         type=note_type if isinstance(note_type, str) else None,
-        chunks=_split_chunks(body),
+        chunks=chunks,
         links=extract_links(body),
         aliases=_aliases(meta.get("aliases")),
+        title=title,
     )
