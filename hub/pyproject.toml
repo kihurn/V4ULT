@@ -11,7 +11,7 @@ dependencies = [
     "watchdog",
     "python-frontmatter",
     "pyyaml",
-    "mcp",
+    "mcp>=2,<3",
     "pydantic-settings",
     "va-contracts",
 ]

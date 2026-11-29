@@ -1,10 +1,12 @@
 """The ``v4ult-hub`` service: index the vault, watch it, and serve the API."""
 
 import argparse
+import asyncio
 import logging
 import signal
 import sys
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 import uvicorn
@@ -12,13 +14,15 @@ import uvicorn
 from v4ult_hub.api import create_app
 from v4ult_hub.config import HubSettings
 from v4ult_hub.core import HubCore
+from v4ult_hub.mcp_server import create_mcp_app
 from v4ult_hub.retry import run_retry_loop
 from v4ult_hub.watcher import run_watcher
 
 log = logging.getLogger(__name__)
 
 _WATCHER_READY_S = 10.0
-_WATCHER_JOIN_S = 10.0
+_JOIN_S = 10.0
+_MCP_DRAIN_S = 5  # for requests in flight at shutdown
 
 
 def _settings(argv: list[str] | None) -> HubSettings:
@@ -41,21 +45,41 @@ def main(argv: list[str] | None = None) -> None:
     # No proxy headers: the allowlist must see the real peer, loopback included.
     config = uvicorn.Config(app, host=settings.host, port=settings.rest_port, proxy_headers=False)
     http = uvicorn.Server(config)
+    mcp = uvicorn.Server(
+        uvicorn.Config(
+            create_mcp_app(core, settings.token),
+            host=settings.host,
+            port=settings.mcp_port,
+            proxy_headers=False,
+            lifespan="on",  # the MCP app cannot serve without it
+            timeout_graceful_shutdown=_MCP_DRAIN_S,
+        )
+    )
     stop, watching, failed = threading.Event(), threading.Event(), threading.Event()
 
-    def watch() -> None:
-        try:
-            run_watcher(settings, core.indexer, stop, watching)
-        except Exception:
-            log.exception("the watcher crashed")
-        finally:
-            if not stop.is_set():  # without it the index goes stale: let systemd restart us
-                log.error("the watcher stopped; shutting down")
-                failed.set()
-                http.should_exit = True
+    def essential(name: str, work: Callable[[], None]) -> threading.Thread:
+        """A thread the service cannot do without: if it ends early, so does the process."""
 
-    # Daemon: a watcher stuck while starting must not keep the process alive.
-    watcher = threading.Thread(target=watch, name="watcher", daemon=True)
+        def run() -> None:
+            try:
+                work()
+            except Exception:
+                log.exception("%s crashed", name)
+            except SystemExit:  # uvicorn's answer to a port in use, already logged
+                pass
+            finally:
+                if not stop.is_set():
+                    log.error("%s stopped; shutting down", name)
+                    failed.set()
+                    http.should_exit = True
+                    watching.set()  # nothing left to wait for at start-up
+
+        # Daemon: a thread stuck while starting or stopping must not keep the process alive.
+        return threading.Thread(target=run, name=name, daemon=True)
+
+    watcher = essential("watcher", lambda: run_watcher(settings, core.indexer, stop, watching))
+    # In its own thread uvicorn leaves signals alone: REST's shutdown stops this one too.
+    mcp_thread = essential("mcp", lambda: asyncio.run(mcp.serve()))
     retry = threading.Thread(
         target=run_retry_loop, args=(core,), kwargs={"stop": stop}, name="retry"
     )
@@ -69,12 +93,17 @@ def main(argv: list[str] | None = None) -> None:
         if not watching.wait(_WATCHER_READY_S):
             log.error("the watcher was not ready within %g s", _WATCHER_READY_S)
             sys.exit(1)
+        if failed.is_set():
+            sys.exit(1)
         core.indexer.sync()  # whatever changed between the first sync and the watcher
+        mcp_thread.start()
         http.run()
     finally:
         stop.set()
-        if watcher.ident:
-            watcher.join(_WATCHER_JOIN_S)
+        mcp.should_exit = True
+        for thread in (mcp_thread, watcher):
+            if thread.ident:
+                thread.join(_JOIN_S)
         if retry.ident:
             retry.join()
         log.info("stopped")
