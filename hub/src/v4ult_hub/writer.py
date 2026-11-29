@@ -236,13 +236,16 @@ class MemoryWriter:
         directory = self._vault / folder
         if not directory.is_dir():
             return None
-        for path in sorted(directory.iterdir()):
-            if (
-                path.suffix.lower() == ".md"
-                and _nfc(path.stem).casefold() == stem.casefold()
-                and path.is_file()
-            ):
+        matches = [
+            path
+            for path in sorted(directory.iterdir())
+            if path.suffix.lower() == ".md" and _nfc(path.stem).casefold() == stem.casefold()
+        ]
+        for path in matches:
+            if path.is_file():
                 return f"{folder}/{path.name}"
+        if matches:  # something else holds the name; a twin in another case would collide
+            raise _Skip("cannot write note")
         return None
 
     def _write(self, op: MemoryOp, rel: str) -> bool:
