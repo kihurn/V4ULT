@@ -1,0 +1,339 @@
+import asyncio
+import json
+import logging
+import signal
+import socket
+import threading
+import time
+
+import httpx2
+import pytest
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
+from mcp.server.mcpserver.exceptions import ToolError
+from starlette.testclient import TestClient
+
+from v4ult_hub import server
+from v4ult_hub.config import HubSettings
+from v4ult_hub.core import HubCore
+from v4ult_hub.embed import HashEmbedder
+from v4ult_hub.mcp_server import build_mcp, create_mcp_app
+
+TOKEN = "test-token"
+AUTH = {"Authorization": f"Bearer {TOKEN}"}
+MARK = "PRIVMARK"
+TOOLS = {
+    "search_notes",
+    "get_note",
+    "get_profile",
+    "write_memory",
+    "list_documents",
+    "read_document",
+    "create_document",
+    "append_to_document",
+    "check_item",
+    "delete_document",
+}
+FACT = {"op": "upsert", "type": "person", "entity": "Mom", "fact": "Likes ramen", "source": "t"}
+LIST = {"folder": "Lists", "title": "Groceries", "source": "t"}
+
+
+class Env:
+    def __init__(self, root):
+        self.vault = root / "vault"
+        settings = HubSettings(vault_path=self.vault, data_dir=root / "data", token=TOKEN)
+        self.now = time.time()
+        self.core = HubCore.build(settings, HashEmbedder(), clock=lambda: self.now)
+        self.core.indexer.sync()
+        self.now += 60  # past the human-edit grace of the seeded files
+        self.mcp = build_mcp(self.core)
+
+    def call(self, name, **arguments):
+        async def run():
+            async with Client(self.mcp) as client:
+                return await client.call_tool(name, arguments)
+
+        return asyncio.run(run())
+
+    def ok(self, name, **arguments):
+        result = self.call(name, **arguments)
+        assert not result.is_error, result.content[0].text
+        return result.structured_content
+
+    def error(self, name, **arguments):
+        result = self.call(name, **arguments)
+        assert result.is_error
+        return result.content[0].text
+
+    def settle(self):
+        self.now += 60
+
+    def files(self):
+        return {p: p.read_bytes() for p in self.vault.rglob("*") if p.is_file()}
+
+
+@pytest.fixture
+def env(tmp_path):
+    return Env(tmp_path)
+
+
+def test_tools_listed(env):
+    async def run():
+        async with Client(env.mcp) as client:
+            return await client.list_tools()
+
+    assert {tool.name for tool in asyncio.run(run()).tools} == TOOLS
+
+
+def test_search_tool_returns_hits(env):
+    assert env.ok("write_memory", ops=[FACT])["applied"] == 1
+    hits = env.ok("search_notes", query="ramen", types=["person"])["hits"]
+    assert hits[0]["note_path"] == "Assistant/Memory/People/Mom.md"
+    assert set(hits[0]) == {"note_path", "heading", "text", "score", "via_link"}
+
+
+def test_create_document_tool(env):
+    created = env.ok("create_document", **LIST, body="- [ ] Milk")
+    assert created == {"path": "Lists/Groceries.md", "status": "applied", "reason": None}
+    assert (env.vault / "Lists/Groceries.md").is_file()
+    hits = env.ok("search_notes", query="milk", types=["lists"])["hits"]
+    assert hits[0]["note_path"] == "Lists/Groceries.md"
+
+
+def test_document_tools_round_trip(env):
+    env.ok("create_document", **LIST)
+    path = "Lists/Groceries.md"
+    env.settle()
+    assert env.ok("append_to_document", path=path, items=["Eggs"], source="t")["status"] == (
+        "applied"
+    )
+    env.settle()
+    env.ok("check_item", path=path, item="Eggs", done=True, source="t")
+    assert env.ok("read_document", path=path)["items"] == [{"text": "Eggs", "done": True}]
+    listed = env.ok("list_documents", folder="Lists")["documents"]
+    assert [d["path"] for d in listed] == [path]
+    env.settle()
+    assert env.ok("delete_document", path=path, source="t")["status"] == "applied"
+    assert env.error("read_document", path=path).endswith("not found")
+
+
+def test_note_and_profile_tools(env):
+    assert env.ok("get_note", note_path="Assistant//Profile.md")["note_path"] == (
+        "Assistant/Profile.md"
+    )
+    assert env.ok("get_profile")["result"].strip() == "# Profile"
+
+
+@pytest.mark.parametrize(
+    "name, arguments, expected",
+    [
+        ("search_notes", {"query": MARK, "k": MARK}, "invalid arguments: k"),
+        ("search_notes", {"query": MARK, "k": 99}, "invalid arguments: k"),
+        ("write_memory", {"ops": [FACT | {"type": MARK}]}, "invalid arguments: ops"),
+        ("write_memory", {"ops": MARK}, "invalid arguments: ops"),
+        ("get_note", {"note_path": f"../{MARK}.md"}, "invalid request"),
+        ("get_note", {"note_path": f"{MARK}.md"}, "not found"),
+        ("read_document", {"path": f"../{MARK}.md"}, "not allowed"),
+        ("read_document", {"path": MARK * 60 + ".md"}, "not found"),
+        ("create_document", LIST | {"folder": "Assistant", "title": MARK}, "not allowed"),
+        ("create_document", LIST | {"type": MARK}, "invalid request"),
+        (
+            "check_item",
+            {"path": f"{MARK}.md", "item": "x", "done": True, "source": "t"},
+            "not found",
+        ),
+        (f"no_{MARK}", {}, "unknown tool"),
+    ],
+)
+def test_errors_never_echo_input(env, caplog, name, arguments, expected):
+    caplog.set_level("INFO", logger="v4ult_hub")
+    text = env.error(name, **arguments)
+    assert expected in text
+    assert MARK not in text
+    assert MARK not in "".join(r.getMessage() for r in caplog.records if r.name[:5] == "v4ult")
+
+
+def test_duplicate_title_is_a_tool_error(env):
+    env.ok("create_document", **LIST)
+    assert "already exists" in env.error("create_document", **LIST)
+
+
+def test_crash_is_a_generic_tool_error(env, caplog):
+    def boom(*args):
+        raise RuntimeError(MARK)
+
+    env.core.profile = boom
+    text = env.error("get_profile")
+    assert "internal error" in text and MARK not in text
+    assert "RuntimeError" in caplog.text and MARK not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "name, arguments",
+    [
+        ("create_document", LIST | {"body": f"{MARK}\ud800"}),
+        ("create_document", LIST | {"frontmatter": {"\ud800": MARK}}),
+        ("write_memory", {"ops": [FACT | {"source": "\ud800"}]}),
+        # The SDK parses a JSON string given for a list, so the surrogate appears after that.
+        ("append_to_document", {"path": "x.md", "items": '["\\ud800"]', "source": "t"}),
+        ("search_notes", {"query": "\udfff"}),
+    ],
+)
+def test_lone_surrogate_refused(env, name, arguments):
+    before = env.files()
+
+    async def run():  # in process: a client could not even encode this
+        with pytest.raises(ToolError) as refused:
+            await env.mcp.call_tool(name, arguments)
+        return str(refused.value)
+
+    assert asyncio.run(run()) == "request text holds a lone surrogate"
+    assert env.files() == before
+
+
+# -- over HTTP
+
+
+def post(env, host="127.0.0.1", headers=AUTH, **kwargs):
+    app = create_mcp_app(env.core, TOKEN)
+    base = f"http://10.10.10.2:{env.core.settings.mcp_port}"  # not localhost: the desktop's view
+    accept = {"Accept": "application/json, text/event-stream"}
+    with TestClient(app, base_url=base, client=(host, 5000)) as client:
+        return client.post("/mcp", headers=accept | headers, **kwargs)
+
+
+INITIALIZE = {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {
+        "protocolVersion": "2025-06-18",
+        "capabilities": {},
+        "clientInfo": {"name": "t", "version": "1"},
+    },
+}
+
+
+def test_mcp_initialize_over_http(env):
+    res = post(env, json=INITIALIZE)
+    assert res.status_code == 200
+    assert res.json()["result"]["serverInfo"]["name"] == "v4ult-hub"
+
+
+@pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer wrong"}])
+def test_mcp_requires_token(env, headers):
+    assert post(env, headers=headers, json=INITIALIZE).status_code == 401
+
+
+def test_mcp_disallowed_client_403(env):
+    assert post(env, host="192.168.100.41", json=INITIALIZE).status_code == 403
+
+
+def test_mcp_empty_token_refused(env):
+    with pytest.raises(ValueError, match="token"):
+        create_mcp_app(env.core, "")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        json.dumps({"jsonrpc": "2.0", "id": 1, "method": 5, "params": MARK}),
+        json.dumps(INITIALIZE | {"params": MARK}),
+        f'{{"jsonrpc": "2.0", "{MARK}\\ud800": 1}}',
+        f"{MARK} not json",
+    ],
+)
+def test_mcp_protocol_errors_do_not_echo(env, caplog, body):
+    caplog.set_level("INFO")
+    res = post(env, content=body, headers=AUTH | {"Content-Type": "application/json"})
+    assert res.status_code == 400
+    assert MARK not in res.text and MARK not in caplog.text
+
+
+# -- the service
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+@pytest.fixture
+def run_main(tmp_path, monkeypatch):
+    """``server.main`` with REST's ``run`` replaced and the real MCP server; the exit code."""
+    monkeypatch.setenv("V4ULT_HUB_TOKEN", TOKEN)
+    monkeypatch.setattr("v4ult_hub.core.FastEmbedder", lambda name: HashEmbedder())
+
+    def start(run, mcp_port):
+        monkeypatch.setattr("uvicorn.Server.run", run)
+        before = signal.getsignal(signal.SIGTERM)
+        try:
+            with pytest.raises(SystemExit) as stopped:
+                server.main(
+                    ["--vault", str(tmp_path / "v"), "--data-dir", str(tmp_path / "d")]
+                    + ["--mcp-port", str(mcp_port)]
+                )
+        finally:
+            signal.signal(signal.SIGTERM, before)
+        assert "mcp" not in {t.name for t in threading.enumerate()}
+        return stopped.value.code
+
+    return start
+
+
+async def list_over_http(port):
+    url = f"http://127.0.0.1:{port}/mcp"
+    async with (
+        httpx2.AsyncClient(headers=AUTH) as http,
+        Client(streamable_http_client(url, http_client=http)) as client,
+    ):
+        return {tool.name for tool in (await client.list_tools()).tools}
+
+
+def test_main_serves_mcp_and_stops_it(run_main):
+    port = free_port()
+    seen = []
+
+    def run(self):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            with socket.socket() as sock:
+                if sock.connect_ex(("127.0.0.1", port)) == 0:
+                    break
+            time.sleep(0.05)
+        seen.append(asyncio.run(list_over_http(port)))
+        signal.raise_signal(signal.SIGTERM)
+
+    assert run_main(run, port) == 0
+    assert seen == [TOOLS]
+    with socket.socket() as sock:
+        assert sock.connect_ex(("127.0.0.1", port)) != 0
+
+
+def test_main_exits_nonzero_when_mcp_cannot_start(run_main, caplog):
+    def run(self):
+        deadline = time.monotonic() + 10
+        while not self.should_exit and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert self.should_exit
+
+    with socket.socket() as taken:
+        taken.bind(("0.0.0.0", 0))
+        taken.listen()
+        assert run_main(run, taken.getsockname()[1]) == 1
+    assert any(
+        r.levelno == logging.ERROR and "mcp stopped" in r.getMessage() for r in caplog.records
+    )
+
+
+def test_watcher_crash_at_start_exits_at_once(run_main, monkeypatch):
+    def watcher(settings, indexer, stop, ready):
+        raise OSError("inotify limit reached")
+
+    monkeypatch.setattr(server, "run_watcher", watcher)
+    served = []
+    started = time.monotonic()
+    assert run_main(lambda self: served.append(self), free_port()) == 1
+    assert time.monotonic() - started < server._WATCHER_READY_S / 2
+    assert not served

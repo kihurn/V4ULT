@@ -1031,7 +1031,7 @@ dev = [
 requires-dist = [
     { name = "fastapi" },
     { name = "fastembed" },
-    { name = "mcp" },
+    { name = "mcp", specifier = ">=2,<3" },
     { name = "pydantic-settings" },
     { name = "python-frontmatter" },
     { name = "pyyaml" },
