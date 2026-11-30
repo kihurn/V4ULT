@@ -3,6 +3,7 @@ import type { SyntaxNode } from '@lezer/common'
 import { type EditorState, type Extension, type Range, StateEffect, StateField } from '@codemirror/state'
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from '@codemirror/view'
 import { CHECKBOX } from './checkbox'
+import { keyboard } from './keyboard'
 
 const hide = Decoration.replace({})
 const dim = Decoration.mark({ class: 'cm-mark-dim' })
@@ -97,6 +98,21 @@ function build(state: EditorState, expanded: boolean) {
     deco: Decoration.set([Decoration.replace({ widget: new PropsWidget(body), block: true }).range(0, end)]),
   }
 }
+
+// ---- title ----
+
+/** Like Apple Notes, the first line after the properties reads as the title. A line class only: no text changes. */
+const titleLine = Decoration.line({ class: 'cm-title' })
+function titleDeco(state: EditorState): DecorationSet {
+  const end = frontmatterEnd(state)
+  const n = end === null ? 1 : state.doc.lineAt(end).number + 1
+  return n > state.doc.lines ? Decoration.none : Decoration.set([titleLine.range(state.doc.line(n).from)])
+}
+const title = StateField.define<DecorationSet>({
+  create: titleDeco,
+  update: (deco, tr) => (tr.docChanged ? titleDeco(tr.state) : deco),
+  provide: (f) => EditorView.decorations.from(f),
+})
 
 // ---- checkboxes ----
 
@@ -242,6 +258,8 @@ const theme = EditorView.baseTheme({
   '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': { background: 'rgba(242,241,238,.22)' },
   '.cm-cursor': { borderLeftColor: 'var(--text)', borderLeftWidth: '2px' },
   '.cm-mark-dim': { color: 'var(--text-dim)' },
+  '.cm-title': { fontSize: '1.65em', fontWeight: '700', lineHeight: '1.25', letterSpacing: '-.02em', paddingBottom: '.15em' },
+  '.cm-title.cm-h': { fontSize: '1.65em' },
   '.cm-h': { fontWeight: '650', lineHeight: '1.3', letterSpacing: '-.015em' },
   '.cm-h1': { fontSize: '1.6em' },
   '.cm-h2': { fontSize: '1.35em' },
@@ -276,8 +294,11 @@ const theme = EditorView.baseTheme({
 export function livePreview(onOpenLink: (target: string) => void): Extension {
   return [
     frontmatter,
+    title,
     marks,
     theme,
+    // The cursor stays clear of the sticky note bar and of the keyboard with its formatting bar.
+    EditorView.scrollMargins.of(() => ({ top: 72, bottom: keyboard.inset + 24 })),
     EditorView.domEventHandlers({
       mousedown(e, view) {
         const el = (e.target as HTMLElement).closest?.('.cm-wikilink') as HTMLElement | null

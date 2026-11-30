@@ -1,8 +1,9 @@
 import { type EditorView } from '@codemirror/view'
 import { Bold, ChevronDown, Heading, Link2, ListChecks, type LucideIcon } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { CHECKBOX } from './checkbox'
+import { keyboard } from './keyboard'
 
 const LIST = /^(\s*)(?:[-*+]|\d+[.)])\s+/
 
@@ -59,53 +60,55 @@ const BUTTONS: [string, LucideIcon, (v: EditorView) => void][] = [
   ['Link', Link2, link],
 ]
 
+const BAR = 44
+/** A keyboard is up when the visible viewport is clearly shorter than the window. */
+const KEYBOARD = 120
+
 /**
- * Buttons that ride above the on-screen keyboard, while the note has focus. Renders nothing on devices
- * without touch. It lives in `body`, so no transformed ancestor can capture its fixed position, and it
- * follows the keyboard with a transform written straight to the element: no React render per scroll event.
+ * Apple Notes style: a slim bar attached to the top of the on-screen keyboard, shown only while the keyboard is
+ * up. It lives in `body`, so no transformed ancestor can capture its fixed position, and it follows the
+ * keyboard with a transform written straight to the element: one React render when the keyboard comes or goes.
  */
 export function Toolbar({ view }: { view: EditorView | null }) {
   const bar = useRef<HTMLDivElement>(null)
-  const [focused, setFocused] = useState(false)
+  const [up, setUp] = useState(false)
   const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
   useEffect(() => {
-    if (!view || !touch) return
-    const sync = () => setFocused(view.hasFocus)
-    const dom = view.contentDOM
-    dom.addEventListener('focus', sync)
-    dom.addEventListener('blur', sync)
-    sync()
-    return () => {
-      dom.removeEventListener('focus', sync)
-      dom.removeEventListener('blur', sync)
-    }
-  }, [view, touch])
-  useEffect(() => {
     const vv = window.visualViewport
-    if (!vv || !focused) return
+    if (!vv || !view || !touch) return
     let frame = 0
     const fit = () => {
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => {
         const lift = Math.max(0, window.innerHeight - vv.height - vv.offsetTop)
-        if (bar.current) {
-          bar.current.style.transform = `translateY(${-lift}px)`
-          bar.current.classList.toggle('docked', lift > 0)
-        }
+        const open = view.hasFocus && lift > KEYBOARD
+        keyboard.inset = open ? lift + BAR : 0
+        setUp(open)
+        if (bar.current) bar.current.style.transform = `translateY(${-lift}px)`
       })
     }
     fit()
     vv.addEventListener('resize', fit)
     vv.addEventListener('scroll', fit)
+    view.contentDOM.addEventListener('focus', fit)
+    view.contentDOM.addEventListener('blur', fit)
     return () => {
       cancelAnimationFrame(frame)
+      keyboard.inset = 0
       vv.removeEventListener('resize', fit)
       vv.removeEventListener('scroll', fit)
+      view.contentDOM.removeEventListener('focus', fit)
+      view.contentDOM.removeEventListener('blur', fit)
     }
-  }, [focused])
-  if (!touch || !view || !focused) return null
+  }, [view, touch])
+  // The first frame of the bar takes its place at once; later moves are written by `fit`.
+  useLayoutEffect(() => {
+    const vv = window.visualViewport
+    if (up && bar.current && vv) bar.current.style.transform = `translateY(${-Math.max(0, window.innerHeight - vv.height - vv.offsetTop)}px)`
+  }, [up])
+  if (!touch || !view || !up) return null
   return createPortal(
-    <div ref={bar} role="toolbar" aria-label="Formatting" className="format-bar chrome">
+    <div ref={bar} role="toolbar" aria-label="Formatting" className="format-bar">
       {BUTTONS.map(([label, Icon, run]) => (
         <button
           key={label}

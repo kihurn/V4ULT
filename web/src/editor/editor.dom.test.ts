@@ -151,3 +151,21 @@ describe('adopting stored text', () => {
     expect(saveLocal).toHaveBeenCalledWith('Notes/a.md', 'xone\n', 'v2')
   })
 })
+
+describe('title line', () => {
+  it('styles the first line as the title without changing or saving the text', async () => {
+    const text = 'Groceries\neggs, rice\n'
+    await render({ text })
+    expect(host.querySelector('.cm-title')?.textContent).toBe('Groceries')
+    expect(host.querySelectorAll('.cm-title')).toHaveLength(1)
+    expect(doc()).toBe(text)
+    await act(() => vi.advanceTimersByTimeAsync(3000))
+    expect(saveLocal).not.toHaveBeenCalled()
+  })
+
+  it('takes the first line after the properties', async () => {
+    await render({ text: '---\ntags: work\n---\nMeeting\nnotes\n' })
+    expect(host.querySelector('.cm-title')?.textContent).toBe('Meeting')
+    expect(doc()).toBe('---\ntags: work\n---\nMeeting\nnotes\n')
+  })
+})
