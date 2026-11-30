@@ -1,0 +1,189 @@
+# V4ULT hub
+
+An always-on knowledge service over a Markdown vault. It indexes the vault and serves Kira's
+`/v1` contract, a document API under `/vault/v1`, and MCP. It runs on the laptop and is used from
+the desktop over the direct cable.
+
+> [!WARNING]
+> **Never expose ports 8765, 8766, 8775 or 8776: no Tailscale Funnel, no Tailscale Serve, no
+> port forwarding.** The hub holds personal notes, speaks plain HTTP and relies on one shared
+> token. It is built for the direct cable between the desktop and the laptop only. Serve and
+> other local proxies also make remote callers appear as `127.0.0.1`, which is on the allowlist.
+
+## Ports and access
+
+| What | Address |
+| --- | --- |
+| REST (`/v1`, `/vault/v1`) | `http://10.10.10.2:8765` |
+| MCP (streamable HTTP) | `http://10.10.10.2:8766/mcp` |
+| Bench and test instance | REST 8775, MCP 8776 |
+
+- Only `10.10.10.1` (the desktop) and `127.0.0.1` (the laptop itself) may connect. Any other
+  address gets 403, even with a valid token.
+- Every request needs `Authorization: Bearer <token>`, otherwise 401. The one exception is
+  `GET /v1/health`, which needs no token.
+- MCP accepts only the host names `10.10.10.2`, `127.0.0.1` and `localhost` (anything else,
+  including the laptop's hostname, gets 421) and refuses requests that carry an `Origin`.
+- ufw on the laptop allows the four hub ports from `10.10.10.1` only.
+
+## Install (on the laptop, as `kihurn`)
+
+1. Install [uv](https://docs.astral.sh/uv/) and Python 3.11 (the only supported version):
+
+   ```sh
+   curl -LsSf https://astral.sh/uv/install.sh | sh
+   uv python install 3.11
+   ```
+
+2. The `va-contracts` dependency comes from the private `kihurn/Kira` repository, so the laptop
+   needs read access to it (a read-only deploy key).
+
+3. Clone and install:
+
+   ```sh
+   git clone https://github.com/kihurn/V4ULT ~/v4ult
+   cd ~/v4ult/hub
+   uv sync --frozen
+   ```
+
+4. Create `/etc/v4ult-hub.env`, locked down before the token goes in. Neither command prints the
+   token or replaces an existing one:
+
+   ```sh
+   sudo test -e /etc/v4ult-hub.env || sudo install -m 600 -o kihurn -g kihurn /dev/null /etc/v4ult-hub.env
+   ```
+
+   ```sh
+   f=/etc/v4ult-hub.env; grep -q '^V4ULT_HUB_TOKEN=' "$f" || { grep -v '^V4ULT_HUB_TOKEN=' ~/v4ult/hub/deploy/v4ult-hub.env.example; python3 -c 'import secrets;print("V4ULT_HUB_TOKEN="+secrets.token_urlsafe(32))'; } > "$f"
+   ```
+
+5. Install and start the service. The first start downloads the embedding model, so it needs the
+   internet once; later starts do not.
+
+   ```sh
+   sudo install -m 644 ~/v4ult/hub/deploy/v4ult-hub.service /etc/systemd/system/
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now v4ult-hub
+   ```
+
+6. Set up the firewall. Keep the current SSH session open until a new one from the desktop works.
+   The script adds rules and removes none, so check its first status print for broader ones.
+
+   ```sh
+   sudo bash ~/v4ult/hub/deploy/setup-firewall.sh
+   ```
+
+The unit and the script assume the user `kihurn`, the checkout `/home/kihurn/v4ult` and the two
+networks above. Edit them if any of those differ.
+
+## The token
+
+It lives in `/etc/v4ult-hub.env` (mode 600, owned by `kihurn`). To read it from the desktop:
+
+```sh
+ssh kihurn@10.10.10.2 cat /etc/v4ult-hub.env
+```
+
+That prints it on screen. To use it without showing it, load it straight into the environment
+variable `V4ULT_HUB_TOKEN` (PowerShell):
+
+```powershell
+$env:V4ULT_HUB_TOKEN = (ssh kihurn@10.10.10.2 "sed -n 's/^V4ULT_HUB_TOKEN=//p' /etc/v4ult-hub.env")
+```
+
+Prefer the variable over `--token`: an argument ends up in shell history and the process list.
+
+## Service and logs
+
+```sh
+systemctl status v4ult-hub
+journalctl -u v4ult-hub -f
+curl http://127.0.0.1:8765/v1/health
+```
+
+Health is `degraded` while the vault holds a `*.sync-conflict-*` file, or if the file watcher has
+stopped. systemd restarts the service whenever it exits.
+
+To update:
+
+```sh
+cd ~/v4ult && git pull --ff-only && cd hub && uv sync --frozen && sudo systemctl restart v4ult-hub
+```
+
+If `deploy/v4ult-hub.service` changed, install it again and run `sudo systemctl daemon-reload`.
+
+## Vault and data
+
+The vault (`/home/kihurn/vault`) is the source of truth:
+
+```text
+Assistant/Profile.md
+Assistant/Memory/{People,Places,Preferences,Events}/<Entity>.md
+Assistant/Sessions/YYYY/MM/<session_id>.md
+Assistant/Lexicon.md
+Assistant/Changelog.md
+Notes/  Lists/  Tasks/  (and any other top-level category folder)
+.trash/                 (deleted documents)
+```
+
+Documents cannot be created under `Assistant/`. A write to a file a person changed in the last
+5 seconds is deferred and retried.
+
+The data directory (`/home/kihurn/.local/share/v4ult-hub`) must stay outside the vault. Its
+database, `index.sqlite`, is only an index and **rebuilds from the vault**:
+
+```sh
+sudo systemctl stop v4ult-hub
+rm ~/.local/share/v4ult-hub/index.sqlite*
+sudo systemctl start v4ult-hub
+```
+
+Do not delete the rest of that directory. Session transcripts (`transcripts/`) and writes still
+waiting to be applied (`deferred.jsonl`, `lexicon_pending.jsonl`) cannot be rebuilt.
+
+## Contract test and benchmark
+
+Both write to or load the hub they point at, so run them against a bench instance, not the live
+one. On the laptop:
+
+```sh
+cd ~/v4ult/hub
+.venv/bin/python scripts/gen_vault.py --out /tmp/v4ult-bench/vault --notes 2000
+V4ULT_HUB_TOKEN="$(sed -n 's/^V4ULT_HUB_TOKEN=//p' /etc/v4ult-hub.env)" \
+FASTEMBED_CACHE_PATH="$HOME/.cache/v4ult-hub/fastembed" \
+  .venv/bin/v4ult-hub --vault /tmp/v4ult-bench/vault --data-dir /tmp/v4ult-bench/data \
+  --rest-port 8775 --mcp-port 8776
+```
+
+Wait until `curl http://127.0.0.1:8775/v1/health` reports `notes_indexed` 2000. Then, on the
+desktop, in `hub/`, with `V4ULT_HUB_TOKEN` set as above:
+
+```sh
+uv run python scripts/contract_test.py --url http://10.10.10.2:8775
+uv run python scripts/bench_search.py --url http://10.10.10.2:8775 --queries 200
+```
+
+Afterwards stop the bench instance with Ctrl+C and delete `/tmp/v4ult-bench`.
+
+### Results (2026-11-30)
+
+2,000 notes, run from the desktop over the cable, one run:
+
+- Contract test: **16/16 checks passed**.
+- Search latency over 200 queries: **p50 24.28 ms, p95 40.06 ms, p99 46.45 ms** (target: p95
+  under 50 ms).
+
+## Known contract gap
+
+The contract defines no request or response model for `POST /v1/lexicon`. The hub accepts and
+returns the `LexiconResponse` shape, and the contract test checks only that.
+
+## Development
+
+From `hub/`:
+
+```sh
+uv run pytest
+uv run ruff check .
+uv run ruff format --check .
+```
