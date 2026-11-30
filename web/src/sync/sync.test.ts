@@ -146,6 +146,15 @@ describe('outbox', () => {
     await store.queueMove('Notes/b.md', 'Notes/c.md')
     expect([...(await store.paths())].sort()).toEqual(['Notes/a.md', 'Notes/b.md', 'Notes/c.md'])
   })
+  it('tells listeners about a change until they leave', async () => {
+    let changes = 0
+    const leave = store.subscribe(() => changes++)
+    await store.saveLocal('Notes/a.md', 'a')
+    expect(changes).toBe(1)
+    leave()
+    await store.saveLocal('Notes/a.md', 'b')
+    expect(changes).toBe(1)
+  })
   it('applyTick flips status and the first box only', () => {
     expect(applyTick(task + '- [ ] other\n', true)).toBe('---\ntype: task\nstatus: done\n---\n- [x] ML Midterm\n- [ ] other\n')
     expect(applyTick(applyTick(task, true), false)).toBe(task)

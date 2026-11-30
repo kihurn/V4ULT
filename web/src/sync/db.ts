@@ -79,6 +79,8 @@ export class Changes {
 }
 
 export class Store {
+  private readonly listeners = new Set<() => void>()
+
   constructor(private readonly db: IDBPDatabase<Schema>) {}
 
   get = (path: string) => this.db.get('docs', path)
@@ -86,11 +88,18 @@ export class Store {
   outbox = async () => (await this.db.getAll('outbox')).sort((a, b) => a.seq - b.seq)
   paths = () => this.change((c) => c.paths())
 
+  /** `listener` runs after every change made through this instance. Returns how to leave. */
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener)
+    return () => void this.listeners.delete(listener)
+  }
+
   async change<T>(work: (changes: Changes) => Promise<T>): Promise<T> {
     const tx = this.db.transaction([...STORES], 'readwrite')
     try {
       const result = await work(new Changes(tx))
       await tx.done
+      this.listeners.forEach((listener) => listener())
       return result
     } catch (error) {
       tx.done.catch(() => {})
