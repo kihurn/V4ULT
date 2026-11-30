@@ -1,2 +1,0 @@
-/* Ferro-inspired materials; responsive app layout instead of a scaled demo stage. */
-:root{--ink:#161719;--text:#f2f1ee;--text-unit:rgba(242,241,238,.85);--text-dim:rgba(242,241,238,.56);--accent:#f2f1ee;--glass-tint:rgba(22,23,25,.78);--radius:26px;--glass-blur:28px;--shadow:rgba(0,0,0,.38);--font:'Inter',system-ui,sans-serif;--ease-out:cubic-bezier(.23,1,.32,1)}

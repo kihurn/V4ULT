@@ -11,7 +11,7 @@ Use the existing checkout at /workspace/V4ULT. Cloud tasks are isolated; do not 
 
 ## graphify
 
-This repository currently has no application code. Once source exists, build its graph with `graphify extract . --code-only`; graph output lives in graphify-out/.
+The application code is the knowledge hub in `hub/` (Python, FastAPI, MCP). Build its graph with `graphify extract . --code-only`; graph output lives in graphify-out/.
 
 When the user types `/graphify`, use the installed graphify skill or instructions before doing anything else.
 
@@ -23,6 +23,6 @@ Rules:
 - After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
 - A committed graphify-out/graph.json is rewritten whole on every build, so a large diff to it in a pull request is expected. Do not flag it as churn or suggest skipping the graph rebuild or its hooks.
 
-## Design
+## Hub
 
-For interface styling and interaction polish, read `.agents/skills/emil-design-eng/SKILL.md` from emilkowalski/skills. Preserve user preferences: Ferro-inspired graphite widgets, off-white accents, dot-matrix display headings, Inter body text and short loading entrances. Metrics must remain clearly labeled as client-side observations unless a real server-monitoring endpoint is added.
+The repository has no frontend. The React app and PocketBase backend were retired; the last version is tag `v1.2.3`. See `hub/README.md` for running, deploying and testing the hub. Run hub tests with `cd hub && uv run pytest -m "not slow"`.
