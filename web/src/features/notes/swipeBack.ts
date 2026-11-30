@@ -4,6 +4,11 @@ type Parts = { note: RefObject<HTMLElement | null>; list: RefObject<HTMLElement 
 
 const EASE = 'transform 240ms var(--ease-out), opacity 240ms var(--ease-out)'
 
+/** Stops running CSS animations where they are, so a gesture or another animation can take over from there. */
+export function settle(els: (HTMLElement | null)[]) {
+  for (const el of els) for (const a of el?.getAnimations() ?? []) (a.commitStyles(), a.cancel())
+}
+
 /**
  * iOS edge swipe back. A strip on the left edge (the returned ref) takes the touch; the note follows the finger
  * 1:1 with the list sliding out from under it. Released past a third, or flicked, it finishes; otherwise it
@@ -21,10 +26,12 @@ export function useSwipeBack(active: boolean, parts: Parts, onBack: () => void) 
     let t0 = 0
     let dx = 0
     let timer: ReturnType<typeof setTimeout> | undefined
+    let painted = false
     const els = () => [parts.note.current, parts.list.current, parts.scrim.current]
     const paint = (x: number, transition = '') => {
       const [note, list, scrim] = els()
       const w = innerWidth
+      painted = true
       for (const el of els()) if (el) el.style.transition = transition
       if (note) note.style.transform = `translateX(${x}px)`
       if (list) list.style.transform = `translateX(${-0.25 * (w - x)}px)`
@@ -37,7 +44,11 @@ export function useSwipeBack(active: boolean, parts: Parts, onBack: () => void) 
       if (id !== -1) return // one finger only
       clearTimeout(timer)
       id = e.pointerId
-      start = e.clientX - dx // a touch on a settling note picks it up where it is
+      // A touch on a note that is still pushing in or settling picks it up where it is.
+      settle(els())
+      dx = Math.max(0, parts.note.current?.getBoundingClientRect().left ?? 0)
+      start = e.clientX - dx
+      paint(dx)
       t0 = e.timeStamp
       strip.setPointerCapture(id)
     }
@@ -65,7 +76,7 @@ export function useSwipeBack(active: boolean, parts: Parts, onBack: () => void) 
     strip.addEventListener('pointercancel', up)
     return () => {
       clearTimeout(timer)
-      clear()
+      if (painted) clear()
       strip.removeEventListener('pointerdown', down)
       strip.removeEventListener('pointermove', move)
       strip.removeEventListener('pointerup', up)

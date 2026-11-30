@@ -6,7 +6,7 @@ import { Folders } from './Folders'
 import { NoteList } from './NoteList'
 import { NoteView } from './NoteView'
 import { folderLabel, folderOf } from './notes'
-import { useSwipeBack } from './swipeBack'
+import { settle, useSwipeBack } from './swipeBack'
 
 const query = typeof matchMedia === 'function' ? matchMedia('(min-width: 768px)') : null
 /** Three columns from 768px up. */
@@ -53,7 +53,11 @@ export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLin
   }
 
   // Phone back slides the note away first; it closes (and a draft is named or dropped) once it is gone.
-  const back = () => (wide || reduced() || !noteCol.current ? setOpen(null) : setLeaving(true))
+  const back = () => {
+    if (wide || reduced() || !noteCol.current) return setOpen(null)
+    settle([noteCol.current, listCol.current, scrim.current]) // a push still running leaves from where it is
+    setLeaving(true)
+  }
   useEffect(() => {
     if (!leaving) return
     const el = noteCol.current
@@ -64,10 +68,17 @@ export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLin
     return () => (clearTimeout(timer), el?.removeEventListener('animationend', end))
   }, [leaving, setOpen])
 
+  const wasStack = useRef(stack)
   useLayoutEffect(() => {
-    if (wide) return
-    if (stack) scrollTo(0, 0)
-    else if (under.current.scroll) {
+    const was = wasStack.current
+    wasStack.current = stack
+    if (wide || was === stack) return
+    // Columns start clean: a gesture or an interrupted push leaves inline styles behind.
+    for (const el of [listCol.current, noteCol.current]) for (const k of ['transform', 'transition', 'opacity']) el?.style.removeProperty(k)
+    if (stack) {
+      scrollTo(0, 0)
+    } else {
+      // Back in the list, scrolled where it was.
       scrollTo(0, under.current.scroll)
       under.current = { scroll: 0, top: 0 }
     }
@@ -91,7 +102,8 @@ export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLin
     <NoteList
       docs={docs}
       folder={shown}
-      open={leaving ? null : open}
+      // On a phone the list is covered while a note is open: `open` would only keep a blank draft listed.
+      open={wide ? open : null}
       store={store}
       compose={!wide}
       onOpen={(path) => (remember(), setLeaving(false), setOpen(path))}
