@@ -24,6 +24,7 @@ from va_contracts.session import SessionIngest, SessionIngestResponse
 
 from v4ult_hub.access import AccessMiddleware
 from v4ult_hub.core import HubCore
+from v4ult_hub.vault_api import router as vault_router
 
 log = logging.getLogger(__name__)
 
@@ -127,4 +128,5 @@ def create_app(core: HubCore, token: str) -> FastAPI:
     def health() -> HealthResponse:
         return core.health()
 
+    app.include_router(vault_router(core))
     return app

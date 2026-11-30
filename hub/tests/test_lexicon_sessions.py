@@ -240,7 +240,9 @@ def test_month_folder_uses_local_time(env):
     assert f"# Session {local.date().isoformat()}" in text_of(env, res.session_note_path)
 
 
-@pytest.mark.parametrize("session_id", ["../../x", "..\\..\\x", "a/b", "[x]*", "k: v #c"])
+@pytest.mark.parametrize(
+    "session_id", ["../../x", "..\\..\\x", "a/b", "[x]*", "k: v #c", "a\u200db"]
+)
 def test_session_id_cannot_escape(env, session_id):
     res = env.ingest(request(session_id))
     note = env.vault / res.session_note_path

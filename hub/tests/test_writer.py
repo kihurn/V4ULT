@@ -412,6 +412,42 @@ def test_decomposed_human_filename_is_found(env, indexed):
     assert os.listdir(env.vault / PEOPLE) == [f"{NFD}.md"]
 
 
+# A zero-width-joiner emoji, as typed by hand and with its format character dropped.
+JOINED = "\U0001f469\u200d\U0001f4bb Ana"
+
+
+@pytest.mark.parametrize("entity", [JOINED, JOINED.replace("\u200d", "")])
+@pytest.mark.parametrize("indexed", [True, False])
+def test_joined_emoji_filename_is_found(env, indexed, entity):
+    put(env, f"{PEOPLE}/{JOINED}.md", "# A\n")
+    if indexed:
+        env.indexer.index_path(f"{PEOPLE}/{JOINED}.md")
+    result = env.writer.apply([op("x", entity=entity)])
+    assert result.applied == 1
+    assert os.listdir(env.vault / PEOPLE) == [f"{JOINED}.md"]
+    assert bullets(env, f"{PEOPLE}/{JOINED}.md") == ["- x"]
+
+
+@pytest.mark.parametrize("typed", [JOINED, JOINED.replace("\u200d", "")])
+@pytest.mark.parametrize("entity", [JOINED, JOINED.replace("\u200d", "")])
+def test_joined_emoji_alias_resolves(env, typed, entity):
+    put(env, f"{PEOPLE}/Ana.md", f"---\naliases: [{typed}]\n---\n# Ana\n")
+    env.indexer.index_path(f"{PEOPLE}/Ana.md")
+    result = env.writer.apply([op("x", entity=entity)])
+    assert result.applied == 1
+    assert os.listdir(env.vault / PEOPLE) == ["Ana.md"]
+
+
+def test_nested_dates_in_frontmatter_survive_a_write(env):
+    head = "aliases: [2026-01-02 10:00:00]\nlog:\n  2026-11-28: [2026-11-29 10:00:00]\n"
+    put(env, MOM, f"---\n{head}---\n# Mom\n")
+    env.indexer.index_path(MOM)
+    result = env.writer.apply([op("x", entity="2026-01-02T10:00:00")])
+    assert (result.applied, result.skipped) == (1, [])
+    assert head in read(env) and bullets(env) == ["- x"]
+    assert os.listdir(env.vault / PEOPLE) == ["Mom.md"]
+
+
 def test_decomposed_alias_resolves(env):
     put(env, MOM, f"---\naliases: [{NFD}]\n---\n# Mom\n")
     env.indexer.index_path(MOM)

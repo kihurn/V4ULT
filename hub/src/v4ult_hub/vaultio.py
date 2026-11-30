@@ -13,14 +13,15 @@ import stat
 import sys
 import tempfile
 import threading
-import unicodedata
 from collections.abc import Callable
 from datetime import date, datetime
 from pathlib import Path
 
 import yaml
+from frontmatter.default_handlers import SafeLoader
 
 from v4ult_hub.indexer import Indexer, is_ignored
+from v4ult_hub.notes import visible
 
 log = logging.getLogger(__name__)
 
@@ -66,7 +67,7 @@ _SEEDS = {
 
 def sanitize_name(name: str) -> str:
     """A safe filename stem for ``name``; ``ValueError`` if nothing usable is left."""
-    name = unicodedata.normalize("NFC", name)
+    name = visible(name)  # an invisible character would make a look-alike of another name
     cleaned = _cap(_UNSAFE.sub("-", name).strip(". "))
     first, dot, rest = cleaned.partition(".")
     if first.rstrip(" ").upper() in _RESERVED:
@@ -384,26 +385,34 @@ class FrontmatterError(ValueError):
 
 
 def split_note(text: str) -> tuple[str, str, str | None, str]:
-    """``(BOM, line ending, frontmatter or None, body)``, the last two with ``\\n`` endings."""
+    """``(prefix, line ending, frontmatter or None, body)``, the last two with ``\\n`` endings.
+
+    The prefix is what stands before the frontmatter: a BOM, blank lines, or nothing.
+    """
     bom = "\ufeff" if text.startswith("\ufeff") else ""
     newline = "\r\n" if "\r\n" in text else "\n"
     text = text.removeprefix("\ufeff").replace("\r\n", "\n")
     lines = text.split("\n")
-    if lines[0].rstrip() == "---":
-        for end in range(1, len(lines)):
+    # Blank lines may come first, as the search parser allows.
+    start = next((i for i, line in enumerate(lines) if line.strip()), 0)
+    if lines[start].rstrip() == "---":
+        for end in range(start + 1, len(lines)):
             if lines[end].rstrip() == "---":
-                return bom, newline, "\n".join(lines[1:end]), "\n".join(lines[end + 1 :])
+                prefix = bom + "".join(line + newline for line in lines[:start])
+                head = "\n".join(lines[start + 1 : end])
+                return prefix, newline, head, "\n".join(lines[end + 1 :])
     return bom, newline, None, text
 
 
-def join_note(bom: str, newline: str, head: str, body: str) -> str:
-    return bom + f"---\n{head}\n---\n{body}".replace("\n", newline)
+def join_note(prefix: str, newline: str, head: str, body: str) -> str:
+    return prefix + f"---\n{head}\n---\n{body}".replace("\n", newline)
 
 
 def load_frontmatter(head: str) -> dict:
     try:
-        meta = yaml.safe_load(head)
-    except (yaml.YAMLError, ValueError):
+        # The search parser's loader, so that reading and search agree.
+        meta = yaml.load(head, Loader=SafeLoader)
+    except (yaml.YAMLError, ValueError, RecursionError):
         meta = head  # not a mapping, so rejected below
     if meta is None:
         return {}
@@ -429,7 +438,8 @@ def set_frontmatter(
     result = "\n".join(lines)
 
     def others(mapping: dict) -> str:
-        return repr({k: v for k, v in mapping.items() if k not in {*updates, *defaults}})
+        kept = {k: v for k, v in mapping.items() if k not in {*updates, *defaults}}
+        return _digest(kept, {})
 
     # Line editing cannot handle every YAML shape; refuse rather than damage one.
     try:
@@ -439,6 +449,21 @@ def set_frontmatter(
     if changed:
         raise FrontmatterError("frontmatter cannot be updated safely")
     return result
+
+
+def _digest(value: object, seen: dict[int, str]) -> str:
+    """Equal for equal YAML values. Each object is visited once: aliases cannot explode it."""
+    if id(value) not in seen:
+        seen[id(value)] = "..."  # met again inside itself
+        if isinstance(value, dict):
+            parts = [_digest(part, seen) for pair in value.items() for part in pair]
+        elif isinstance(value, (list, tuple, set)):
+            parts = [_digest(part, seen) for part in value]
+        else:
+            parts = [repr(value)]
+        text = f"{type(value).__name__}:{','.join(parts)}"
+        seen[id(value)] = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+    return seen[id(value)]
 
 
 def _set_key(lines: list[str], key: str, rendered: str) -> None:

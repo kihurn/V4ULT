@@ -1,7 +1,8 @@
+import json
 from pathlib import Path
 
 from v4ult_hub.config import HubSettings
-from v4ult_hub.notes import extract_links, parse_note
+from v4ult_hub.notes import extract_links, jsonable, parse_note
 
 
 def test_links_forms():
@@ -112,3 +113,9 @@ def test_settings_defaults_and_env_prefix(monkeypatch):
     assert (s.debounce_s, s.human_edit_grace_s) == (2.0, 5.0)
     assert s.embed_model == "BAAI/bge-small-en-v1.5"
     assert s.allowed_clients == ["10.10.10.1", "127.0.0.1"]
+
+
+def test_jsonable_bounds_repeated_strings_and_huge_numbers():
+    out = jsonable({"big": ["x" * 100_000] * 1000})
+    assert len(json.dumps(out)) < 2_000_000
+    assert jsonable({"n": int("f" * 5000, 16)}) == {"n": "..."}

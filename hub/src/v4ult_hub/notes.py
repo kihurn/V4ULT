@@ -1,13 +1,20 @@
 """Markdown note parser: frontmatter, heading chunks, wiki links."""
 
+import math
 import re
+import unicodedata
 from dataclasses import dataclass, field
+from datetime import date
 
 import frontmatter
 import yaml
 
 _LINK = re.compile(r"(?<!!)\[\[([^\[\]]+)\]\]")
 _HEADING = re.compile(r"(#{1,6})\s+(.*?)(?:\s+#+)?\s*$")
+# Limits of ``jsonable``.
+_MAX_NODES = 10_000
+_MAX_DEPTH = 50  # a response model refuses to serialise about 100
+_TEXT_PER_NODE = 100
 _FENCE = re.compile(r"\s*(`{3,}|~{3,})")
 
 
@@ -27,6 +34,68 @@ class ParsedNote:
     links: list[str]
     aliases: list[str] = field(default_factory=list)
     title: str | None = None  # first level-1 heading
+
+
+def visible(name: str) -> str:
+    """``name`` without invisible format characters (zero width, bidi), in NFC."""
+    # Dropped before NFC, which they would otherwise block.
+    return unicodedata.normalize(
+        "NFC", "".join(char for char in name if unicodedata.category(char) != "Cf")
+    )
+
+
+def fold_name(name: str) -> str:
+    """The form in which two names count as one: a hand-typed name may differ in these."""
+    return visible(name).casefold()
+
+
+def jsonable(value: object) -> object:
+    """Frontmatter as JSON can carry it: whatever YAML loads, this takes.
+
+    Dates become ISO strings and keys become strings. YAML aliases let a short note
+    hold billions of values, or itself, so what is past ``_MAX_NODES`` values (long
+    text counts as several) or ``_MAX_DEPTH`` levels is cut off with ``"..."``.
+    """
+    left = _MAX_NODES
+
+    def convert(value: object, within: frozenset[int]) -> object:
+        nonlocal left
+        left -= 1
+        if left < 0:
+            return "..."
+        if isinstance(value, (dict, list, tuple, set)):
+            if id(value) in within or len(within) >= _MAX_DEPTH:
+                return "..."
+            within = within | {id(value)}
+            if isinstance(value, dict):
+                mapping = {}
+                for key, item in value.items():
+                    if left <= 0:
+                        mapping["..."] = "..."
+                        break
+                    mapping[str(convert(key, within))] = convert(item, within)
+                return mapping
+            items = []
+            for item in value:
+                if left <= 0:
+                    items.append("...")
+                    break
+                items.append(convert(item, within))
+            return items
+        if isinstance(value, float) and not math.isfinite(value):
+            return str(value)
+        if isinstance(value, int) and value.bit_length() > 10_000:
+            return "..."  # too long for Python to write in decimal
+        if value is None or isinstance(value, (int, float)):
+            return value
+        if isinstance(value, date):  # includes datetime
+            return value.isoformat()
+        # A lone surrogate cannot be encoded.
+        text = str(value).encode("utf-8", "replace").decode("utf-8")
+        left -= len(text) // _TEXT_PER_NODE
+        return text if left >= 0 else "..."
+
+    return convert(value, frozenset())
 
 
 def extract_links(text: str) -> list[str]:
@@ -87,7 +156,8 @@ def _aliases(value: object) -> list[str]:
         value = [value]
     if not isinstance(value, list):
         return []
-    return [str(item) for item in value if item is not None]
+    # One call for the whole list, so its limit covers all of it.
+    return [str(item) for item in jsonable(value) if item is not None]
 
 
 def parse_note(note_path: str, text: str) -> ParsedNote:
@@ -95,7 +165,7 @@ def parse_note(note_path: str, text: str) -> ParsedNote:
     try:
         # parse(), not loads(): loads() crashes on a frontmatter key named "content" or "handler".
         meta, body = frontmatter.parse(text)
-    except (yaml.YAMLError, ValueError):
+    except (yaml.YAMLError, ValueError, RecursionError):
         # Notes are hand-written: bad YAML must not make a note unsearchable.
         meta, body = {}, text
     note_type = meta.get("type")
