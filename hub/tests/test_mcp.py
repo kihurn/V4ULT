@@ -521,3 +521,27 @@ def test_sdk_client_retries_with_a_version_the_hub_has(env, monkeypatch):
     assert statuses[0] == 400  # the probe was refused
     # It read data.supported and probed again, instead of dropping to the old handshake.
     assert version == MODERN_PROTOCOL_VERSIONS[-1] and tools == len(TOOLS)
+
+
+@pytest.mark.parametrize("mode", ["legacy", "modern"])
+def test_unknown_tool_name_is_not_logged(env, caplog, mode):
+    caplog.set_level("INFO")
+    name = f"{MARK}zq"
+    if mode == "modern":
+        res = post_modern(env, modern(name=name, arguments={}), **{"Mcp-Name": name})
+    else:
+        call = {"name": name, "arguments": {}}
+        body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call}
+        res = post(env, headers=AUTH, json=body)
+    assert res.status_code == 200
+    result = res.json()["result"]
+    assert result["isError"] and result["content"][0]["text"] == "unknown tool"
+    assert MARK not in res.text and MARK not in caplog.text
+
+
+@pytest.mark.parametrize("header, status", [("Host", 421), ("Origin", 403)])
+def test_refused_host_and_origin_are_not_logged(env, caplog, header, status):
+    caplog.set_level("INFO")
+    res = post(env, headers=AUTH | {header: f"{MARK} zq"}, json=INITIALIZE)
+    assert res.status_code == status
+    assert MARK not in res.text and MARK not in caplog.text

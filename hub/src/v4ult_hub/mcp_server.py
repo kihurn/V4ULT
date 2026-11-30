@@ -14,7 +14,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.shared.exceptions import MCPError
-from mcp_types import METHOD_NOT_FOUND
+from mcp_types import METHOD_NOT_FOUND, CallToolResult, TextContent
 from mcp_types.version import SUPPORTED_PROTOCOL_VERSIONS
 from pydantic import ValidationError
 from va_contracts.hub import MemoryOp, WriteMemoryRequest
@@ -31,6 +31,8 @@ from v4ult_hub.vault_models import (
 )
 
 log = logging.getLogger(__name__)
+# It warns with a refused Host or Origin exactly as sent. The access log still shows the 421/403.
+logging.getLogger("mcp.server.transport_security").setLevel(logging.ERROR)
 
 _SURROGATE = re.compile("[\ud800-\udfff]")
 # The only error messages passed on, cut to these words: the SDK appends input to some.
@@ -95,7 +97,9 @@ class _HubServer(MCPServer):
     async def call_tool(self, name: str, arguments: dict[str, Any], context=None):
         tool = self._tool_manager.get_tool(name)
         if tool is None:
-            raise ToolError("unknown tool")
+            # Returned, not raised: for a raised error the SDK logs the name it was sent.
+            content = [TextContent(type="text", text="unknown tool")]
+            return CallToolResult(content=content, is_error=True)
         # As the tool will see them: the SDK also parses JSON given as a string.
         if _has_surrogate(tool.fn_metadata.pre_parse_json(arguments)):
             raise ToolError("request text holds a lone surrogate")
