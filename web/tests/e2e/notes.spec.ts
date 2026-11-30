@@ -24,8 +24,12 @@ test('a note made by typing is listed under its first line', async ({ page, requ
   await page.getByRole('button', { name: 'New note' }).click()
   await page.locator('.cm-content').click()
   await page.keyboard.type('Typed title\nsecond line')
+  // An open note is a draft: nothing reaches the vault until it is closed.
+  await page.waitForTimeout(3000)
+  expect(await paths(request)).not.toContain('Notes/Untitled.md')
+  expect(await paths(request)).not.toContain('Notes/Typed title.md')
   await page.getByRole('button', { name: 'Back' }).click()
-  const list = page.getByRole('list', { name: 'Notes' })
+  const list =page.getByRole('list', { name: 'Notes' })
   await expect(list).toContainText('Typed title')
   await expect(list).toContainText('second line')
   await expect(list).not.toContainText('Untitled')

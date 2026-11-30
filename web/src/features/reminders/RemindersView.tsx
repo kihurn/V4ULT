@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react'
 import { DotText } from '../../components/DotText'
 import type { LocalDoc, Store } from '../../sync/db'
 import { nameFromFirstLine } from '../../sync/names'
-import { groupReminders, localDay, reminderText, type Reminder } from './reminders'
+import { groupReminders, reminderText, useToday, type Reminder } from './reminders'
 
 export function ReminderRow({
   item,
@@ -57,7 +57,7 @@ export function Reminders({
   onOpen: (path: string) => void
   onChanged: () => void
 }) {
-  const groups = groupReminders(docs, localDay())
+  const groups = groupReminders(docs, useToday())
   const [text, setText] = useState('')
   const [date, setDate] = useState('')
   const [time, setTime] = useState('')

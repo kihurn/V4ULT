@@ -189,6 +189,9 @@ function decorate(view: EditorView, fmEnd: number | null): DecorationSet {
       if (box && !inCode(state, line.from + box[1].length)) {
         const at = line.from + box[1].length - 1
         out.push(Decoration.replace({ widget: new CheckboxWidget(box[2] !== ' ') }).range(at, at + 3))
+        // The list marker before the box (`- `, `1. `) is hidden like other marks, so it reads as a box only.
+        const marker = /^(\s*)((?:[-*+]|\d+[.)])\s+)\[/.exec(line.text)!
+        mark(line.from + marker[1].length, line.from + marker[1].length + marker[2].length)
       }
       for (const m of line.text.matchAll(WIKI)) {
         const start = line.from + m.index!

@@ -15,10 +15,11 @@ export function useWide() {
   )
 }
 
-/** Create `Untitled` in `folder`; it is named from its first line when the note closes. */
+/** A new note in `folder`. With no text it is an `Untitled` draft, named from its first line when it closes. */
 export async function createNote(store: Store, folder: string, text = ''): Promise<string> {
   const path = `${folder ? `${folder}/` : ''}${nameFromFirstLine(text, folder, await store.paths())}`
-  await store.saveLocal(path, text)
+  if (text) await store.saveLocal(path, text)
+  else await store.createDraft(path)
   return path
 }
 

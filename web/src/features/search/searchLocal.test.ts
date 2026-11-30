@@ -15,6 +15,10 @@ it('ignores case and returns a snippet', () => {
   expect(hit.title).toBe('Body only')
   expect(hit.snippet).toContain('MILK')
 })
+it('strips Markdown marks from snippets', () => {
+  const [hit] = searchLocal([{ path: 'Notes/a.md', text: '## Head\n- [ ] **buy** [[milk]] now' }], 'buy')
+  expect(hit.snippet).toBe('Head buy milk now')
+})
 it('finds nothing for an empty query', () => {
   expect(searchLocal(docs, '  ')).toEqual([])
 })

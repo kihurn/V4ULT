@@ -2,7 +2,8 @@
 import { openDB, type DBSchema, type IDBPDatabase, type IDBPTransaction } from 'idb'
 import type { DocBody } from '../lib/api'
 
-export type LocalDoc = DocBody & { modified: number }
+/** `draft`: a new note the user is still writing. It is not sent, and not named, until it is closed. */
+export type LocalDoc = DocBody & { modified: number; draft?: true }
 /** At most one per path. A `move` is kept under the path the hub still knows. */
 export type OutboxEntry = {
   path: string
@@ -121,8 +122,31 @@ export class Store {
       const entry = await c.outbox.get(path)
       const doc = await c.docs.get(path)
       if (!entry && doc?.text === text) return
-      await c.docs.put({ path, text, version: doc?.version ?? '', read_only: false, modified: now() })
+      await c.docs.put({ path, text, version: doc?.version ?? '', read_only: false, modified: now(), ...(doc?.draft && { draft: true as const }) })
       await c.queue(path, entry, { op: 'put', text, base: entry ? entry.base : (baseVersion ?? doc?.version) || null })
+    })
+  }
+
+  /** A new empty note that stays on this device until `finishDraft`. */
+  createDraft(path: string): Promise<void> {
+    return this.change(async (c) => {
+      await c.docs.put({ path, text: '', version: '', read_only: false, modified: now(), draft: true })
+      await c.queue(path, undefined, { op: 'put', text: '', base: null })
+    })
+  }
+
+  /** The draft is closed: drop it when `to` is null, else name it `to` and let it sync. */
+  finishDraft(path: string, to: string | null): Promise<void> {
+    return this.change(async (c) => {
+      const doc = await c.docs.get(path)
+      if (!doc?.draft) return
+      const entry = await c.outbox.get(path)
+      if (to !== null && to !== path && ((await c.docs.get(to)) || (await c.pending(to)))) throw new Error(`${to} is taken`)
+      await c.docs.delete(path)
+      if (to === null) return void (entry && (await c.outbox.delete(path)))
+      const { draft: _, ...rest } = doc
+      await c.docs.put({ ...rest, path: to })
+      if (entry && to !== path) await c.rekey(entry, to)
     })
   }
 
@@ -202,11 +226,14 @@ export async function openStore(): Promise<Store> {
   )
 }
 
+/** The leading `---` block: its opening (with any BOM and blank lines), its lines, its closing. */
+export const FRONTMATTER = /^(﻿?(?:[ \t]*\r?\n)*---[ \t]*\r?\n)((?:.*\r?\n)*?)(---[ \t]*(?:\r?\n|$))/
+
 /** The local preview of the hub's tick: `status` in the frontmatter and the first checkbox. */
 export function applyTick(text: string, done: boolean): string {
   const newline = text.includes('\r\n') ? '\r\n' : '\n'
   const status = `status: ${done ? 'done' : 'todo'}`
-  const match = /^(\uFEFF?(?:[ \t]*\r?\n)*---[ \t]*\r?\n)((?:.*\r?\n)*?)(---[ \t]*(?:\r?\n|$))/.exec(text)
+  const match = FRONTMATTER.exec(text)
   const bom = text.startsWith('\uFEFF') ? '\uFEFF' : ''
   const [all, open, head, close] = match ?? [bom, `${bom}---${newline}`, '', `---${newline}`]
   const newHead = /^status:/m.test(head) ? head.replace(/^status:.*$/m, status) : head + status + newline

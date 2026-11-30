@@ -32,6 +32,11 @@ describe('groupReminders', () => {
     expect(g.today[0].label).toBeUndefined()
   })
 
+  it('reads frontmatter after leading blank lines', () => {
+    const r = groupReminders([{ path: 'Tasks/L.md', text: '\n\n---\nstatus: done\n---\nx' }], '2026-11-30')
+    expect(r.done).toHaveLength(1)
+  })
+
   it('keeps a task open when only the body box is ticked', () => {
     const r = groupReminders([{ path: 'Tasks/B.md', text: task('todo', '2026-12-05', undefined, '- [x] x') }], '2026-11-30')
     expect(r.upcoming).toHaveLength(1)

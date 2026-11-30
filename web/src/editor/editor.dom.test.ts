@@ -92,6 +92,20 @@ describe('marks', () => {
   })
 })
 
+describe('task list markers', () => {
+  it('hides the marker before a box off the cursor line, dims it on it, never edits the text', async () => {
+    const text = ['a', '- [ ] eggs', '1. [x] milk', ''].join('\n')
+    await render({ text })
+    act(() => cm().dispatch({ selection: { anchor: 0 } }))
+    expect(hidden()).not.toContain('- ')
+    expect(hidden()).not.toContain('1. ')
+    expect(doc()).toBe(text)
+    act(() => cm().dispatch({ selection: { anchor: 4 } }))
+    expect(host.querySelector('.cm-mark-dim')?.textContent).toBe('- ')
+    expect(doc()).toBe(text)
+  })
+})
+
 describe('adopting stored text', () => {
   it('takes a new text prop when nothing is pending, without saving it', async () => {
     await render({ text: 'one\n' })

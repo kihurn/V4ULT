@@ -37,42 +37,38 @@ const lines = (text: string) =>
     .map((l) => l.replace(/^\s*(#{1,6}\s+|[-*+]\s+(\[[ xX]\]\s+)?)/, '').trim())
     .filter(Boolean)
 
-const UNTITLED = /^Untitled( \d+)?$/
-
-export const isUntitled = (path: string) => UNTITLED.test(stem(path))
-
-/** An untitled note shows its first line while it is being written. */
-export function displayTitle(doc: { path: string; text: string }): string {
-  return (isUntitled(doc.path) && lines(doc.text)[0]) || stem(doc.path)
+/** A draft shows its first line while it is being written. */
+export function displayTitle(doc: { path: string; text: string; draft?: boolean }): string {
+  return (doc.draft ? lines(doc.text)[0] || 'Untitled' : '') || stem(doc.path)
 }
 
-export function preview(doc: { path: string; text: string }): string {
+export function preview(doc: { path: string; text: string; draft?: boolean }): string {
   const title = displayTitle(doc).toLowerCase()
   return lines(doc.text).find((l) => l.toLowerCase() !== title) ?? ''
 }
 
 /**
- * When a note is closed: an untitled note with text is named from its first line, an empty one is dropped.
- * Doing it here, not while typing, keeps the editor from reopening under the user's cursor.
+ * When a note is closed: a draft with text is named from its first line and sent from now on; an empty
+ * one is dropped. Doing it at close, not while typing, keeps the editor from reopening under the cursor.
+ * Notes that are not drafts (an `Untitled.md` made in Obsidian) are never touched.
  * Returns the note's path afterwards, or null when it is gone.
  */
 export async function finalizeNote(store: Store, path: string): Promise<string | null> {
   const doc = await store.get(path)
   if (!doc) return null
-  if (doc.read_only || !isUntitled(path)) return path
+  if (!doc.draft) return path
   if (!lines(doc.text).length) {
-    await store.queueDelete(path)
+    await store.finishDraft(path, null)
     return null
   }
   const folder = folderOf(path)
   const taken = await store.paths()
   taken.delete(path)
   const to = `${folder ? `${folder}/` : ''}${nameFromFirstLine(doc.text, folder, taken)}`
-  if (to === path) return path
   try {
-    await store.queueMove(path, to)
+    await store.finishDraft(path, to)
     return to
   } catch {
-    return path // the name was taken meanwhile: keep it, the next close tries again
+    return path // the name was taken meanwhile: stay a draft, the next close tries again
   }
 }

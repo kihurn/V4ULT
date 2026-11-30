@@ -210,6 +210,7 @@ async function sync(store: Store, hub: SyncApi, device: string, now: () => Date)
   while (queue.length) {
     const path = queue.shift()!
     if (blocked.has(path)) continue
+    if ((await store.get(path))?.draft) continue // still being written: nothing to send yet
     const entry = await take(path)
     if (!entry) continue
     try {

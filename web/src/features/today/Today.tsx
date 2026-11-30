@@ -3,7 +3,7 @@ import type { LocalDoc } from '../../sync/db'
 import type { SyncStatus } from '../../sync/useSync'
 import { displayTitle, isAssistant } from '../notes/notes'
 import { ReminderRow } from '../reminders/RemindersView'
-import { groupReminders, localDay, stem, type Reminder } from '../reminders/reminders'
+import { groupReminders, stem, useToday, type Reminder } from '../reminders/reminders'
 
 type Props = {
   docs: LocalDoc[]
@@ -19,7 +19,7 @@ export function syncLine(sync: SyncStatus): string {
 }
 
 export function Today({ docs, sync, onTick, onOpen }: Props) {
-  const groups = groupReminders(docs, localDay())
+  const groups = groupReminders(docs, useToday())
   const due = [...groups.overdue, ...groups.today]
   const recent = docs
     .filter((d) => !isAssistant(d.path))

@@ -1,5 +1,6 @@
 import { ArrowLeft, MoreHorizontal } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { Dialog } from '../../components/Dialog'
 import { Editor } from '../../editor/Editor'
 import type { LocalDoc, Store } from '../../sync/db'
@@ -12,7 +13,7 @@ type Props = {
   store: Store
   onBack: () => void
   onOpenLink: (target: string) => void
-  /** The note got a new path (named at close while the app went to the background). */
+  /** The note got a new path (renamed from the menu). */
   onMoved: (path: string) => void
   onChanged: () => void
 }
@@ -23,27 +24,17 @@ export function NoteView({ doc, store, onBack, onOpenLink, onMoved, onChanged }:
   const [menu, setMenu] = useState(false)
   const [dialog, setDialog] = useState<'rename' | 'delete' | null>(null)
   const [error, setError] = useState('')
+  const [deleting, setDeleting] = useState(false)
   const alive = useRef(false)
   const latest = useRef({ onMoved, onChanged })
   latest.current = { onMoved, onChanged }
 
-  // First-save rename waits for the close: renaming while typing would reopen the editor under the cursor.
+  // A new note is named (or dropped, if empty) only when it closes: the editor has flushed by then, and
+  // renaming earlier would reopen the editor under the cursor. App hide only flushes, in the editor.
   useEffect(() => {
     alive.current = true
-    const hidden = () => {
-      if (document.visibilityState !== 'hidden') return
-      // Let the editor's own flush on hide reach the store first.
-      setTimeout(() => {
-        void finalizeNote(store, path).then((to) => {
-          if (to && to !== path && alive.current) latest.current.onMoved(to)
-          latest.current.onChanged()
-        })
-      }, 100)
-    }
-    document.addEventListener('visibilitychange', hidden)
     return () => {
       alive.current = false
-      document.removeEventListener('visibilitychange', hidden)
       // StrictMode remounts at once: only a real close gets here with `alive` still false.
       setTimeout(() => {
         if (!alive.current) void finalizeNote(store, path).then(() => latest.current.onChanged())
@@ -90,6 +81,7 @@ export function NoteView({ doc, store, onBack, onOpenLink, onMoved, onChanged }:
         </p>
       )}
       <div className="note-body">
+        {!deleting && (
         <Editor
           path={path}
           text={doc.text}
@@ -99,6 +91,7 @@ export function NoteView({ doc, store, onBack, onOpenLink, onMoved, onChanged }:
           onError={(e) => setError(e instanceof Error ? e.message : 'could not save the note')}
           store={store}
         />
+        )}
       </div>
       {dialog === 'rename' && (
         <RenameDialog
@@ -121,9 +114,17 @@ export function NoteView({ doc, store, onBack, onOpenLink, onMoved, onChanged }:
               type="button"
               className="primary"
               onClick={async () => {
-                await store.queueDelete(path)
                 setDialog(null)
-                onBack()
+                // Unmount the editor first: its flush on close must land before the delete, not after it.
+                flushSync(() => setDeleting(true))
+                await new Promise((resolve) => setTimeout(resolve, 0))
+                try {
+                  await store.queueDelete(path)
+                  onBack()
+                } catch (e) {
+                  setDeleting(false)
+                  setError(e instanceof Error ? e.message : 'could not delete the note')
+                }
               }}
             >
               Delete

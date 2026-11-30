@@ -1,3 +1,6 @@
+import { useEffect, useState } from 'react'
+import { FRONTMATTER } from '../../sync/db'
+
 // Reminders are notes with `type: task` frontmatter, mostly in `Tasks/`. Frontmatter `status` decides done.
 type Doc = { path: string; text: string }
 export type Reminder = { path: string; title: string; due: string; remind: string; done: boolean; label?: string }
@@ -7,9 +10,8 @@ export const stem = (path: string) => (path.split('/').pop() ?? path).replace(/\
 
 /** The `key: value` lines of the leading `---` block. */
 export function frontmatter(text: string): Record<string, string> {
-  const match = /^﻿?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text)
   const out: Record<string, string> = {}
-  for (const line of (match?.[1] ?? '').split(/\r?\n/)) {
+  for (const line of (FRONTMATTER.exec(text)?.[2] ?? '').split(/\r?\n/)) {
     const pair = /^([A-Za-z_][\w-]*):[ \t]*(.*?)[ \t]*$/.exec(line)
     if (pair) out[pair[1]] = pair[2].replace(/^(["'])(.*)\1$/, '$2')
   }
@@ -37,6 +39,24 @@ export function groupReminders(docs: Doc[], today: string): Groups {
 
 export const localDay = (d = new Date()) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
+/** Today's date, kept current: it changes at local midnight and when the app returns to the foreground. */
+export function useToday(): string {
+  const [day, setDay] = useState(() => localDay())
+  useEffect(() => {
+    const refresh = () => setDay(localDay())
+    const onVisible = () => document.visibilityState === 'visible' && refresh()
+    document.addEventListener('visibilitychange', onVisible)
+    const next = new Date()
+    next.setHours(24, 0, 1, 0)
+    const timer = setTimeout(refresh, next.getTime() - Date.now())
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible)
+      clearTimeout(timer)
+    }
+  }, [day])
+  return day
+}
 
 /** The note text for a quick-added reminder. `time` only counts together with `date`. */
 export function reminderText(text: string, date: string, time: string): string {

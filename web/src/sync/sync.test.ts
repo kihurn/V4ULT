@@ -109,6 +109,16 @@ beforeEach(async () => {
 })
 
 describe('outbox', () => {
+  it('sends nothing for a draft, and sends it once finished', async () => {
+    await store.createDraft('Notes/Untitled.md')
+    await store.saveLocal('Notes/Untitled.md', 'typing')
+    await sync()
+    expect(hub.calls.filter((call) => call.startsWith('put'))).toEqual([])
+    expect(await store.outbox()).toHaveLength(1)
+    await store.finishDraft('Notes/Untitled.md', 'Notes/typing.md')
+    await sync()
+    expect(server()).toEqual({ 'Notes/typing.md': 'typing' })
+  })
   it('queues one entry per path keeping first base', async () => {
     await seed({ 'Notes/a.md': 'one' })
     await store.saveLocal('Notes/a.md', 'two')

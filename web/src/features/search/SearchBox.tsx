@@ -4,7 +4,12 @@ import * as api from '../../lib/api'
 import type { LocalDoc } from '../../sync/db'
 import { folderLabel, folderOf } from '../notes/notes'
 import { stem } from '../reminders/reminders'
-import { searchLocal } from './searchLocal'
+import { plain, searchLocal } from './searchLocal'
+
+const isUnreachable = (error: unknown) =>
+  error instanceof TypeError ||
+  (error instanceof DOMException && (error.name === 'TimeoutError' || error.name === 'AbortError')) ||
+  (error instanceof api.ApiError && [502, 503, 504].includes(error.status))
 
 type Result = { path: string; title: string; snippet: string }
 
@@ -33,13 +38,13 @@ export function SearchResults({
   docs: LocalDoc[]
   onOpen: (path: string) => void
 }) {
-  const [found, setFound] = useState<{ query: string; hits: Result[]; offline: boolean } | null>(null)
+  const [found, setFound] = useState<{ query: string; hits: Result[]; offline: boolean; error?: string } | null>(null)
   const q = query.trim()
   useEffect(() => {
     if (!q) return
     let stale = false
     const timer = setTimeout(async () => {
-      let next: { hits: Result[]; offline: boolean }
+      let next: { hits: Result[]; offline: boolean; error?: string }
       try {
         if (navigator.onLine === false) throw new TypeError('offline')
         const hits = await api.search(q, { k: 20 })
@@ -49,10 +54,13 @@ export function SearchResults({
           offline: false,
           hits: hits
             .filter((h) => !seen.has(h.note_path) && seen.add(h.note_path))
-            .map((h) => ({ path: h.note_path, title: stem(h.note_path), snippet: h.text.replace(/\s+/g, ' ').slice(0, 140) })),
+            .map((h) => ({ path: h.note_path, title: stem(h.note_path), snippet: plain(h.text).slice(0, 140) })),
         }
-      } catch {
-        next = { hits: searchLocal(docs, q), offline: true }
+      } catch (error) {
+        // Only a missing network (or a hub that does not answer) falls back; other errors are shown.
+        next = isUnreachable(error)
+          ? { hits: searchLocal(docs, q), offline: true }
+          : { hits: [], offline: false, error: 'search failed' }
       }
       if (!stale) setFound({ query: q, ...next })
     }, 250)
@@ -67,6 +75,11 @@ export function SearchResults({
   return (
     <section className="screen" aria-label="Search results">
       {shown?.offline && <p className="muted">offline, keyword matches only</p>}
+      {shown?.error && (
+        <p className="error-line" role="alert">
+          {shown.error}
+        </p>
+      )}
       <ul className="rows glass widget">
         {shown?.hits.map((hit) => (
           <li key={hit.path}>
@@ -80,7 +93,7 @@ export function SearchResults({
             </button>
           </li>
         ))}
-        {shown && !shown.hits.length && <li className="muted empty">No matches.</li>}
+        {shown && !shown.error && !shown.hits.length && <li className="muted empty">No matches.</li>}
         {!shown && <li className="muted empty">Searching…</li>}
       </ul>
     </section>
