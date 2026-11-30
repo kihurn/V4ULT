@@ -1,0 +1,129 @@
+import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
+import { markdown } from '@codemirror/lang-markdown'
+import { Annotation, EditorState, Transaction } from '@codemirror/state'
+import { EditorView, keymap } from '@codemirror/view'
+import { useEffect, useRef, useState } from 'react'
+import type { Store } from '../sync/db'
+import { livePreview } from './livePreview'
+import { createAutosave, joinText, lineBreaks, splitText } from './text'
+import { Toolbar } from './toolbar'
+
+type Props = {
+  path: string
+  /** Raw file text, as stored. A change is adopted when the user has no unsaved edits. */
+  text: string
+  /** Version of `text`. Saves are based on the version the edit started from. */
+  version: string
+  readOnly?: boolean
+  onOpenLink: (target: string) => void
+  onError?: (e: unknown) => void
+  store: Pick<Store, 'saveLocal'>
+}
+
+/** Marks a transaction that adopts new stored text: it is not an edit and must not be saved. */
+const adopted = Annotation.define<boolean>()
+
+type Session = {
+  view: EditorView
+  autosave?: ReturnType<typeof createAutosave>
+  sep: string
+  bom: boolean
+  /** The raw text the editor last took from the store. */
+  opened: string
+  /** The last text handed to `saveLocal`. */
+  lastSaved?: string
+  version: string
+}
+
+export function Editor({ path, text, version, readOnly = false, onOpenLink, onError, store }: Props) {
+  const host = useRef<HTMLDivElement>(null)
+  const latest = useRef({ text, version, onOpenLink, onError, store })
+  latest.current = { text, version, onOpenLink, onError, store }
+  const session = useRef<Session | null>(null)
+  const [view, setView] = useState<EditorView | null>(null)
+  const [generation, setGeneration] = useState(0) // bumped to reopen with a new separator or BOM
+
+  useEffect(() => {
+    const { text: raw, version: v0, store } = latest.current
+    const { text: body, sep, bom } = splitText(raw)
+    const s: Session = { view: null!, sep, bom, opened: raw, version: v0 }
+    if (!readOnly) {
+      s.autosave = createAutosave((t) => {
+        s.lastSaved = t
+        return store.saveLocal(path, t, s.version)
+      }, {
+        onError: (e) => latest.current.onError?.(e),
+      })
+    }
+    s.view = new EditorView({
+      parent: host.current!,
+      state: EditorState.create({
+        doc: body,
+        extensions: [
+          EditorState.lineSeparator.of(sep),
+          lineBreaks(sep),
+          EditorState.readOnly.of(readOnly),
+          EditorView.editable.of(!readOnly),
+          EditorView.lineWrapping,
+          history(),
+          keymap.of([...defaultKeymap, ...historyKeymap]),
+          markdown(),
+          livePreview((t) => latest.current.onOpenLink(t)),
+          ...(readOnly
+            ? []
+            : [
+                EditorView.updateListener.of((u) => {
+                  if (u.docChanged && !u.transactions.some((t) => t.annotation(adopted))) {
+                    s.autosave!.change(joinText(u.state.doc.sliceString(0, undefined, sep), bom))
+                  }
+                }),
+              ]),
+        ],
+      }),
+    })
+    session.current = s
+    setView(s.view)
+    return () => {
+      s.autosave?.dispose()
+      s.view.destroy()
+      session.current = null
+      setView(null)
+    }
+  }, [path, readOnly, generation])
+
+  // A newer stored copy (a sync pulled it) replaces the document unless the user has edits in flight.
+  useEffect(() => {
+    const s = session.current
+    if (!s) return
+    const current = joinText(s.view.state.doc.sliceString(0, undefined, s.sep), s.bom)
+    // Our own text coming back: the base moves forward even while typing continues. Someone else's
+    // text with edits pending keeps the old base, so that save ends in a conflict copy.
+    if (text === s.lastSaved || text === s.opened) s.version = version
+    if (s.autosave?.hasPending()) return
+    if (text === current) {
+      // Nothing to adopt: the store holds what the editor shows (our own save, or a sync of it).
+      s.opened = text
+      s.version = version
+      return
+    }
+    if (current !== s.opened) return
+    const next = splitText(text)
+    if (next.sep !== s.sep || next.bom !== s.bom) {
+      setGeneration((g) => g + 1)
+      return
+    }
+    s.opened = text
+    s.version = version
+    s.view.dispatch({
+      changes: { from: 0, to: s.view.state.doc.length, insert: next.text },
+      annotations: [adopted.of(true), Transaction.addToHistory.of(false)],
+    })
+  }, [text, version])
+
+  return (
+    <>
+      <div ref={host} />
+      {!readOnly && <Toolbar view={view} />}
+    </>
+  )
+}
