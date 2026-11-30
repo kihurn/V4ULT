@@ -310,7 +310,45 @@ def test_invisible_characters_make_no_lookalike_folder(env, client, invisible):
     assert {p.name for p in env.vault.iterdir()} == {"Assistant", "Lists"}
 
 
-@pytest.mark.parametrize("bad", ["%ED%A0%80", "%FF", "a%0Ab", "a%00", "a%7F", "a%C2%85"])
+# Zero-width-joiner emoji, which a person can type in Obsidian.
+CODER = "\U0001f469\u200d\U0001f4bb"
+COOK = "\U0001f9d1\u200d\U0001f373"
+
+
+def by_hand(env, rel, text="# hand\n"):
+    path = env.vault / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.encode())
+    return path
+
+
+@pytest.mark.parametrize("folder", [f"{CODER} Work", f"{CODER} Work".replace("\u200d", "")])
+def test_hand_made_joined_emoji_folder_is_reused(env, client, folder):
+    (env.vault / f"{CODER} Work").mkdir(parents=True)
+    assert create(client, title="x", folder=folder).path == f"{CODER} Work/x.md"
+    assert {p.name for p in env.vault.iterdir()} == {"Assistant", f"{CODER} Work"}
+
+
+@pytest.mark.parametrize("title", [f"{COOK} cook", f"{COOK} cook".replace("\u200d", "")])
+def test_hand_made_joined_emoji_title_409(env, client, title):
+    by_hand(env, f"Notes/{COOK} cook.md")
+    res = client.post(DOCS, json=new(title=title, folder="Notes"))
+    assert res.status_code == 409, res.text
+    assert [p.name for p in (env.vault / "Notes").iterdir()] == [f"{COOK} cook.md"]
+
+
+def test_lookalike_assistant_folder_is_not_writable(env, client):
+    note = by_hand(env, "Assistant\u200b/x.md")
+    env.settle()
+    res = client.post(f"{DOCS}/Assistant%E2%80%8B/x.md/append", json={"text": "y", "source": "o"})
+    assert res.status_code == 403
+    assert note.read_bytes() == b"# hand\n"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["%ED%A0%80", "%FF", "a%0Ab", "a%00", "a%7F", "a%C2%85", "a%E2%80%8B", "a%E2%80%AE"],
+)
 def test_bad_query_source_400(env, client, bad):
     create(client)
     env.now += 60
@@ -320,7 +358,7 @@ def test_bad_query_source_400(env, client, bad):
     assert (env.vault / GROCERIES).is_file()
 
 
-@pytest.mark.parametrize("bad", ["\ufffd", "\n", "\t", "\x00", "\x9f"])
+@pytest.mark.parametrize("bad", ["\ufffd", "\n", "\t", "\x00", "\x9f", "\u200b", "\u202e"])
 def test_bad_body_source_400(env, client, bad):
     create(client)
     env.now += 60

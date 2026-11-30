@@ -412,6 +412,22 @@ def test_decomposed_human_filename_is_found(env, indexed):
     assert os.listdir(env.vault / PEOPLE) == [f"{NFD}.md"]
 
 
+# A zero-width-joiner emoji, as typed by hand and with its format character dropped.
+JOINED = "\U0001f469\u200d\U0001f4bb Ana"
+
+
+@pytest.mark.parametrize("entity", [JOINED, JOINED.replace("\u200d", "")])
+@pytest.mark.parametrize("indexed", [True, False])
+def test_joined_emoji_filename_is_found(env, indexed, entity):
+    put(env, f"{PEOPLE}/{JOINED}.md", "# A\n")
+    if indexed:
+        env.indexer.index_path(f"{PEOPLE}/{JOINED}.md")
+    result = env.writer.apply([op("x", entity=entity)])
+    assert result.applied == 1
+    assert os.listdir(env.vault / PEOPLE) == [f"{JOINED}.md"]
+    assert bullets(env, f"{PEOPLE}/{JOINED}.md") == ["- x"]
+
+
 def test_decomposed_alias_resolves(env):
     put(env, MOM, f"---\naliases: [{NFD}]\n---\n# Mom\n")
     env.indexer.index_path(MOM)

@@ -300,7 +300,8 @@ class MemoryWriter:
         matches = [
             path
             for path in sorted(directory.iterdir())
-            if path.suffix.lower() == ".md" and _nfc(path.stem).casefold() == stem.casefold()
+            if path.suffix.lower() == ".md"
+            and vaultio.fold_name(path.stem) == vaultio.fold_name(stem)
         ]
         for path in matches:
             if path.is_file():

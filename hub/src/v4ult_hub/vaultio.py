@@ -64,12 +64,22 @@ _SEEDS = {
 }
 
 
+def _visible(name: str) -> str:
+    """``name`` without invisible format characters (zero width, bidi), in NFC."""
+    # Dropped before NFC, which they would otherwise block.
+    return unicodedata.normalize(
+        "NFC", "".join(char for char in name if unicodedata.category(char) != "Cf")
+    )
+
+
+def fold_name(name: str) -> str:
+    """The form in which two names count as one: a hand-typed name may differ in these."""
+    return _visible(name).casefold()
+
+
 def sanitize_name(name: str) -> str:
     """A safe filename stem for ``name``; ``ValueError`` if nothing usable is left."""
-    # Invisible format characters (zero width, bidi) would make a look-alike of another
-    # name. Dropped before NFC, which they would otherwise block.
-    name = "".join(char for char in name if unicodedata.category(char) != "Cf")
-    name = unicodedata.normalize("NFC", name)
+    name = _visible(name)  # an invisible character would make a look-alike of another name
     cleaned = _cap(_UNSAFE.sub("-", name).strip(". "))
     first, dot, rest = cleaned.partition(".")
     if first.rstrip(" ").upper() in _RESERVED:

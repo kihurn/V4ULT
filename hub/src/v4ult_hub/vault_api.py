@@ -50,9 +50,12 @@ def _classify(error: Exception) -> tuple[int, str]:
 
 
 def _check_source(source: str) -> None:
-    """``source`` goes into the note and the Changelog. U+FFFD marks bytes that were not UTF-8."""
-    if any(char == "\ufffd" or unicodedata.category(char) == "Cc" for char in source):
-        raise ValueError("source holds a control or replacement character")
+    """``source`` goes into the note and the Changelog. U+FFFD marks bytes that were not UTF-8.
+
+    Format characters (``Cf``) are invisible, and the bidi ones reorder the line.
+    """
+    if any(char == "\ufffd" or unicodedata.category(char) in ("Cc", "Cf") for char in source):
+        raise ValueError("source holds a control, format or replacement character")
 
 
 class _Route(APIRoute):

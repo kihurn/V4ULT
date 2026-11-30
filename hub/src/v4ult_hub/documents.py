@@ -7,7 +7,6 @@ import json
 import logging
 import re
 import time
-import unicodedata
 from collections.abc import Callable
 from dataclasses import asdict
 from datetime import date
@@ -39,16 +38,14 @@ _CHECKBOX = re.compile(r"\[([ xX])\](\s+.*|)$")
 _MAX_LISTED = 500
 
 
-def _fold(name: str) -> str:
-    return unicodedata.normalize("NFC", name).casefold()
-
-
 def _entry_named(directory: Path, name: str) -> str | None:
     """An existing entry matching ``name`` in any case: Windows cannot hold two."""
     if not directory.is_dir():
         return None
-    wanted = _fold(name)
-    return next((p.name for p in sorted(directory.iterdir()) if _fold(p.name) == wanted), None)
+    wanted = vaultio.fold_name(name)
+    return next(
+        (p.name for p in sorted(directory.iterdir()) if vaultio.fold_name(p.name) == wanted), None
+    )
 
 
 def _checkboxes(lines: list[str]) -> list[tuple[int, str, bool, str]]:
@@ -110,7 +107,7 @@ class DocumentWriter:
         op = DocumentOp(action="create", path=rel, source=req.source, create=request)
         self._compose(request).encode("utf-8")  # unusable text is refused now, not later
         with self._queue.lock:
-            key = _fold(rel)
+            key = vaultio.fold_name(rel)
             queued = {
                 r.get("doc", {}).get("action") for r in self._queue.entries if r["key"] == key
             }
@@ -167,7 +164,10 @@ class DocumentWriter:
         op = op.model_copy(update={"path": rel})
         with self._queue.lock:
             # A queued create may be about to make the note.
-            if _fold(rel) not in self._queue.waiting() and not (self._vault / rel).is_file():
+            if (
+                vaultio.fold_name(rel) not in self._queue.waiting()
+                and not (self._vault / rel).is_file()
+            ):
                 raise FileNotFoundError(f"no such note: {rel}")
             if op.action == "delete":
                 # What was asked to be deleted: a deferred retry must not take a later version.
@@ -190,7 +190,7 @@ class DocumentWriter:
         return self._attempt(op, waiting)
 
     def _attempt(self, op: DocumentOp, waiting: set[str]) -> tuple[str, str, str]:
-        key = _fold(op.path)
+        key = vaultio.fold_name(op.path)
         status, reason = outcome(lambda: key not in waiting and self._write(op), key)
         return status, key, reason
 
@@ -336,7 +336,7 @@ class DocumentWriter:
             raise PermissionError(f"path outside the vault: {rel!r}")
         # Both as asked and as resolved: a symlink must not lead into a protected folder.
         for candidate in (rel, resolved.relative_to(root).as_posix()):
-            parts = [_fold(part) for part in candidate.split("/")]
+            parts = [vaultio.fold_name(part) for part in candidate.split("/")]
             if (
                 parts[0].strip(". ") == "assistant"
                 or any(part.startswith(".") for part in parts)
