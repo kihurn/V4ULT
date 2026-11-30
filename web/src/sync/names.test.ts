@@ -12,7 +12,18 @@ describe('nameFromFirstLine', () => {
     expect(name('a/../b')).toBe('a-..-b.md')
   })
   it('strips a leading dot', () => expect(name('.obsidian')).toBe('obsidian.md'))
-  it('caps a long line at 120 characters', () => expect(name('a'.repeat(300))).toBe(`${'a'.repeat(120)}.md`))
+  it('caps a long line at 100 characters', () => expect(name('a'.repeat(300))).toBe(`${'a'.repeat(100)}.md`))
+  it('leaves room for a clash number within the cap', () => {
+    const line = 'a'.repeat(100)
+    expect(name(line, [`Notes/${line}.md`])).toBe(`${'a'.repeat(98)} 2.md`)
+    expect(name(line, [`Notes/${line}.md`, `Notes/${'a'.repeat(98)} 2.md`])).toBe(`${'a'.repeat(98)} 3.md`)
+    const emoji = '😀'.repeat(60)
+    const result = name(emoji, [`Notes/${emoji}.md`])
+    expect(result).toBe(`${'😀'.repeat(59)} 2.md`)
+    expect(bytes(result.slice(0, -'.md'.length))).toBeLessThanOrEqual(240)
+  })
+  it('leaves room for the reserved-name mark within the cap', () =>
+    expect(name(`CON.${'a'.repeat(200)}`)).toBe(`CON_.${'a'.repeat(95)}.md`))
   it('caps emoji by bytes without splitting one', () => {
     const result = name('😀'.repeat(300))
     expect(result).toBe(`${'😀'.repeat(60)}.md`)
