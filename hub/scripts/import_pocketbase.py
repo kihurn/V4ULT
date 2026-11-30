@@ -1,6 +1,7 @@
 """Import a PocketBase JSON export (tasks, notes, items) through the hub's API.
 
-Safe to repeat: a document whose title exists is skipped, and event facts are merged.
+Safe to repeat: a document imported before is skipped, and event facts are merged.
+A title held by any other note is a conflict: that record is not in the vault.
 Exits 1 if any record was not imported, 2 if nothing could be started.
 """
 
@@ -12,14 +13,14 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, tzinfo
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import httpx
 from va_contracts.hub import MemoryOp, NoteType, WriteMemoryRequest, WriteMemoryResponse
 
 # Pure helpers: the titles must collide here exactly when they would on the hub.
 from v4ult_hub.notes import fold_name
-from v4ult_hub.vault_models import DocumentCreate, WriteResult
+from v4ult_hub.vault_models import DocumentCreate, DocumentResponse, WriteResult
 from v4ult_hub.vaultio import sanitize_name
 from v4ult_hub.writer import one_line
 
@@ -68,7 +69,7 @@ class Entry:
 @dataclass
 class Result:
     entry: Entry
-    status: str  # imported, skipped, deferred, failed, not sent, would import
+    status: str  # imported, skipped, conflict, deferred, failed, not sent, would import
     detail: str = ""
     path: str = ""
 
@@ -333,12 +334,25 @@ def load(directory: Path) -> tuple[dict[str, list], list[str]]:
 # ---------------------------------------------------------------- sending
 
 
+def _taken(client: httpx.Client, headers: dict, entry: Entry) -> Result:
+    """Who holds the title: this record, imported before, or some other note."""
+    path = f"{entry.request.folder}/{sanitize_name(entry.request.title)}.md"
+    response = client.get(f"/vault/v1/documents/{quote(path)}", headers=headers)
+    if response.is_success:
+        found = DocumentResponse.model_validate(response.json()).frontmatter
+        if found.get("pocketbase_id") == entry.record_id:
+            return Result(entry, "skipped", "already imported", path)
+    elif response.status_code != 404:  # 404: held under a name in another case
+        return Result(entry, "failed", f"title taken, and checking it gave {response.status_code}")
+    return Result(entry, "conflict", "not imported: another note holds this title", path)
+
+
 def _send_one(client: httpx.Client, headers: dict, entry: Entry) -> Result:
     document = isinstance(entry.request, DocumentCreate)
     route = "/vault/v1/documents" if document else "/v1/memory"
     response = client.post(route, json=entry.request.model_dump(mode="json"), headers=headers)
     if document and response.status_code == 409:
-        return Result(entry, "skipped", _EXISTS)
+        return _taken(client, headers, entry)
     if not response.is_success:  # the body is not printed: it may quote the request
         return Result(entry, "failed", f"status {response.status_code}")
     if not document:
@@ -348,8 +362,9 @@ def _send_one(client: httpx.Client, headers: dict, entry: Entry) -> Result:
         return Result(entry, "deferred" if answer.deferred else "imported")
     written = WriteResult.model_validate(response.json())
     if written.status == "skipped":
-        status = "skipped" if (written.reason or "").startswith(_EXISTS) else "failed"
-        return Result(entry, status, written.reason or "", written.path)
+        if (written.reason or "").startswith(_EXISTS):
+            return _taken(client, headers, entry)
+        return Result(entry, "failed", written.reason or "", written.path)
     status = "imported" if written.status == "applied" else "deferred"
     return Result(entry, status, path=written.path)
 
@@ -394,9 +409,9 @@ def report(results: list[Result], dry_run: bool) -> int:
     for title, count in events.items():
         if count > 1:
             print(f"NOTE {count} events share the title {title!a}: their facts share a note")
-    statuses = (
-        ("would import", "failed") if dry_run else ("imported", "skipped", "deferred", "failed")
-    )
+    statuses = ("would import", "failed")
+    if not dry_run:
+        statuses = ("imported", "skipped", "conflict", "deferred", "failed")
     counts = Counter((r.entry.kind, r.status) for r in results)
     for kind in dict.fromkeys(r.entry.kind for r in results):
         line = ", ".join(f"{status} {counts[kind, status]}" for status in statuses)
@@ -406,7 +421,7 @@ def report(results: list[Result], dry_run: bool) -> int:
         print("dry run: nothing was sent, so existing titles are not checked")
     elif any(r.status == "deferred" for r in results):
         print("deferred: the hub writes these later; run again to confirm")
-    return 1 if any(r.status in ("failed", "not sent") for r in results) else 0
+    return 1 if any(r.status in ("conflict", "failed", "not sent") for r in results) else 0
 
 
 def main(argv: list[str] | None = None) -> int:

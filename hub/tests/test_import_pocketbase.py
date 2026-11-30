@@ -331,17 +331,37 @@ def test_bad_records_are_reported_and_the_rest_import(pb, hub, tmp_path, capsys)
     out.encode("ascii")  # a Windows console must be able to print it
     assert "FAILED tasks t1: no title" in out
     assert "FAILED tasks #3: not a record" in out
-    assert "task: imported 1, skipped 0, deferred 0, failed 5" in out
+    assert "task: imported 1, skipped 0, conflict 0, deferred 0, failed 5" in out
 
 
-def test_skipped_records_are_listed(pb, hub, tmp_path, capsys):
+def test_a_repeat_of_the_same_record_is_skipped(pb, hub, tmp_path, capsys):
+    run(pb, hub, tmp_path, tasks=[record("old", "Taxes")])
+    results = run(pb, hub, tmp_path, tasks=[record("old", "Taxes")])
+    assert pb.report(results, dry_run=False) == 0
+    assert "SKIPPED tasks old 'Taxes': already imported" in capsys.readouterr().out
+
+
+def test_another_record_with_a_taken_title_is_a_conflict(pb, hub, tmp_path, capsys):
     run(pb, hub, tmp_path, tasks=[record("old", "Taxes")])
     results = run(pb, hub, tmp_path, tasks=[record("new", "Taxes")])
-    assert pb.report(results, dry_run=False) == 0
-    assert "SKIPPED tasks new 'Taxes': title already exists" in capsys.readouterr().out
+    assert pb.report(results, dry_run=False) == 1
+    out = capsys.readouterr().out
+    assert "CONFLICT tasks new 'Taxes': not imported: another note holds this title" in out
+    assert "task: imported 0, skipped 0, conflict 1, deferred 0, failed 0" in out
 
 
-def test_deferred_and_hub_skips_are_counted(pb, hub, tmp_path):
+@pytest.mark.parametrize("name", ["Groceries.md", "groceries.md"])
+def test_a_hand_written_note_is_a_conflict_and_stays(pb, hub, tmp_path, name):
+    note = hub.vault / "Lists" / name
+    note.parent.mkdir(exist_ok=True)
+    note.write_bytes(b"- [ ] my own list\n")
+    items = [record("i1", "Groceries", kind="checklist")]
+    assert run(pb, hub, tmp_path, items=items)[0].status == "conflict"
+    assert [p.name for p in note.parent.iterdir()] == [name]
+    assert note.read_bytes() == b"- [ ] my own list\n"
+
+
+def test_deferred_is_counted(pb, hub, tmp_path):
     run(pb, hub, tmp_path, items=[record("e", "Trip", kind="event", content="first")])
     note = hub.vault / "Assistant/Memory/Events/Trip.md"
     note.write_bytes(note.read_bytes() + b"typed by hand\n")  # just now: the hub waits
@@ -455,3 +475,31 @@ def test_stray_argument_is_not_echoed(pb, tmp_path, monkeypatch, capsys):
         cli(pb, tmp_path, TOKEN, "stray-secret")
     assert stop.value.code == 2
     assert "stray-secret" not in "".join(capsys.readouterr())
+
+
+@pytest.mark.parametrize(
+    ("reason", "found", "status"),
+    [
+        ("cannot write note", None, "failed"),
+        ("title already exists: Tasks/Groceries.md", "t1", "skipped"),
+        ("title already exists: Tasks/Groceries.md", "else", "conflict"),
+    ],
+)
+def test_a_write_the_hub_skips(pb, reason, found, status):
+    def handler(request):
+        if request.method == "GET":
+            return pb.httpx.Response(
+                200,
+                json={
+                    "path": "Tasks/Groceries.md",
+                    "body": "",
+                    "items": [],
+                    "frontmatter": {"pocketbase_id": found},
+                },
+            )
+        answer = {"path": "Tasks/Groceries.md", "status": "skipped", "reason": reason}
+        return pb.httpx.Response(201, json=answer)
+
+    client = pb.httpx.Client(transport=pb.httpx.MockTransport(handler), base_url="http://hub")
+    [result] = pb.send(client, TOKEN, pb.plan({"tasks": [record("t1", "Groceries")]}))
+    assert result.status == status
