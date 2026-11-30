@@ -1,72 +1,133 @@
-// Placeholder until the screens exist: the cached notes, the sync state and a way to add a note.
-import { useEffect, useState, type FormEvent } from "react";
-import { DotText } from "./components/DotText";
+import { useEffect, useState } from "react";
+import { Assistant } from "./features/assistant/Assistant";
+import { Cleanup } from "./features/cleanup/Cleanup";
+import { Notes, createNote, useWide } from "./features/notes/NotesView";
+import { folderOf, isAssistant, useDocs } from "./features/notes/notes";
+import { Reminders } from "./features/reminders/RemindersView";
+import { stem, type Reminder } from "./features/reminders/reminders";
+import { SearchBox, SearchResults } from "./features/search/SearchBox";
+import { Today } from "./features/today/Today";
+import { Dialog } from "./components/Dialog";
+import { Navigation, type Tab } from "./components/Navigation";
 import { PixelBackground } from "./components/PixelBackground";
-import type { LocalDoc } from "./sync/db";
-import { nameFromFirstLine } from "./sync/names";
+import type { Store } from "./sync/db";
 import { getStore, useSync } from "./sync/useSync";
-
-function useDocs() {
-  const [docs, setDocs] = useState<LocalDoc[]>([]);
-  useEffect(() => {
-    let leave = () => {};
-    let unmounted = false;
-    getStore()
-      .then((store) => {
-        if (unmounted) return;
-        const load = () => void store.docs().then(setDocs);
-        leave = store.subscribe(load);
-        load();
-      })
-      .catch(console.error);
-    return () => {
-      unmounted = true;
-      leave();
-    };
-  }, []);
-  return docs;
-}
+import "./styles/screens.css";
 
 export default function App() {
   const sync = useSync();
   const docs = useDocs();
-  const [line, setLine] = useState("");
+  const wide = useWide();
+  const [store, setStore] = useState<Store | null>(null);
+  const [tab, setTab] = useState<Tab>("today");
+  const [folder, setFolder] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [missing, setMissing] = useState<string | null>(null);
 
-  async function add(event: FormEvent) {
-    event.preventDefault();
-    if (!line.trim()) return;
-    const store = await getStore();
-    const name = nameFromFirstLine(line, "Notes", await store.paths());
-    await store.saveLocal(`Notes/${name}`, `${line}\n`);
-    setLine("");
-    sync.syncNow();
+  useEffect(() => {
+    getStore().then(setStore, console.error);
+  }, []);
+  // Edits only reach the outbox: send them soon after the user stops, not at the next 30 s tick.
+  // A run that changes nothing in the store (offline, too large) does not set this off again.
+  const { syncNow } = sync;
+  useEffect(() => {
+    if (!store) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const leave = store.subscribe(() => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        if ((await store.outbox()).length) syncNow();
+      }, 1500);
+    });
+    return () => (leave(), clearTimeout(timer));
+  }, [store, syncNow]);
+  if (!store) return <PixelBackground />;
+
+  function openNote(path: string) {
+    if (sync.conflicts.includes(path)) sync.dismissConflict(path);
+    setQuery("");
+    if (isAssistant(path)) setTab("assistant");
+    else (setTab("notes"), setFolder(folderOf(path)));
+    setOpen(path);
   }
+
+  function openLink(target: string) {
+    const name = target.split(/[#|]/)[0].trim();
+    const hit = docs.find((d) => stem(d.path).toLowerCase() === name.toLowerCase());
+    if (hit) openNote(hit.path);
+    else if (name) setMissing(name);
+  }
+
+  function tick(item: Reminder) {
+    void store!.queueTick(item.path, !item.done).then(sync.syncNow);
+  }
+
+  const noteOpen =
+    !wide && open !== null && ((tab === "notes" && !isAssistant(open)) || (tab === "assistant" && isAssistant(open)));
 
   return (
     <>
       <PixelBackground />
-      <main className="login-page">
-        <section className="glass login-card">
-          <h1>
-            <DotText text="V4ULT" />
-          </h1>
-          <p className="muted" role="status">
-            {sync.denied ? "not allowed" : sync.state}
-            {sync.pending > 0 && ` · ${sync.pending} waiting`}
-          </p>
-          <form onSubmit={add}>
-            <label>
-              New note
-              <input value={line} onChange={(event) => setLine(event.target.value)} />
-            </label>
-          </form>
-          <ul aria-label="Notes">
-            {docs.map((doc) => (
-              <li key={doc.path}>{doc.path}</li>
-            ))}
-          </ul>
-        </section>
-      </main>
+      <div className={`app ${noteOpen ? "note-open" : ""}`}>
+        <header className="app-top">
+          <SearchBox value={query} onChange={setQuery} />
+        </header>
+        <main className="app-main">
+          {query.trim() ? (
+            <SearchResults query={query} docs={docs} onOpen={openNote} />
+          ) : tab === "today" ? (
+            <Today docs={docs} sync={sync} onTick={tick} onOpen={openNote} />
+          ) : tab === "notes" ? (
+            <Notes
+              docs={docs}
+              store={store}
+              folder={folder}
+              open={open && !isAssistant(open) ? open : null}
+              setFolder={setFolder}
+              setOpen={setOpen}
+              onOpenLink={openLink}
+              onChanged={sync.syncNow}
+            />
+          ) : tab === "reminders" ? (
+            <Reminders docs={docs} store={store} onTick={tick} onOpen={openNote} onChanged={sync.syncNow} />
+          ) : tab === "assistant" ? (
+            <Assistant docs={docs} store={store} open={open} setOpen={setOpen} onOpenLink={openLink} />
+          ) : (
+            <Cleanup />
+          )}
+        </main>
+        <Navigation
+          tab={tab}
+          onChange={(next) => {
+            setQuery("");
+            setTab(next);
+          }}
+        />
+      </div>
+      {missing && (
+        <Dialog title="No such note" onClose={() => setMissing(null)}>
+          <p>There is no note called “{missing}”. Create it?</p>
+          <div className="dialog-actions">
+            <button type="button" className="ghost" onClick={() => setMissing(null)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="primary"
+              onClick={async () => {
+                const name = missing;
+                setMissing(null);
+                const path = await createNote(store, folder ?? "Notes", `${name}\n`);
+                openNote(path);
+                sync.syncNow();
+              }}
+            >
+              Create
+            </button>
+          </div>
+        </Dialog>
+      )}
     </>
   );
 }

@@ -1,19 +1,21 @@
 import type { CSSProperties } from "react";
 import {
-  CheckSquare2,
-  Layers3,
-  LayoutDashboard,
+  Bell,
+  Bot,
+  CalendarDays,
   NotebookPen,
+  Sparkles,
 } from "lucide-react";
 
 const tabs = [
-  { id: "overview", label: "Overview", Icon: LayoutDashboard },
-  { id: "tasks", label: "Tasks", Icon: CheckSquare2 },
+  { id: "today", label: "Today", Icon: CalendarDays },
   { id: "notes", label: "Notes", Icon: NotebookPen },
-  { id: "library", label: "Library", Icon: Layers3 },
+  { id: "reminders", label: "Reminders", Icon: Bell },
+  { id: "assistant", label: "Assistant", Icon: Bot },
+  { id: "cleanup", label: "Cleanup", Icon: Sparkles },
 ] as const;
 
-type Tab = (typeof tabs)[number]["id"];
+export type Tab = (typeof tabs)[number]["id"];
 
 export function Navigation({
   tab,
