@@ -12,6 +12,10 @@ from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.transport_security import TransportSecuritySettings
+from mcp.shared.exceptions import MCPError
+from mcp_types import METHOD_NOT_FOUND, CallToolResult, TextContent
+from mcp_types.version import SUPPORTED_PROTOCOL_VERSIONS
 from pydantic import ValidationError
 from va_contracts.hub import MemoryOp, WriteMemoryRequest
 
@@ -27,9 +31,24 @@ from v4ult_hub.vault_models import (
 )
 
 log = logging.getLogger(__name__)
+# It warns with a refused Host or Origin exactly as sent. The access log still shows the 421/403.
+logging.getLogger("mcp.server.transport_security").setLevel(logging.ERROR)
 
 _SURROGATE = re.compile("[\ud800-\udfff]")
-_ECHOING = ("Parse error", "Validation error")  # the transport appends the input to these
+# The only error messages passed on, cut to these words: the SDK appends input to some.
+_FIXED = (
+    "Parse error",
+    "Validation error",
+    "Method not found",
+    "Invalid request parameters",
+    "Unsupported protocol version",
+    "Body must be a single JSON-RPC request",
+    "Internal server error",
+)
+_EVENT_DATA = re.compile(rb"(?m)^data: ([^\r\n]+)")
+# DNS-rebinding protection: the names an agent reaches the hub by. No Origin is allowed,
+# so a browser page is refused while clients that send none are not.
+_HOSTS = ["10.10.10.2:*", "127.0.0.1:*", "localhost:*"]
 
 
 def _has_surrogate(value: object) -> bool:
@@ -68,10 +87,19 @@ def _explain(tool: str, cause: BaseException | None) -> str:
 
 
 class _HubServer(MCPServer):
+    # Tools only. The SDK's own handlers for these quote an unknown name, to caller and log.
+    async def _handle_get_prompt(self, ctx, params):
+        raise MCPError(code=METHOD_NOT_FOUND, message="Method not found")
+
+    async def _handle_read_resource(self, ctx, params):
+        raise MCPError(code=METHOD_NOT_FOUND, message="Method not found")
+
     async def call_tool(self, name: str, arguments: dict[str, Any], context=None):
         tool = self._tool_manager.get_tool(name)
         if tool is None:
-            raise ToolError("unknown tool")
+            # Returned, not raised: for a raised error the SDK logs the name it was sent.
+            content = [TextContent(type="text", text="unknown tool")]
+            return CallToolResult(content=content, is_error=True)
         # As the tool will see them: the SDK also parses JSON given as a string.
         if _has_surrogate(tool.fn_metadata.pre_parse_json(arguments)):
             raise ToolError("request text holds a lone surrogate")
@@ -176,39 +204,60 @@ def build_mcp(core: HubCore) -> MCPServer:
 
 
 def _without_echo(app):
-    """Cut the transport's protocol errors down to their fixed first words."""
+    """Strip every JSON-RPC error of what the caller sent, whatever the HTTP status."""
 
     async def wrapped(scope, receive, send) -> None:
-        held = []
+        held = []  # the start and body of a JSON reply, until it is complete
 
         async def filtered(message) -> None:
-            if message["type"] == "http.response.start" and message["status"] == 400:
-                held.append(message)
-            elif held and message["type"] == "http.response.body":
+            if message["type"] == "http.response.start":
+                headers = dict(message["headers"])
+                if headers.get(b"content-type", b"").startswith(b"application/json"):
+                    held.append(message)
+                    return
+            elif message["type"] == "http.response.body":
+                if not held:  # an event stream, or plain text: errors can only be in events
+                    body = _EVENT_DATA.sub(lambda m: b"data: " + _scrubbed(m[1]), message["body"])
+                    await send(message | {"body": body})
+                    return
                 held.append(message.get("body", b""))
                 if not message.get("more_body", False):
-                    start, body = held[0], _trimmed(b"".join(held[1:]))
+                    start, body = held[0], _scrubbed(b"".join(held[1:]))
                     headers = [h for h in start["headers"] if h[0].lower() != b"content-length"]
                     headers.append((b"content-length", b"%d" % len(body)))
                     await send(start | {"headers": headers})
                     await send({"type": "http.response.body", "body": body})
                     held.clear()
-            else:
-                await send(message)
+                return
+            await send(message)
 
         await app(scope, receive, filtered)
 
     return wrapped
 
 
-def _trimmed(body: bytes) -> bytes:
+def _all_known(versions: list) -> bool:
+    return all(version in SUPPORTED_PROTOCOL_VERSIONS for version in versions)
+
+
+def _scrubbed(body: bytes) -> bytes:
+    """``body`` with any error cut to its code, a fixed message and the supported versions.
+
+    Anything else is unchanged.
+    """
     try:
         reply = json.loads(body)
-        message = reply["error"]["message"]
-        prefix = next(p for p in _ECHOING if message.startswith(p))
-    except (ValueError, KeyError, TypeError, AttributeError, StopIteration):
+        code, message = reply["error"]["code"], reply["error"]["message"]
+        message = next((p for p in _FIXED if message.startswith(p)), "Request failed")
+    except (ValueError, KeyError, TypeError, AttributeError):
         return body
-    reply["error"] = {"code": reply["error"]["code"], "message": prefix}
+    data = reply["error"].get("data")
+    reply["error"] = {"code": code, "message": message}
+    # For version negotiation. Passed on only if every entry is one the SDK itself lists.
+    supported = data.get("supported") if isinstance(data, dict) else None
+    if isinstance(supported, list) and supported and _all_known(supported):
+        # "requested" is required by the SDK client's parser. Empty: never the caller's value.
+        reply["error"]["data"] = {"supported": supported, "requested": ""}
     return json.dumps(reply).encode()
 
 
@@ -218,8 +267,7 @@ def create_mcp_app(core: HubCore, token: str):
         # Stateless: no sessions to lose on a restart, no open streams to hold up shutdown.
         stateless_http=True,
         json_response=True,
-        # On a loopback bind the SDK also refuses every other Host header.
-        host=core.settings.host,
+        transport_security=TransportSecuritySettings(allowed_hosts=_HOSTS),
     )
     return AccessMiddleware(
         _without_echo(app), core.settings.allowed_clients, token, open_paths=set()

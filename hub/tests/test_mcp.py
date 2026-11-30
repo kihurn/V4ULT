@@ -8,20 +8,24 @@ import time
 
 import httpx2
 import pytest
+import uvicorn
 from mcp import Client
+from mcp.client._probe import _parse_supported
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from starlette.testclient import TestClient
 
 from v4ult_hub import server
 from v4ult_hub.config import HubSettings
 from v4ult_hub.core import HubCore
 from v4ult_hub.embed import HashEmbedder
-from v4ult_hub.mcp_server import build_mcp, create_mcp_app
+from v4ult_hub.mcp_server import _scrubbed, build_mcp, create_mcp_app
 
 TOKEN = "test-token"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 MARK = "PRIVMARK"
+JSON = {"Content-Type": "application/json"}
 TOOLS = {
     "search_notes",
     "get_note",
@@ -385,12 +389,159 @@ def test_mcp_current_protocol_errors_do_not_echo(env, caplog, body, status, expe
     assert MARK not in res.text and MARK not in caplog.text
 
 
-def test_mcp_unknown_protocol_version_is_the_one_echo(env):
+def test_mcp_unknown_protocol_version_is_not_echoed(env, caplog):
+    caplog.set_level("INFO")
     body = modern(name="search_notes")
     body["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] = MARK
     res = post_modern(env, body, **{"MCP-Protocol-Version": MARK})
+    assert res.status_code == 400
     error = res.json()["error"]
-    assert res.status_code == 400 and error["message"] == "Unsupported protocol version"
-    # The protocol requires the version back, for negotiation. Nothing else comes back.
-    assert error.pop("data")["requested"] == MARK
-    assert MARK not in json.dumps(error)
+    assert error["message"] == "Unsupported protocol version"
+    assert error["data"] == {"supported": list(MODERN_PROTOCOL_VERSIONS), "requested": ""}
+    # The SDK client can now read it.
+    assert _parse_supported(error["data"]) == list(MODERN_PROTOCOL_VERSIONS)
+    assert MARK not in res.text and MARK not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "method, headers",
+    [
+        (f"no/{MARK}", {}),
+        (f"no/{MARK}", {"MCP-Protocol-Version": "2026-07-28", "Mcp-Method": f"no/{MARK}"}),
+        # The one method answered as an event stream.
+        (
+            "subscriptions/listen",
+            {"MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "subscriptions/listen"},
+        ),
+    ],
+)
+def test_mcp_errors_carry_only_code_and_message(env, caplog, method, headers):
+    caplog.set_level("INFO")
+    body = modern(method, notifications=MARK)
+    if not headers:
+        body["params"] = {"x": MARK}
+    res = post(env, content=json.dumps(body), headers=AUTH | headers | JSON)
+    text = res.text.removeprefix("event: message").strip().removeprefix("data: ")
+    assert set(json.loads(text)["error"]) == {"code", "message"}, res.text
+    assert MARK not in res.text and MARK not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "headers, status",
+    [
+        ({"Host": "evil.example"}, 421),
+        ({"Host": "evil.example:8766"}, 421),
+        ({"Origin": "http://evil.example"}, 403),
+        ({"Host": "127.0.0.1:8766"}, 200),
+        ({"Host": "localhost:8766"}, 200),
+        ({"Host": "10.10.10.2:8766"}, 200),
+    ],
+)
+def test_mcp_dns_rebinding_protection(env, headers, status):
+    assert post(env, headers=AUTH | headers, json=INITIALIZE).status_code == status
+
+
+@pytest.mark.parametrize("current", [False, True])
+@pytest.mark.parametrize(
+    "method, params",
+    [
+        ("prompts/get", {"name": MARK}),
+        ("resources/read", {"uri": f"file:///{MARK}"}),
+        ("completion/complete", {"ref": MARK}),
+        ("logging/setLevel", {"level": MARK}),
+        ("resources/subscribe", {"uri": MARK}),
+        (None, None),  # a batch
+    ],
+)
+def test_mcp_error_messages_do_not_echo(env, caplog, method, params, current):
+    caplog.set_level("INFO")
+    headers = AUTH | JSON
+    if method is None:
+        body = [modern(f"no/{MARK}")]
+    elif current:
+        body = modern(method, **params)
+        name = params.get("name") or params.get("uri")
+        headers |= {"MCP-Protocol-Version": "2026-07-28", "Mcp-Method": method}
+        headers |= {"Mcp-Name": name} if name else {}
+    else:
+        body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+    res = post(env, content=json.dumps(body), headers=headers)
+    assert "error" in res.text and MARK not in res.text, res.text
+    assert MARK not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "data, kept",
+    [
+        ({"supported": ["2026-07-28"], "requested": MARK, "x": MARK}, ["2026-07-28"]),
+        ({"supported": ["2026-07-28", MARK]}, None),  # not the server's own list
+        ({"supported": MARK}, None),
+        ({"supported": [{MARK: 1}]}, None),
+        ({"supported": []}, None),
+        ([MARK], None),
+        (MARK, None),
+    ],
+)
+def test_error_data_keeps_only_the_servers_versions(data, kept):
+    error = {"code": -32022, "message": "Unsupported protocol version", "data": data}
+    body = _scrubbed(json.dumps({"jsonrpc": "2.0", "id": 1, "error": error}).encode())
+    assert MARK.encode() not in body
+    assert json.loads(body)["error"].get("data") == (kept and {"supported": kept, "requested": ""})
+
+
+def test_sdk_client_retries_with_a_version_the_hub_has(env, monkeypatch):
+    # A client newer than the hub: its first probe names a version the hub does not have.
+    monkeypatch.setattr("mcp.client._probe.LATEST_MODERN_VERSION", "2099-01-01")
+    port = free_port()
+    http = uvicorn.Server(uvicorn.Config(create_mcp_app(env.core, TOKEN), port=port, lifespan="on"))
+    thread = threading.Thread(target=lambda: asyncio.run(http.serve()), daemon=True)
+    thread.start()
+    statuses = []
+
+    async def connect():
+        async def seen(response):
+            statuses.append(response.status_code)
+
+        async with (
+            httpx2.AsyncClient(headers=AUTH, event_hooks={"response": [seen]}) as client,
+            Client(
+                streamable_http_client(f"http://127.0.0.1:{port}/mcp", http_client=client)
+            ) as mcp,
+        ):
+            return mcp.protocol_version, len((await mcp.list_tools()).tools)
+
+    try:
+        deadline = time.monotonic() + 10
+        while not http.started and time.monotonic() < deadline:
+            time.sleep(0.01)
+        version, tools = asyncio.run(connect())
+    finally:
+        http.should_exit = True
+        thread.join(10)
+    assert statuses[0] == 400  # the probe was refused
+    # It read data.supported and probed again, instead of dropping to the old handshake.
+    assert version == MODERN_PROTOCOL_VERSIONS[-1] and tools == len(TOOLS)
+
+
+@pytest.mark.parametrize("mode", ["legacy", "modern"])
+def test_unknown_tool_name_is_not_logged(env, caplog, mode):
+    caplog.set_level("INFO")
+    name = f"{MARK}zq"
+    if mode == "modern":
+        res = post_modern(env, modern(name=name, arguments={}), **{"Mcp-Name": name})
+    else:
+        call = {"name": name, "arguments": {}}
+        body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call}
+        res = post(env, headers=AUTH, json=body)
+    assert res.status_code == 200
+    result = res.json()["result"]
+    assert result["isError"] and result["content"][0]["text"] == "unknown tool"
+    assert MARK not in res.text and MARK not in caplog.text
+
+
+@pytest.mark.parametrize("header, status", [("Host", 421), ("Origin", 403)])
+def test_refused_host_and_origin_are_not_logged(env, caplog, header, status):
+    caplog.set_level("INFO")
+    res = post(env, headers=AUTH | {header: f"{MARK} zq"}, json=INITIALIZE)
+    assert res.status_code == status
+    assert MARK not in res.text and MARK not in caplog.text
