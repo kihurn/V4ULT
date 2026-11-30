@@ -68,7 +68,7 @@ export function Reminders({
     if (!text.trim()) return
     try {
       const name = nameFromFirstLine(text.trim(), 'Tasks', await store.paths())
-      await store.saveLocal(`Tasks/${name}`, reminderText(text.trim(), date, time))
+      await store.create(`Tasks/${name}`, reminderText(text.trim(), date, time))
       setText('')
       setTime('')
       setError('')

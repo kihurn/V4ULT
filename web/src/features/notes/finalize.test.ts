@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { openStore, type Store } from '../../sync/db'
-import { finalizeNote } from './notes'
+import { finalizeNote, renameNote } from './notes'
 import { createNote } from './NotesView'
 
 let store: Store
@@ -55,6 +55,31 @@ describe('finalizeNote', () => {
     const path = await createNote(store, 'Notes')
     await store.saveLocal(path, 'Typed')
     expect(await store.docs()).toMatchObject([{ draft: true, text: 'Typed' }])
+  })
+})
+
+describe('renameNote', () => {
+  it('names a draft once and clears the flag, with no move', async () => {
+    const path = await createNote(store, 'Notes')
+    await store.saveLocal(path, 'Typed')
+    expect(await renameNote(store, path, 'Chosen')).toBe('Notes/Chosen.md')
+    expect(await store.docs()).toMatchObject([{ path: 'Notes/Chosen.md', text: 'Typed' }])
+    expect((await store.docs())[0].draft).toBeUndefined()
+    expect(await store.outbox()).toMatchObject([{ path: 'Notes/Chosen.md', op: 'put', base: null }])
+    expect(await store.outbox()).toHaveLength(1)
+    // Closing it later keeps the chosen name.
+    expect(await finalizeNote(store, 'Notes/Chosen.md')).toBe('Notes/Chosen.md')
+  })
+  it('clears the flag when a draft keeps its name', async () => {
+    const path = await createNote(store, 'Notes')
+    await store.saveLocal(path, 'Typed')
+    expect(await renameNote(store, path, 'Untitled')).toBe(path)
+    expect((await store.get(path))?.draft).toBeUndefined()
+  })
+  it('moves a note that is not a draft', async () => {
+    await store.change((c) => c.docs.put({ path: 'Notes/a.md', text: 'one', version: 'v1', read_only: false, modified: 1 }))
+    expect(await renameNote(store, 'Notes/a.md', 'b')).toBe('Notes/b.md')
+    expect(await store.outbox()).toMatchObject([{ path: 'Notes/a.md', op: 'move', to: 'Notes/b.md' }])
   })
 })
 

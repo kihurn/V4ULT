@@ -18,8 +18,7 @@ export function useWide() {
 /** A new note in `folder`. With no text it is an `Untitled` draft, named from its first line when it closes. */
 export async function createNote(store: Store, folder: string, text = ''): Promise<string> {
   const path = `${folder ? `${folder}/` : ''}${nameFromFirstLine(text, folder, await store.paths())}`
-  if (text) await store.saveLocal(path, text)
-  else await store.createDraft(path)
+  await store.create(path, text)
   return path
 }
 
@@ -61,30 +60,29 @@ export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLin
   )
   const folders = <Folders docs={docs} current={shown} onPick={(f) => (setFolder(f), setOpen(null))} />
 
-  if (wide)
-    return (
-      <div className="notes three">
-        <div className="col col-folders">{folders}</div>
-        <div className="col col-list">{list}</div>
-        <div className="col col-note glass">{note ?? <p className="muted empty">Pick a note.</p>}</div>
+  // One tree for both layouts: crossing 768px must not remount the open note, as that closes it.
+  // Narrow, only one column shows at a time.
+  return (
+    <div className={`notes ${wide ? 'three' : ''}`}>
+      <div className="col col-folders" hidden={!wide && (!!note || !!list)}>
+        {!wide && (
+          <h1 className="screen-title">
+            <DotText text="Notes" />
+          </h1>
+        )}
+        {folders}
       </div>
-    )
-  if (note) return <div className="notes">{note}</div>
-  if (list)
-    return (
-      <div className="notes">
-        <button type="button" className="ghost back" onClick={() => setFolder(null)}>
-          ‹ Folders
-        </button>
+      <div className="col col-list" hidden={!wide && (!!note || !list)}>
+        {!wide && (
+          <button type="button" className="ghost back" onClick={() => setFolder(null)}>
+            ‹ Folders
+          </button>
+        )}
         {list}
       </div>
-    )
-  return (
-    <div className="notes">
-      <h1 className="screen-title">
-        <DotText text="Notes" />
-      </h1>
-      {folders}
+      <div className={`col col-note ${wide ? 'glass' : ''}`} hidden={!wide && !note}>
+        {note ?? <p className="muted empty">Pick a note.</p>}
+      </div>
     </div>
   )
 }

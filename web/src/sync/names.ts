@@ -17,9 +17,18 @@ function cap(value: string, suffix = '') {
   return chars.join('').replace(/[. ]+$/, '')
 }
 
+const body = (text: string) => text.replace(/^﻿/, '').replace(/^---\r?\n[\s\S]*?\r?\n---[ \t]*(\r?\n|$)/, '')
+const MARKS = /^\s*(#{1,6}\s+|[-*+]\s+(\[[ xX]\]\s+)?)/
+
+/** The non-blank lines of a note's body, without heading, list and checkbox marks. */
+export const lines = (text: string) =>
+  body(text)
+    .split(/\r?\n/)
+    .map((l) => l.replace(MARKS, '').trim())
+    .filter(Boolean)
+
 function firstLine(text: string) {
-  const body = text.replace(/^\uFEFF/, '').replace(/^---\r?\n[\s\S]*?\r?\n---[ \t]*(\r?\n|$)/, '')
-  return body.split(/\r?\n/, 1)[0].replace(/^\s*(#{1,6}\s+|[-*+]\s+(\[[ xX]\]\s+)?)/, '')
+  return body(text).split(/\r?\n/, 1)[0].replace(MARKS, '')
 }
 
 /** The file name (not the path) for a new note in `folder`; `existing` holds the paths in use. */

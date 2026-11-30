@@ -110,7 +110,7 @@ beforeEach(async () => {
 
 describe('outbox', () => {
   it('sends nothing for a draft, and sends it once finished', async () => {
-    await store.createDraft('Notes/Untitled.md')
+    await store.create('Notes/Untitled.md')
     await store.saveLocal('Notes/Untitled.md', 'typing')
     await sync()
     expect(hub.calls.filter((call) => call.startsWith('put'))).toEqual([])

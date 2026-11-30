@@ -26,8 +26,10 @@
 .ghost{background:none;min-height:44px;padding:0 14px;border-radius:13px;color:var(--text-unit)}
 .back{align-self:flex-start;padding-left:0}
 .three{flex-direction:row;align-items:flex-start;gap:16px}
-.col{min-width:0;overflow-y:auto;max-height:calc(100svh - 150px)}
-.col-folders{flex:0 0 200px}.col-list{flex:0 0 300px}.col-note{flex:1;padding:16px 20px;min-height:60svh}
+.col{min-width:0}
+.notes:not(.three) .col:not([hidden]){display:flex;flex-direction:column;gap:14px}
+.three .col{overflow-y:auto;max-height:calc(100svh - 150px)}
+.three .col-folders{flex:0 0 200px}.three .col-list{flex:0 0 300px}.three .col-note{flex:1;padding:16px 20px;min-height:60svh}
 .note-view{display:flex;flex-direction:column;gap:8px}
 .note-body{max-width:70ch;width:100%}
 .note-body .cm-editor{min-height:50svh}

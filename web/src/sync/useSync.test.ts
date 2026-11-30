@@ -10,9 +10,11 @@ const hub = vi.hoisted(() => {
   return {
     listeners,
     entries: [] as unknown[],
+    docs: [] as unknown[],
     run: vi.fn(),
     store: {
       outbox: async () => hub.entries,
+      docs: async () => hub.docs,
       subscribe: (listener: () => void) => {
         listeners.add(listener)
         return () => void listeners.delete(listener)
@@ -64,6 +66,7 @@ beforeEach(() => {
   Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => online })
   localStorage.clear()
   hub.entries = []
+  hub.docs = []
   hub.run.mockReset().mockImplementation(async () => report())
 })
 afterEach(async () => {
@@ -142,6 +145,14 @@ describe('useSync', () => {
     await flush()
     expect(sync).toMatchObject({ state: 'pending', pending: 2 })
     expect(hub.run).toHaveBeenCalledTimes(1)
+  })
+  it('does not count a draft that is still being written', async () => {
+    await mount()
+    hub.entries = [{ path: 'Notes/Untitled.md' }, { path: 'Notes/a.md' }]
+    hub.docs = [{ path: 'Notes/Untitled.md', draft: true }, { path: 'Notes/a.md' }]
+    await act(async () => hub.listeners.forEach((listener) => listener()))
+    await flush()
+    expect(sync).toMatchObject({ state: 'pending', pending: 1 })
   })
   it('reports offline without moving the last sync time', async () => {
     localStorage.setItem('v4ult.lastSynced', '2026-11-29T10:00:00.000Z')

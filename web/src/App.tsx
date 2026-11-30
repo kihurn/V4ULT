@@ -26,7 +26,10 @@ export default function App() {
   const [missing, setMissing] = useState<string | null>(null);
 
   useEffect(() => {
-    getStore().then(setStore, console.error);
+    // Before any note opens: drafts left open by an app that was killed are closed now.
+    getStore()
+      .then(async (s) => (await s.settleDrafts().catch(console.error), s))
+      .then(setStore, console.error);
   }, []);
   // Edits only reach the outbox: send them soon after the user stops, not at the next 30 s tick.
   // A run that changes nothing in the store (offline, too large) does not set this off again.

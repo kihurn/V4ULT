@@ -75,7 +75,12 @@ function start(store: Store, publish: (status: SyncStatus) => void) {
     status.state = running ? 'syncing' : offline ? 'offline' : status.pending ? 'pending' : 'synced'
     if (!stopped) publish(status)
   }
-  const count = async () => set({ pending: (await store.outbox()).length })
+  // A draft being written is not waiting to be sent.
+  const count = async () => {
+    const [outbox, docs] = await Promise.all([store.outbox(), store.docs()])
+    const drafts = new Set(docs.filter((doc) => doc.draft).map((doc) => doc.path))
+    set({ pending: outbox.filter((entry) => !drafts.has(entry.path)).length })
+  }
 
   function apply(report: SyncReport) {
     offline = report.offline

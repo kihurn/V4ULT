@@ -4,9 +4,8 @@ import { flushSync } from 'react-dom'
 import { Dialog } from '../../components/Dialog'
 import { Editor } from '../../editor/Editor'
 import type { LocalDoc, Store } from '../../sync/db'
-import { nameFromFirstLine } from '../../sync/names'
 import { stem } from '../reminders/reminders'
-import { displayTitle, finalizeNote, folderOf } from './notes'
+import { displayTitle, finalizeNote, renameNote } from './notes'
 
 type Props = {
   doc: LocalDoc
@@ -155,13 +154,8 @@ function RenameDialog({
         onSubmit={async (event) => {
           event.preventDefault()
           if (!name.trim()) return
-          const folder = folderOf(path)
-          const taken = await store.paths()
-          taken.delete(path)
-          const to = `${folder ? `${folder}/` : ''}${nameFromFirstLine(name, folder, taken)}`
           try {
-            if (to !== path) await store.queueMove(path, to)
-            onRenamed(to)
+            onRenamed(await renameNote(store, path, name))
           } catch (e) {
             setError(e instanceof Error ? e.message : 'could not rename')
           }
