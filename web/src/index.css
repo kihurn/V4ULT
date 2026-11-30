@@ -6,7 +6,7 @@ body{margin:0;background:var(--ink);color:var(--text);font-family:var(--font);fo
 button,input,textarea,select{font:inherit}
 button,a,input,textarea,select,summary,[role=button]{-webkit-tap-highlight-color:transparent}
 /* No double-tap zoom wait, no text selection or callout on a long press of a control. */
-button,a,summary,[role=button],[role=checkbox]{touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+button,a,summary,[role=button]:not(.cm-editor *),[role=checkbox]:not(.cm-editor *){touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 button{cursor:pointer;color:inherit;border:0}
 button:disabled{cursor:wait;opacity:.5}
 :focus-visible{outline:2px solid var(--accent);outline-offset:3px}
@@ -18,7 +18,6 @@ button,input,select{min-height:44px}
 .glass{position:relative;background:var(--card);border-radius:var(--radius);box-shadow:inset 0 1px 0 #ffffff12,inset 0 0 0 1px var(--edge),0 18px 40px -24px #000c}
 /* Fixed chrome is the one place the blur earns its cost: content passes underneath it. */
 .chrome{background:var(--chrome);-webkit-backdrop-filter:blur(var(--glass-blur)) saturate(140%);backdrop-filter:blur(var(--glass-blur)) saturate(140%);box-shadow:inset 0 1px 0 #ffffff1f,inset 0 0 0 1px #ffffff17,0 12px 32px -8px #0008}
-.eyebrow{font-size:12px;letter-spacing:.08em;text-transform:uppercase;font-weight:500;color:var(--text-dim)}
 .muted{color:var(--text-dim)}
 .icon-button{background:var(--card-raised);box-shadow:inset 0 1px 0 #ffffff12,inset 0 0 0 1px var(--edge);border-radius:14px;width:44px;height:44px;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;transition:transform 140ms var(--ease-out),background-color 150ms ease}
 .icon-button:active{transform:scale(.94);background:var(--card-press)}

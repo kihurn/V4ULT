@@ -4,7 +4,6 @@
 .app{max-width:1180px;margin:auto;min-height:100svh;padding:0 calc(16px + var(--safe-right)) calc(112px + var(--safe-bottom)) calc(16px + var(--safe-left))}
 .app.note-open{padding-bottom:calc(24px + var(--safe-bottom))}
 .app.note-open .bottom-nav,.app.note-open .app-top{display:none}
-.app.note-open .app-main{padding-top:var(--safe-top)}
 
 /* Sticky search: its own band covers the status bar, so rows never scroll under the clock. */
 .app-top{position:sticky;top:0;z-index:5;margin:0 -16px;padding:calc(var(--safe-top) + 8px) 16px 10px;background:linear-gradient(var(--ink) 72%,#16171900)}
@@ -74,8 +73,8 @@
 .col-note>.empty{margin:auto;text-align:center}
 .three .pane-title{font-size:22px}
 .note-view{display:flex;flex-direction:column;gap:4px;min-height:100%}
-.note-bar{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:8px;min-height:52px;position:sticky;top:var(--safe-top);z-index:4;background:linear-gradient(var(--ink) 75%,#16171900);margin:0 -4px;padding:4px 4px 8px}
-.three .note-bar{position:static;background:none;margin:0}
+.note-bar{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:8px;min-height:52px;position:sticky;top:0;z-index:4;background:linear-gradient(var(--ink) 78%,#16171900);margin:0 -4px;padding:calc(var(--safe-top) + 4px) 4px 8px}
+.three .note-bar{position:static;background:none;margin:0;padding-top:4px}
 .note-title{font-size:15px;font-weight:600;color:var(--text-unit);text-align:center;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .note-bar-end{display:flex;justify-content:flex-end;min-width:44px}
 .note-body{max-width:68ch;width:100%;margin:0 auto;padding:0 4px}
@@ -98,7 +97,7 @@
 .quick-add:focus-within{box-shadow:inset 0 1px 0 #ffffff12,inset 0 0 0 1px #ffffff2e,0 18px 40px -24px #000c}
 .quick-when{display:flex;gap:8px;padding:0 4px 4px 4px;flex-wrap:wrap}
 .when{display:inline-flex;align-items:center;gap:6px;background:#ffffff0b;border-radius:10px;padding:0 4px 0 10px;color:var(--text-dim);font-size:14px;box-shadow:inset 0 0 0 1px var(--hairline)}
-.when input{margin:0;border:0;background:none;padding:0 6px 0 0;min-height:38px;width:auto;font-size:15px;color:var(--text-unit);color-scheme:dark}
+.when input{margin:0;border:0;background:none;padding:0 6px 0 0;min-height:38px;width:auto;font-size:16px;color:var(--text-unit);color-scheme:dark}
 .when input:focus-visible{outline:none}
 .when:focus-within{box-shadow:inset 0 0 0 1px #ffffff40}
 .when input:disabled{opacity:.45}
