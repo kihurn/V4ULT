@@ -1,9 +1,16 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 
 test.beforeEach(async ({ context }) => {
   // Keep the run on this machine, and the owner header away from other hosts.
   await context.route(/fonts\.(googleapis|gstatic)\.com/, (route) => route.abort())
 })
+
+const nav = (page: Page, name: string) =>
+  page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name })
+const openNotes = async (page: Page) => {
+  await nav(page, 'Notes').click()
+  await page.getByRole('navigation', { name: 'Folders' }).getByRole('button', { name: /^Notes/ }).click()
+}
 
 test('opens offline from the cache and sends a note made offline', async ({ page, context, request }) => {
   const seeded = await request.put('/app/v1/documents/Notes/Seeded.md', {
@@ -12,19 +19,26 @@ test('opens offline from the cache and sends a note made offline', async ({ page
   expect(seeded.ok()).toBe(true)
 
   await page.goto('/')
+  await openNotes(page)
   const notes = page.getByRole('list', { name: 'Notes' })
-  await expect(notes).toContainText('Notes/Seeded.md')
+  await expect(notes).toContainText('Seeded')
   // Only a page the service worker controls is sure to load without a network.
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null)
 
   await context.setOffline(true)
   await page.reload()
-  await expect(notes).toContainText('Notes/Seeded.md')
+  await openNotes(page)
+  await expect(notes).toContainText('Seeded')
+  await nav(page, 'Today').click()
   await expect(page.getByRole('status')).toContainText('offline')
 
-  await page.getByLabel('New note').fill('Made offline')
-  await page.getByLabel('New note').press('Enter')
-  await expect(notes).toContainText('Notes/Made offline.md')
+  await nav(page, 'Notes').click() // the folder stays picked
+  await page.getByRole('button', { name: 'New note' }).click()
+  await page.locator('.cm-content').click()
+  await page.keyboard.type('Made offline')
+  await page.getByRole('button', { name: 'Back' }).click()
+  await expect(notes).toContainText('Made offline')
+  await nav(page, 'Today').click()
   await expect(page.getByRole('status')).toContainText('1 waiting')
 
   await context.setOffline(false)
@@ -37,7 +51,7 @@ test('opens offline from the cache and sends a note made offline', async ({ page
       { timeout: 45_000 },
     )
     .toContain('Notes/Made offline.md')
-  await expect(page.getByRole('status')).toHaveText('synced')
+  await expect(page.getByRole('status')).toContainText(/^synced/)
   const sent = await request.get('/app/v1/documents/Notes/Made%20offline.md')
-  expect((await sent.json()).text).toBe('Made offline\n')
+  expect((await sent.json()).text).toBe('Made offline')
 })

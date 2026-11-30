@@ -112,6 +112,16 @@ class CheckboxWidget extends WidgetType {
     el.className = 'cm-check' + (this.checked ? ' cm-check-on' : '')
     el.setAttribute('role', 'checkbox')
     el.setAttribute('aria-checked', String(this.checked))
+    if (this.checked) {
+      // The same check as the Reminders ticks (lucide `Check`). Display only: the text keeps `[x]`.
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+      svg.setAttribute('viewBox', '0 0 24 24')
+      svg.setAttribute('aria-hidden', 'true')
+      const tick = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+      tick.setAttribute('d', 'M20 6 9 17l-5-5')
+      svg.append(tick)
+      el.append(svg)
+    }
     // Keeps the cursor and the keyboard where they were.
     el.onmousedown = (e) => e.preventDefault()
     el.onclick = (e) => {
@@ -189,6 +199,9 @@ function decorate(view: EditorView, fmEnd: number | null): DecorationSet {
       if (box && !inCode(state, line.from + box[1].length)) {
         const at = line.from + box[1].length - 1
         out.push(Decoration.replace({ widget: new CheckboxWidget(box[2] !== ' ') }).range(at, at + 3))
+        // The list marker before the box (`- `, `1. `) is hidden like other marks, so it reads as a box only.
+        const marker = /^(\s*)((?:[-*+]|\d+[.)])\s+)\[/.exec(line.text)!
+        mark(line.from + marker[1].length, line.from + marker[1].length + marker[2].length)
       }
       for (const m of line.text.matchAll(WIKI)) {
         const start = line.from + m.index!
@@ -241,7 +254,11 @@ const theme = EditorView.baseTheme({
     display: 'inline-block', width: '1.05em', height: '1.05em', verticalAlign: '-.15em', marginRight: '.1em',
     border: '1.5px solid var(--text-dim)', borderRadius: '5px', cursor: 'pointer', boxSizing: 'border-box',
   },
-  '.cm-check-on': { background: 'var(--text)', borderColor: 'var(--text)', boxShadow: 'inset 0 0 0 3px var(--ink)' },
+  '.cm-check-on': { background: 'var(--text)', borderColor: 'var(--text)' },
+  '.cm-check svg': {
+    display: 'block', width: '100%', height: '100%', fill: 'none', stroke: 'var(--ink)', strokeWidth: '2.5',
+    strokeLinecap: 'round', strokeLinejoin: 'round',
+  },
   '.cm-props': {
     margin: '4px 0 8px', padding: '8px 12px', border: '1px solid rgba(242,241,238,.14)', borderRadius: '12px',
     fontSize: '.85em', color: 'var(--text-unit)', cursor: 'pointer',

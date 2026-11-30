@@ -1,0 +1,89 @@
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
+
+test.beforeEach(async ({ context }) => {
+  await context.route(/fonts\.(googleapis|gstatic)\.com/, (route) => route.abort())
+})
+
+const nav = (page: Page, name: string) =>
+  page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name })
+
+async function openFolder(page: Page, folder = 'Notes') {
+  await nav(page, 'Notes').click()
+  await page.getByRole('navigation', { name: 'Folders' }).getByRole('button', { name: new RegExp(`^${folder}`) }).click()
+}
+
+const paths = async (request: APIRequestContext): Promise<string[]> =>
+  (await (await request.get('/app/v1/documents')).json()).map((d: { path: string }) => d.path)
+
+const vaultText = async (request: APIRequestContext, path: string): Promise<string> =>
+  (await (await request.get(`/app/v1/documents/${path.split('/').map(encodeURIComponent).join('/')}`)).json()).text
+
+test('a note made by typing is listed under its first line', async ({ page, request }) => {
+  await page.goto('/')
+  await openFolder(page)
+  await page.getByRole('button', { name: 'New note' }).click()
+  await page.locator('.cm-content').click()
+  await page.keyboard.type('Typed title\nsecond line')
+  // An open note is a draft: nothing reaches the vault until it is closed.
+  await page.waitForTimeout(3000)
+  expect(await paths(request)).not.toContain('Notes/Untitled.md')
+  expect(await paths(request)).not.toContain('Notes/Typed title.md')
+  await page.getByRole('button', { name: 'Back' }).click()
+  const list = page.getByRole('list', { name: 'Notes' })
+  await expect(list).toContainText('Typed title')
+  await expect(list).toContainText('second line')
+  await expect(list).not.toContainText('Untitled')
+  await expect.poll(() => paths(request), { timeout: 30_000 }).toContain('Notes/Typed title.md')
+  expect(await vaultText(request, 'Notes/Typed title.md')).toBe('Typed title\nsecond line')
+})
+
+test('ticking a reminder writes status done and the box', async ({ page, request }) => {
+  const put = await request.put('/app/v1/documents/Tasks/Buy milk.md', {
+    data: { text: '---\ntype: task\nstatus: todo\ndue: 2020-01-01\n---\n- [ ] Buy milk\n', base_version: null },
+  })
+  expect(put.ok()).toBe(true)
+  await page.goto('/')
+  await nav(page, 'Reminders').click()
+  await page.getByRole('checkbox', { name: 'Tick Buy milk' }).click()
+  await expect
+    .poll(() => vaultText(request, 'Tasks/Buy milk.md'), { timeout: 30_000 })
+    .toMatch(/status: done[\s\S]*- \[x\] Buy milk/)
+})
+
+test('two devices editing one note leave a conflict copy', async ({ browser, request }, info) => {
+  const baseURL = info.project.use.baseURL!
+  const seeded = await request.put('/app/v1/documents/Notes/Shared.md', { data: { text: 'Shared\n', base_version: null } })
+  expect(seeded.ok()).toBe(true)
+
+  async function device() {
+    const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 } })
+    await context.route(/fonts\.(googleapis|gstatic)\.com/, (route) => route.abort())
+    const page = await context.newPage()
+    await page.goto('/')
+    await openFolder(page)
+    await page.getByRole('list', { name: 'Notes' }).getByText('Shared', { exact: true }).click()
+    await page.locator('.cm-content').click()
+    await page.keyboard.press('Control+End')
+    return { context, page }
+  }
+  const a = await device()
+  const b = await device()
+  try {
+    await b.context.setOffline(true) // B must not see A's edit before it saves its own
+    await a.page.keyboard.type(' from A')
+    await expect.poll(() => vaultText(request, 'Notes/Shared.md'), { timeout: 30_000 }).toContain('from A')
+    await b.page.keyboard.type(' from B')
+    await expect(b.page.locator('.cm-content')).toContainText('from B')
+    await b.page.getByRole('button', { name: 'Back' }).click() // flush the edit into B's outbox
+    await b.context.setOffline(false)
+    await expect
+      .poll(async () => (await paths(request)).find((p) => p.startsWith('Notes/Shared (conflict')), { timeout: 45_000 })
+      .toBeTruthy()
+    const copy = (await paths(request)).find((p) => p.startsWith('Notes/Shared (conflict'))!
+    expect(await vaultText(request, copy)).toContain('from B')
+    expect(await vaultText(request, 'Notes/Shared.md')).toContain('from A')
+  } finally {
+    await a.context.close()
+    await b.context.close()
+  }
+})

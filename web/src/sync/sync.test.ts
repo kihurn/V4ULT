@@ -109,6 +109,16 @@ beforeEach(async () => {
 })
 
 describe('outbox', () => {
+  it('sends nothing for a draft, and sends it once finished', async () => {
+    await store.create('Notes/Untitled.md')
+    await store.saveLocal('Notes/Untitled.md', 'typing')
+    await sync()
+    expect(hub.calls.filter((call) => call.startsWith('put'))).toEqual([])
+    expect(await store.outbox()).toHaveLength(1)
+    await store.finishDraft('Notes/Untitled.md', 'Notes/typing.md')
+    await sync()
+    expect(server()).toEqual({ 'Notes/typing.md': 'typing' })
+  })
   it('queues one entry per path keeping first base', async () => {
     await seed({ 'Notes/a.md': 'one' })
     await store.saveLocal('Notes/a.md', 'two')
@@ -527,5 +537,20 @@ describe('syncOnce', () => {
     expect(hub.calls).not.toContain('put Notes/b.md')
     expect(await store.outbox()).toHaveLength(2)
     expect(await local()).toEqual({ 'Notes/b.md': 'mine' })
+  })
+})
+
+describe('aliases', () => {
+  it('a pulled note at an old name ends the redirect, even after it is deleted', async () => {
+    await seed({ 'Notes/A.md': 'a' })
+    await store.queueMove('Notes/A.md', 'Notes/B.md')
+    await sync()
+    hub.files.set('Notes/A.md', 'other') // a different note arrives at the old name
+    await sync()
+    hub.files.delete('Notes/A.md')
+    await sync()
+    await store.saveLocal('Notes/A.md', 'edit', sha('other'))
+    expect((await local())['Notes/B.md']).toBe('a')
+    expect(await store.outbox()).toMatchObject([{ path: 'Notes/A.md', op: 'put' }])
   })
 })

@@ -48,8 +48,10 @@ describe('checkboxes', () => {
     const box = host.querySelector('.cm-check') as HTMLElement
     act(() => box.click())
     expect(doc()).toBe('a\n- [x] b\n')
+    expect(host.querySelector('.cm-check-on svg')).not.toBeNull() // a check glyph, not a filled square
     act(() => (host.querySelector('.cm-check') as HTMLElement).click())
     expect(doc()).toBe('a\n- [ ] b\n')
+    expect(host.querySelector('.cm-check svg')).toBeNull()
   })
   it('does nothing in a read-only note and saves nothing', async () => {
     await render({ text: '- [ ] b\n', readOnly: true })
@@ -89,6 +91,20 @@ describe('marks', () => {
     act(() => cm().dispatch({ selection: { anchor: 2 } }))
     expect(hidden()).toContain('# Title')
     expect(host.querySelector('.cm-mark-dim')?.textContent).toBe('# ')
+  })
+})
+
+describe('task list markers', () => {
+  it('hides the marker before a box off the cursor line, dims it on it, never edits the text', async () => {
+    const text = ['a', '- [ ] eggs', '1. [x] milk', ''].join('\n')
+    await render({ text })
+    act(() => cm().dispatch({ selection: { anchor: 0 } }))
+    expect(hidden()).not.toContain('- ')
+    expect(hidden()).not.toContain('1. ')
+    expect(doc()).toBe(text)
+    act(() => cm().dispatch({ selection: { anchor: 4 } }))
+    expect(host.querySelector('.cm-mark-dim')?.textContent).toBe('- ')
+    expect(doc()).toBe(text)
   })
 })
 
