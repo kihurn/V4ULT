@@ -124,6 +124,10 @@ describe('outbox', () => {
     await store.saveLocal('Notes/a.md', 'three', sha('newer'))
     expect(await store.outbox()).toMatchObject([{ op: 'put', text: 'three', base: sha('one') }])
   })
+  it('sends no empty version as a base', async () => {
+    await store.saveLocal('Notes/n.md', 'a', '')
+    expect(await store.outbox()).toMatchObject([{ op: 'put', base: null }])
+  })
   it('queues nothing for unchanged text', async () => {
     await seed({ 'Notes/a.md': '\uFEFFa\r\n' })
     await store.saveLocal('Notes/a.md', '\uFEFFa\r\n')

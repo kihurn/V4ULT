@@ -1,4 +1,4 @@
-import { EditorState } from '@codemirror/state'
+import { type Annotation, EditorState, Transaction } from '@codemirror/state'
 
 const BOM = '﻿'
 
@@ -16,6 +16,16 @@ export function splitText(raw: string) {
 
 export const joinText = (text: string, bom: boolean) => (bom ? BOM : '') + text
 
+/** A Transaction does not list its annotations; carry over the ones that matter. */
+function kept(tr: Transaction) {
+  const out: Annotation<unknown>[] = []
+  const event = tr.annotation(Transaction.userEvent)
+  if (event !== undefined) out.push(Transaction.userEvent.of(event))
+  const history = tr.annotation(Transaction.addToHistory)
+  if (history !== undefined) out.push(Transaction.addToHistory.of(history))
+  return out
+}
+
 /** In a CRLF note, typed and pasted line breaks (often a bare LF) become CRLF. */
 export const lineBreaks = (sep: string) =>
   sep === '\n'
@@ -29,7 +39,7 @@ export const lineBreaks = (sep: string) =>
           if (inserted.sliceString(0, undefined, '\0').includes('\n')) embedded = true
           changes.push({ from, to, insert: inserted.sliceString(0, undefined, sep).replace(/\r?\n/g, sep) })
         })
-        return embedded ? { changes, selection: tr.selection, effects: tr.effects, scrollIntoView: tr.scrollIntoView } : tr
+        return embedded ? { changes, selection: tr.selection, effects: tr.effects, scrollIntoView: tr.scrollIntoView, annotations: kept(tr) } : tr
       })
 
 type Visibility = EventTarget & { visibilityState: string }
@@ -41,6 +51,7 @@ export function createAutosave(
 ) {
   let pending: string | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
+  let disposed = false
   const flush = () => {
     clearTimeout(timer)
     if (pending === null) return
@@ -48,6 +59,7 @@ export function createAutosave(
     pending = null
     save(text).catch((e) => {
       pending ??= text // keep the text for the next flush unless something newer arrived
+      if (!disposed && pending === text) timer = setTimeout(flush, delay)
       onError?.(e)
     })
   }
@@ -61,6 +73,7 @@ export function createAutosave(
     },
     hasPending: () => pending !== null,
     dispose() {
+      disposed = true
       flush()
       doc.removeEventListener('visibilitychange', onVis)
     },

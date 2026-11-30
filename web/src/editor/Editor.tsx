@@ -30,6 +30,8 @@ type Session = {
   bom: boolean
   /** The raw text the editor last took from the store. */
   opened: string
+  /** The last text handed to `saveLocal`. */
+  lastSaved?: string
   version: string
 }
 
@@ -46,7 +48,10 @@ export function Editor({ path, text, version, readOnly = false, onOpenLink, onEr
     const { text: body, sep, bom } = splitText(raw)
     const s: Session = { view: null!, sep, bom, opened: raw, version: v0 }
     if (!readOnly) {
-      s.autosave = createAutosave((t) => store.saveLocal(path, t, s.version), {
+      s.autosave = createAutosave((t) => {
+        s.lastSaved = t
+        return store.saveLocal(path, t, s.version)
+      }, {
         onError: (e) => latest.current.onError?.(e),
       })
     }
@@ -91,6 +96,9 @@ export function Editor({ path, text, version, readOnly = false, onOpenLink, onEr
     const s = session.current
     if (!s) return
     const current = joinText(s.view.state.doc.sliceString(0, undefined, s.sep), s.bom)
+    // Our own text coming back: the base moves forward even while typing continues. Someone else's
+    // text with edits pending keeps the old base, so that save ends in a conflict copy.
+    if (text === s.lastSaved || text === s.opened) s.version = version
     if (s.autosave?.hasPending()) return
     if (text === current) {
       // Nothing to adopt: the store holds what the editor shows (our own save, or a sync of it).

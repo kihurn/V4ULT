@@ -113,7 +113,7 @@ export class Store {
       const doc = await c.docs.get(path)
       if (!entry && doc?.text === text) return
       await c.docs.put({ path, text, version: doc?.version ?? '', read_only: false, modified: now() })
-      await c.queue(path, entry, { op: 'put', text, base: entry ? entry.base : baseVersion ?? (doc?.version || null) })
+      await c.queue(path, entry, { op: 'put', text, base: entry ? entry.base : (baseVersion ?? doc?.version) || null })
     })
   }
 

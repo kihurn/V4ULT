@@ -1,4 +1,4 @@
-import { EditorState } from '@codemirror/state'
+import { EditorState, Transaction } from '@codemirror/state'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toggleCheckbox } from './checkbox'
 import { createAutosave, joinText, lineBreaks, splitText } from './text'
@@ -88,6 +88,17 @@ describe('autosave', () => {
     a.dispose()
     expect(saveLocal).toHaveBeenLastCalledWith('p.md', 'x')
   })
+  it('retries a failed save', async () => {
+    const saveLocal = vi.fn().mockRejectedValueOnce(new Error('disk')).mockResolvedValue(undefined)
+    const a = createAutosave((t) => saveLocal('p.md', t), { doc })
+    a.change('x')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(saveLocal).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(saveLocal).toHaveBeenCalledTimes(2)
+    expect(a.hasPending()).toBe(false)
+    a.dispose()
+  })
   it('flushes on dispose and stops listening', () => {
     const saveLocal = vi.fn(async (_p: string, _t: string) => {})
     const a = createAutosave((t) => saveLocal('p.md', t), { doc })
@@ -106,6 +117,11 @@ describe('line breaks in CRLF notes', () => {
     const s = state('\r\n').update({ changes: { from: 1, insert: 'x\ny' }, userEvent: 'input.paste' }).state
     expect(s.doc.sliceString(0, undefined, '\r\n')).toBe('ax\r\nyb')
     expect(s.doc.lines).toBe(2)
+  })
+  it('keeps the user event and history flag', () => {
+    const tr = state('\r\n').update({ changes: { from: 1, insert: 'x\ny' }, userEvent: 'input.paste', annotations: Transaction.addToHistory.of(false) })
+    expect(tr.annotation(Transaction.userEvent)).toBe('input.paste')
+    expect(tr.annotation(Transaction.addToHistory)).toBe(false)
   })
   it('leaves LF notes alone', () => {
     const s = state('\n').update({ changes: { from: 1, insert: 'x\ny' }, userEvent: 'input.paste' }).state

@@ -111,11 +111,27 @@ describe('adopting stored text', () => {
     await render({ text: 'b\r\nc\r\n', version: 'v2' })
     expect(cm().state.doc.sliceString(0, undefined, '\r\n')).toBe('b\r\nc\r\n')
   })
+  it('moves the base forward when our own save comes back while typing continues', async () => {
+    await render({ text: 'one\n', version: 'v0' })
+    act(() => cm().dispatch({ changes: { from: 0, insert: 'x' } }))
+    act(() => void vi.advanceTimersByTime(1000)) // saves xone on v0
+    act(() => cm().dispatch({ changes: { from: 0, insert: 'y' } }))
+    await render({ text: 'xone\n', version: 'v1' }) // the hub now holds our first save
+    act(() => void vi.advanceTimersByTime(1000))
+    expect(saveLocal).toHaveBeenLastCalledWith('Notes/a.md', 'yxone\n', 'v1')
+  })
+  it('keeps the old base when someone else changed the text', async () => {
+    await render({ text: 'one\n', version: 'v0' })
+    act(() => cm().dispatch({ changes: { from: 0, insert: 'x' } }))
+    await render({ text: 'other\n', version: 'v1' })
+    act(() => void vi.advanceTimersByTime(1000))
+    expect(saveLocal).toHaveBeenLastCalledWith('Notes/a.md', 'xone\n', 'v0')
+  })
   it('saves with the version the editor opened from', async () => {
     await render({ text: 'one\n', version: 'v1' })
     act(() => cm().dispatch({ changes: { from: 0, insert: 'x' } }))
-    await render({ text: 'one\n', version: 'v2' }) // a pull lands inside the debounce window
+    await render({ text: 'one\n', version: 'v2' }) // same text, new version: the base moves
     vi.advanceTimersByTime(1000)
-    expect(saveLocal).toHaveBeenCalledWith('Notes/a.md', 'xone\n', 'v1')
+    expect(saveLocal).toHaveBeenCalledWith('Notes/a.md', 'xone\n', 'v2')
   })
 })
