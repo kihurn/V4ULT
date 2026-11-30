@@ -11,7 +11,7 @@ from va_contracts.hub import SearchResponse
 
 from v4ult_hub.api import invalid_request
 from v4ult_hub.core import HubCore
-from v4ult_hub.dashboard_access import OwnerMiddleware
+from v4ult_hub.dashboard_access import BodyLimitMiddleware, OwnerMiddleware
 from v4ult_hub.dashboard_docs import DashboardDocs, VersionConflict
 from v4ult_hub.dashboard_models import (
     Conflict,
@@ -72,6 +72,7 @@ def _router(core: HubCore) -> APIRouter:
 
     @api.put("/documents/{path:path}")
     def put(path: str, body: PutBody, response: Response) -> DocBody:
+        # A chunked body declares no length for the middleware to judge.
         if len(body.text.encode()) > _MAX_NOTE_BYTES:
             raise HTTPException(413, "note too large")
         note, created = docs.save(path, body)
@@ -99,7 +100,8 @@ def create_dashboard_app(core: HubCore, owner: str, static_dir: Path | None) -> 
     # Starlette builds middleware on the first request: fail on a bad setting now.
     OwnerMiddleware(None, owner)
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-    app.add_middleware(OwnerMiddleware, owner=owner)
+    app.add_middleware(BodyLimitMiddleware, limit=_MAX_NOTE_BYTES)
+    app.add_middleware(OwnerMiddleware, owner=owner)  # added last, so it runs first
     app.add_exception_handler(RequestValidationError, invalid_request)
 
     @app.exception_handler(VersionConflict)

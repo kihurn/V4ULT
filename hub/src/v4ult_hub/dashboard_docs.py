@@ -66,6 +66,7 @@ class DashboardDocs:
             file, body.text, body.base_version, self._indexer, vault=self._vault
         ):
             raise VersionConflict(self._current(rel))
+        self._written_by_user(rel)
         title = PurePosixPath(rel).stem
         if current is None:
             self._log("create", rel, title)
@@ -83,6 +84,7 @@ class DashboardDocs:
         if not vaultio.move_if_unchanged(source, target, current.version):
             raise VersionConflict(None if os.path.lexists(target) else self._current(rel))
         self._reindex(rel, to)
+        self._written_by_user(to)
         self._log("move", rel, f"to {to}")
         return self._body(to, current.text)
 
@@ -98,22 +100,35 @@ class DashboardDocs:
         self._log("delete", rel, f"moved to {trashed.relative_to(self._vault).as_posix()}")
 
     def tick(self, path: str, body: TickBody) -> DocBody:
-        """Set a reminder's ``status``, and its first checkbox if it has one."""
+        """Tick the first open checkbox, or untick the first done one.
+
+        A note with frontmatter gets its ``status`` set too; one without gets none added.
+        ``ValueError`` if it has neither.
+        """
         rel = self._writable(path)
         current = self._unchanged(rel, body.base_version)
         bom, newline, head, content = vaultio.split_note(current.text)
         lines = content.split("\n")
-        for number, marker, _, rest in checkboxes(lines)[:1]:
+        boxes = checkboxes(lines)
+        if head is None and not boxes:
+            raise ValueError("nothing to tick")
+        flipping = [box for box in boxes if box[2] != body.done][:1]
+        for number, marker, _, rest in flipping:
             lines[number] = f"{marker}[{'x' if body.done else ' '}]{rest}"
-        status = "done" if body.done else "todo"
-        head = vaultio.set_frontmatter(head, {"status": f"status: {status}"})
-        text = vaultio.join_note(bom, newline, head, "\n".join(lines))
+        if head is None:
+            # ``bom`` is all that preceded the body. Unchanged stays byte for byte.
+            text = bom + "\n".join(lines).replace("\n", newline) if flipping else current.text
+        else:
+            status = "done" if body.done else "todo"
+            head = vaultio.set_frontmatter(head, {"status": f"status: {status}"})
+            text = vaultio.join_note(bom, newline, head, "\n".join(lines))
         if text == current.text:
             return current
         if not vaultio.atomic_write(
             self._vault / rel, text, current.version, self._indexer, vault=self._vault
         ):
             raise VersionConflict(self._current(rel))
+        self._written_by_user(rel)
         self._log("tick" if body.done else "untick", rel, PurePosixPath(rel).stem)
         return self._body(rel, text)
 
@@ -191,6 +206,10 @@ class DashboardDocs:
         except Exception:
             log.exception("changed %s but could not index it; the watcher will", paths)
 
+    def _written_by_user(self, rel: str) -> None:
+        """Count the write as the human's, so agents wait out the grace before theirs."""
+        self._indexer.record_change(rel, external=True)
+
     def _log(self, name: str, rel: str, entry: str) -> None:
         self._logged[rel] = self._clock()
         try:
@@ -202,6 +221,8 @@ class DashboardDocs:
 
     # Last: the name would shadow ``list`` in the annotations of methods after it.
     def list(self) -> list[DocMeta]:
+        # shortcut: re-hashes every note per list; cache by (mtime, size) if the vault
+        # grows past a few thousand notes.
         found = []
         for path in sorted(self._vault.rglob("*.[mM][dD]")):
             rel = path.relative_to(self._vault).as_posix()

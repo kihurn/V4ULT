@@ -10,6 +10,7 @@ from v4ult_hub.core import HubCore
 from v4ult_hub.dashboard_docs import DashboardDocs, VersionConflict
 from v4ult_hub.dashboard_models import DeleteBody, MoveBody, PutBody, TickBody
 from v4ult_hub.embed import HashEmbedder
+from v4ult_hub.vault_models import DocumentAppend
 
 LOG = "Assistant/Changelog.md"
 NOTE = "Notes/x.md"
@@ -333,6 +334,62 @@ def test_tick_keeps_bom_crlf_and_works_without_a_box(docs, vault):
     base = write(vault, TASK, text)
     ticked = docs.tick(TASK, TickBody(done=True, base_version=base))
     assert ticked.text == text.replace("in_progress", "done")
+
+
+def test_tick_flips_the_first_open_box_and_untick_the_first_done_one(docs, vault):
+    base = write(vault, TASK, "---\nstatus: todo\n---\n- [x] a\n- [ ] b\n")
+    ticked = docs.tick(TASK, TickBody(done=True, base_version=base))
+    assert ticked.text == "---\nstatus: done\n---\n- [x] a\n- [x] b\n"
+    base = write(vault, TASK, "---\nstatus: done\n---\n- [x] a\n- [ ] b\n")
+    back = docs.tick(TASK, TickBody(done=False, base_version=base))
+    assert back.text == "---\nstatus: todo\n---\n- [ ] a\n- [ ] b\n"
+
+
+def test_tick_without_frontmatter_flips_only_the_box(docs, vault):
+    text = f"{BOM}Shop\r\n- [ ] milk\r\n"
+    base = write(vault, NOTE, text)
+    ticked = docs.tick(NOTE, TickBody(done=True, base_version=base))
+    assert ticked.text == text.replace("[ ]", "[x]")
+    assert (vault / NOTE).read_bytes() == ticked.text.encode()
+    # Nothing left to tick: not a byte changes, mixed line endings included.
+    base = write(vault, NOTE, "a\r\n- [x] b\n")
+    assert docs.tick(NOTE, TickBody(done=True, base_version=base)).version == base
+    assert (vault / NOTE).read_bytes() == b"a\r\n- [x] b\n"
+
+
+def test_tick_needs_frontmatter_or_a_box(docs, vault):
+    base = write(vault, NOTE, "just text\n")
+    with pytest.raises(ValueError):
+        docs.tick(NOTE, TickBody(done=True, base_version=base))
+    assert (vault / NOTE).read_bytes() == b"just text\n" and not logged(vault)
+
+
+# -- agents
+
+
+@pytest.mark.parametrize("how", ["put", "tick", "move"])
+def test_agent_writes_wait_while_the_user_is_writing(core, docs, vault, clock, how):
+    base = write(vault, NOTE, "- [ ] a\n")
+    os.utime(vault / NOTE, (1_000_000, 1_000_000))  # nobody has touched it lately
+    rel = NOTE
+    if how == "put":
+        put(docs, rel, "- [ ] typed\n", base)
+    elif how == "tick":
+        docs.tick(rel, TickBody(done=True, base_version=base))
+    else:
+        rel = "Notes/renamed.md"
+        docs.move(NOTE, MoveBody(to=rel, base_version=base))
+    before = (vault / rel).read_bytes()
+    clock.now += 4
+    append = DocumentAppend(items=["eggs"], source="otto")
+    assert core.documents.append(rel, append).status == "deferred"
+    assert (vault / rel).read_bytes() == before
+    # The dashboard itself does not wait.
+    current = docs.read(rel)
+    assert put(docs, rel, "- [ ] more\n", current.version).text == "- [ ] more\n"
+    clock.now += 6
+    core.memory.retry_deferred()
+    assert b"eggs" in (vault / rel).read_bytes()
 
 
 # -- list and read

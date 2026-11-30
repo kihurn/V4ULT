@@ -1,3 +1,4 @@
+import asyncio
 import signal
 import socket
 import threading
@@ -136,7 +137,57 @@ def test_put_too_large(env, owner):
     over = "é" * (limit // 2) + "a"  # counted in bytes, not characters
     res = owner.put(url, json={"text": over, "base_version": None})
     assert res.status_code == 413 and not (env.vault / "Notes/big.md").exists()
-    assert owner.put(url, json={"text": "a" * limit, "base_version": None}).status_code == 201
+
+    def body(size):  # a request body of exactly ``size`` bytes
+        frame = '{"text": "%s", "base_version": null}'
+        return (frame % ("a" * (size - len(frame % "")))).encode()
+
+    headers = {"Content-Type": "application/json"}
+    assert owner.put(url, content=body(limit + 1), headers=headers).status_code == 413
+    assert owner.put(url, content=body(limit), headers=headers).status_code == 201
+
+
+def test_put_too_large_without_a_length(env, owner):
+    def chunks():
+        yield b'{"base_version": null, "text": "'
+        yield b"a" * (5 * 1024 * 1024 + 1)
+        yield b'"}'
+
+    headers = {"Content-Type": "application/json"}
+    res = owner.put(f"{DOCS}/Notes/big.md", content=chunks(), headers=headers)
+    assert "content-length" not in res.request.headers
+    assert res.status_code == 413 and not (env.vault / "Notes/big.md").exists()
+
+
+def test_declared_size_is_refused_before_the_body_is_read(env):
+    app = create_dashboard_app(env.core, OWNER, None)
+    scope = {
+        "type": "http",
+        "method": "PUT",
+        "path": f"{DOCS}/Notes/big.md",
+        "raw_path": b"",
+        "query_string": b"",
+        "client": ("127.0.0.1", 5000),
+        "headers": [
+            (b"tailscale-user-login", OWNER.encode()),
+            (b"content-type", b"application/json"),
+            (b"content-length", b"%d" % (5 * 1024 * 1024 + 1)),
+        ],
+    }
+    sent = []
+
+    async def receive():
+        raise AssertionError("the body was read")
+
+    async def send(message):
+        sent.append(message)
+
+    asyncio.run(app(scope, receive, send))
+    assert sent[0]["status"] == 413 and b"note too large" in sent[1]["body"]
+    scope["headers"] = scope["headers"][1:]  # a stranger learns nothing about sizes
+    sent.clear()
+    asyncio.run(app(scope, receive, send))
+    assert sent[0]["status"] == 403
 
 
 def test_refusals_have_fixed_bodies(env, owner):
