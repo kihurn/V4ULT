@@ -38,12 +38,18 @@ _CHECKBOX = re.compile(r"\[([ xX])\](\s+.*|)$")
 _MAX_LISTED = 500
 
 
-def _entry_named(directory: Path, name: str) -> str | None:
-    """An existing entry matching ``name`` in any case: Windows cannot hold two."""
+def _entries_named(directory: Path, name: str) -> list[str]:
+    """Existing entries matching ``name`` in any case: the exact one first, then sorted."""
     if not directory.is_dir():
-        return None
+        return []
     wanted = fold_name(name)
-    return next((p.name for p in sorted(directory.iterdir()) if fold_name(p.name) == wanted), None)
+    found = [p.name for p in directory.iterdir() if fold_name(p.name) == wanted]
+    return sorted(found, key=lambda entry: (entry != name, entry))
+
+
+def _entry_named(directory: Path, name: str) -> str | None:
+    """The entry ``name`` stands for. Windows cannot hold two cases of one name; Linux can."""
+    return next(iter(_entries_named(directory, name)), None)
 
 
 def _checkboxes(lines: list[str]) -> list[tuple[int, str, bool, str]]:
@@ -156,7 +162,9 @@ class DocumentWriter:
     # -- how an operation runs
 
     def _change(self, op: DocumentOp) -> WriteResult:
-        rel = self._as_on_disk(_relative(op.path))  # the note ``read`` would show
+        asked = _relative(op.path)
+        self._check_writable(asked)  # first: a protected name is refused, twins or not
+        rel = self._as_on_disk(asked, unique=True)
         self._check_writable(rel)
         op = op.model_copy(update={"path": rel})
         with self._queue.lock:
@@ -193,7 +201,11 @@ class DocumentWriter:
         if op.action in ("append", "check"):
             # A queued create may have made the note, in another case, since the request.
             # Not for a delete: it takes only the very file that was asked for.
-            op = op.model_copy(update={"path": self._as_on_disk(op.path)})
+            try:
+                rel = self._as_on_disk(op.path, unique=True)
+            except FileExistsError:
+                raise Skip("name matches more than one note") from None
+            op = op.model_copy(update={"path": rel})
         self._check_writable(op.path)  # again: the queue file and the vault may have changed
         path = self._vault / op.path
         if op.action == "delete":
@@ -327,13 +339,20 @@ class DocumentWriter:
             real.append(_entry_named(self._vault.joinpath(*real), name) or name)
         return "/".join(real)
 
-    def _as_on_disk(self, rel: str) -> str:
-        """``rel`` if it is a file, else with each part matched in any case, as ``create`` does."""
+    def _as_on_disk(self, rel: str, *, unique: bool = False) -> str:
+        """``rel`` if it is a file, else with each part matched in any case, as ``create`` does.
+
+        With ``unique``, ``FileExistsError`` where a part matches several entries and none
+        exactly: a change must not pick one.
+        """
         if (self._vault / rel).is_file():
             return rel
         real: list[str] = []
         for part in rel.split("/"):
-            real.append(_entry_named(self._vault.joinpath(*real), part) or part)
+            found = _entries_named(self._vault.joinpath(*real), part)
+            if unique and len(found) > 1 and found[0] != part:
+                raise FileExistsError(f"name matches more than one note: {rel}")
+            real.append(found[0] if found else part)
         return "/".join(real)
 
     def _check_writable(self, rel: str) -> None:

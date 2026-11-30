@@ -851,3 +851,90 @@ def test_hidden_folder_in_another_case_stays_refused(env, action, asked):
     with pytest.raises(PermissionError):
         _ACTIONS[action](env, asked)
     assert [note.read_text(encoding="utf-8") for note in notes] == [_NOTE, _NOTE]
+
+
+# ---------------------------------------------------------------- names differing only in case
+
+
+def twins(env, *notes):
+    """Put each note; skip where the file system cannot hold two cases of a name."""
+    paths = [put(env, rel, _NOTE) for rel in notes]
+    real = [p.relative_to(env.vault).as_posix() for p in env.vault.rglob("*.md")]
+    if not set(notes) <= set(real):
+        pytest.skip("this file system folds case")
+    return paths
+
+
+def untouched(env, paths):
+    assert [p.read_text(encoding="utf-8") for p in paths] == [_NOTE] * len(paths)
+    assert not (env.vault / ".trash").exists() and not env.queue_file.exists()
+    assert changelog(env) == []
+
+
+@pytest.mark.parametrize("folder", ["Tasks", "tasks"])
+def test_each_twin_folder_is_reached_by_its_own_name(env, folder):
+    twins(env, "Tasks/a.md", "tasks/a.md", "Tasks/up.md", "tasks/low.md")
+    own = "up" if folder == "Tasks" else "low"
+    # A file name in another case still stays inside the folder that was named.
+    assert env.docs.read(f"{folder}/{own.upper()}.md").path == f"{folder}/{own}.md"
+    assert append(env, f"{folder}/{own.upper()}.md", items=["eggs"]).status == "applied"
+    assert "eggs" in read(env, f"{folder}/{own}.md")
+    result = create(env, "new", folder)
+    assert (result.path, result.status) == (f"{folder}/new.md", "applied")
+
+
+def test_a_third_spelling_of_a_twin_folder_creates_in_one_of_them(env):
+    twins(env, "Tasks/a.md", "tasks/b.md")
+    assert create(env, "new", "TASKS").path == "Tasks/new.md"
+    assert not (env.vault / "TASKS").exists()
+
+
+@pytest.mark.parametrize("action", _ACTIONS)
+@pytest.mark.parametrize(
+    ("notes", "asked"),
+    [
+        (("Notes/Mom.md", "Notes/mom.md"), "Notes/MOM.md"),
+        (("Notes/Mom.md", "Notes/mom.md"), "notes/MOM.md"),
+        (("Notes/x.md", "notes/x.md"), "NOTES/x.md"),
+        # Only one folder holds the file: which folder was meant is still a guess.
+        (("Notes/x.md", "notes/y.md"), "NOTES/y.md"),
+    ],
+)
+def test_a_name_matching_two_entries_is_refused(env, action, notes, asked):
+    paths = twins(env, *notes)
+    with pytest.raises(FileExistsError):
+        _ACTIONS[action](env, asked)
+    untouched(env, paths)
+
+
+@pytest.mark.parametrize("action", _ACTIONS)
+@pytest.mark.parametrize("own", ["Notes/Mom.md", "Notes/mom.md"])
+def test_an_exact_name_acts_on_that_twin_only(env, action, own):
+    paths = twins(env, "Notes/Mom.md", "Notes/mom.md")
+    assert _ACTIONS[action](env, own).path == own
+    other = next(p for p in paths if p.name != own.split("/")[1])
+    assert done_to(env, action, env.vault / own)
+    assert other.read_text(encoding="utf-8") == _NOTE
+
+
+@pytest.mark.parametrize("action", _ACTIONS)
+def test_twin_assistant_folders_stay_refused(env, action):
+    paths = twins(env, "Assistant/x.md", "assistant/x.md")
+    for asked in ("Assistant/x.md", "assistant/x.md", "ASSISTANT/x.md"):
+        with pytest.raises(PermissionError):
+            _ACTIONS[action](env, asked)
+    assert [p.read_text(encoding="utf-8") for p in paths] == [_NOTE] * 2
+
+
+@pytest.mark.parametrize("action", ["append", "check"])
+def test_a_queued_change_is_dropped_if_its_name_has_become_ambiguous(env, caplog, action):
+    put(env, "Notes/other.md", "x\n")
+    with pytest.MonkeyPatch.context() as blocked:
+        blocked.setattr(vaultio, "atomic_write", lambda *args, **kwargs: False)
+        assert create(env, "mom", "Notes", body="- [ ] milk").status == "deferred"
+        assert _ACTIONS[action](env, "Notes/MOM.md").status == "deferred"
+    paths = twins(env, "Notes/Mom.md", "Notes/mom.md")
+    env.now[0] += 10
+    assert env.memory.retry_deferred() == 0
+    assert queued(env) == [] and "name matches more than one note" in caplog.text
+    assert [p.read_text(encoding="utf-8") for p in paths] == [_NOTE] * 2

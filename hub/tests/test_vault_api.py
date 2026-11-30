@@ -503,3 +503,16 @@ def test_bad_body_source_400(env, client, bad):
         assert res.status_code == 400 and MARKER not in res.text
     assert (env.vault / GROCERIES).read_bytes() == before
     assert not (env.vault / "Lists/Other.md").exists()
+
+
+def test_a_name_matching_two_notes_is_409_and_changes_neither(env, client):
+    folder = env.vault / "Notes"
+    folder.mkdir(exist_ok=True)
+    for name in ("Mom.md", "mom.md"):
+        (folder / name).write_text("- [ ] x\n", encoding="utf-8")
+    if len(list(folder.iterdir())) < 2:
+        pytest.skip("this file system folds case")
+    env.settle()
+    statuses = [r.status_code for r in path_calls(client, "Notes/MOM.md")]
+    assert statuses == [200, 409, 409, 409]  # reading still shows one of them
+    assert [p.read_text(encoding="utf-8") for p in folder.iterdir()] == ["- [ ] x\n"] * 2
