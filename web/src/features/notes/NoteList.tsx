@@ -1,6 +1,8 @@
-import { Plus } from 'lucide-react'
+import { ChevronLeft, SquarePen } from 'lucide-react'
+import { useMemo } from 'react'
 import type { LocalDoc } from '../../sync/db'
 import { displayTitle, folderLabel, folderOf, preview } from './notes'
+import { plain } from '../search/searchLocal'
 
 export function NoteList({
   docs,
@@ -8,23 +10,37 @@ export function NoteList({
   open,
   onOpen,
   onNew,
+  onBack,
 }: {
   docs: LocalDoc[]
   folder: string
   open: string | null
   onOpen: (path: string) => void
   onNew: () => void
+  /** Phone only: back to the folders. */
+  onBack?: () => void
 }) {
-  const list = docs.filter((d) => folderOf(d.path) === folder).sort((a, b) => b.modified - a.modified)
+  const list = useMemo(
+    () => docs.filter((d) => folderOf(d.path) === folder).sort((a, b) => b.modified - a.modified),
+    [docs, folder],
+  )
   return (
     <section className="note-list-pane">
-      <header className="pane-head">
-        <h2>{folderLabel(folder)}</h2>
+      <header className="pane-bar">
+        {onBack ? (
+          <button type="button" className="back" onClick={onBack}>
+            <ChevronLeft size={24} aria-hidden="true" />
+            Folders
+          </button>
+        ) : (
+          <span />
+        )}
         <button type="button" className="icon-button" aria-label="New note" onClick={onNew}>
-          <Plus size={20} />
+          <SquarePen size={19} aria-hidden="true" />
         </button>
       </header>
-      <ul aria-label="Notes" className="rows">
+      <h2 className="pane-title">{folderLabel(folder)}</h2>
+      <ul aria-label="Notes" className="rows glass card">
         {list.map((doc) => (
           <li key={doc.path}>
             <button
@@ -33,16 +49,16 @@ export function NoteList({
               onClick={() => onOpen(doc.path)}
             >
               <span className="row-main">
-                <strong>
-                  {displayTitle(doc)}
-                  {doc.draft && <span className="muted"> (not synced yet)</span>}
-                </strong>
-                <span className="muted preview">{preview(doc)}</span>
+                <span className="row-title">{displayTitle(doc)}</span>
+                <span className="row-meta">
+                  {doc.draft && <span className="chip">not synced yet</span>}
+                  <span className="preview">{plain(preview(doc))}</span>
+                </span>
               </span>
             </button>
           </li>
         ))}
-        {!list.length && <li className="muted empty">No notes here yet.</li>}
+        {!list.length && <li className="empty">No notes here yet. Tap the pen to write one.</li>}
       </ul>
     </section>
   )

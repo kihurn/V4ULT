@@ -1,4 +1,4 @@
-import { FileText } from 'lucide-react'
+import { ChevronRight, FileText } from 'lucide-react'
 import { DotText } from '../../components/DotText'
 import type { LocalDoc, Store } from '../../sync/db'
 import { NoteView } from '../notes/NoteView'
@@ -36,19 +36,25 @@ export function Assistant({
   const list = docs.filter((d) => isAssistant(d.path)).sort((a, b) => a.path.localeCompare(b.path))
   return (
     <div className="screen">
-      <h1 className="screen-title">
-        <DotText text="Assistant" />
-      </h1>
-      <ul className="rows glass widget" aria-label="Assistant files">
+      <header className="screen-head">
+        <h1 className="screen-title">
+          <DotText text="Assistant" />
+        </h1>
+        <p className="screen-sub">What the agents remember. Read only.</p>
+      </header>
+      <ul className="rows glass card" aria-label="Assistant files">
         {list.map((d) => (
-          <li key={d.path}>
+          <li key={d.path} className="with-lead">
             <button type="button" className="row" onClick={() => setOpen(d.path)}>
-              <FileText size={18} aria-hidden="true" />
-              <span className="row-main">{d.path.replace(/^Assistant\//, '').replace(/\.md$/i, '')}</span>
+              <span className="row-lead">
+                <FileText size={19} strokeWidth={1.75} aria-hidden="true" />
+              </span>
+              <span className="row-main row-title">{d.path.replace(/^Assistant\//, '').replace(/\.md$/i, '')}</span>
+              <ChevronRight size={18} className="row-end" aria-hidden="true" />
             </button>
           </li>
         ))}
-        {!list.length && <li className="muted empty">Nothing here yet.</li>}
+        {!list.length && <li className="empty">Nothing here yet.</li>}
       </ul>
     </div>
   )

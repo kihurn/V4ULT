@@ -1,4 +1,4 @@
-import { Search } from 'lucide-react'
+import { Search, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import * as api from '../../lib/api'
 import type { LocalDoc } from '../../sync/db'
@@ -16,16 +16,24 @@ type Result = { path: string; title: string; snippet: string }
 /** The search field. Results are shown by `SearchResults` so the screen below can be replaced. */
 export function SearchBox({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   return (
-    <label className="search glass">
-      <Search size={18} aria-hidden="true" />
+    <div className="search" role="search">
+      <Search size={17} aria-hidden="true" />
       <input
         type="search"
         aria-label="Search"
-        placeholder="Search"
+        placeholder="Search notes and reminders"
+        enterKeyHint="search"
+        autoComplete="off"
         value={value}
         onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => e.key === 'Escape' && onChange('')}
       />
-    </label>
+      {value && (
+        <button type="button" className="search-clear" aria-label="Clear search" onClick={() => onChange('')}>
+          <X size={16} aria-hidden="true" />
+        </button>
+      )}
+    </div>
   )
 }
 
@@ -74,28 +82,34 @@ export function SearchResults({
   const shown = found?.query === q ? found : null
   return (
     <section className="screen" aria-label="Search results">
-      {shown?.offline && <p className="muted">offline, keyword matches only</p>}
-      {shown?.error && (
-        <p className="error-line" role="alert">
-          {shown.error}
-        </p>
-      )}
-      <ul className="rows glass widget">
-        {shown?.hits.map((hit) => (
-          <li key={hit.path}>
-            <button type="button" className="row note-row" onClick={() => onOpen(hit.path)}>
-              <span className="row-main">
-                <strong>{hit.title}</strong>
-                <span className="muted preview">
-                  {folderLabel(folderOf(hit.path))} · {hit.snippet}
+      <div className="group">
+        <h2 className="group-label">
+          {shown?.offline ? 'Offline, keyword matches only' : 'Results'}
+          {shown && !shown.error && <span className="count">{shown.hits.length}</span>}
+        </h2>
+        {shown?.error && (
+          <p className="error-line" role="alert">
+            {shown.error}
+          </p>
+        )}
+        <ul className="rows glass card">
+          {shown?.hits.map((hit) => (
+            <li key={hit.path}>
+              <button type="button" className="row note-row" onClick={() => onOpen(hit.path)}>
+                <span className="row-main">
+                  <span className="row-title">{hit.title}</span>
+                  <span className="row-meta">
+                    <span className="row-time">{folderLabel(folderOf(hit.path))}</span>
+                    <span className="preview">{hit.snippet}</span>
+                  </span>
                 </span>
-              </span>
-            </button>
-          </li>
-        ))}
-        {shown && !shown.error && !shown.hits.length && <li className="muted empty">No matches.</li>}
-        {!shown && <li className="muted empty">Searching…</li>}
-      </ul>
+              </button>
+            </li>
+          ))}
+          {shown && !shown.error && !shown.hits.length && <li className="empty">No matches for “{q}”.</li>}
+          {!shown && <li className="empty">Searching…</li>}
+        </ul>
+      </div>
     </section>
   )
 }

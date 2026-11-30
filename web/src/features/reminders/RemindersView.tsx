@@ -1,22 +1,25 @@
-import { Check } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { Check, ChevronRight, Plus } from 'lucide-react'
+import { useMemo, useState, type FormEvent } from 'react'
 import { DotText } from '../../components/DotText'
+import { whenLabel } from '../../lib/when'
 import type { LocalDoc, Store } from '../../sync/db'
 import { nameFromFirstLine } from '../../sync/names'
 import { groupReminders, reminderText, useToday, type Reminder } from './reminders'
 
 export function ReminderRow({
   item,
+  today,
   onTick,
   onOpen,
 }: {
   item: Reminder
+  today: string
   onTick: (item: Reminder) => void
   onOpen: (path: string) => void
 }) {
-  const when = item.remind ? item.remind.replace('T', ' ') : item.due
+  const when = whenLabel(item.due, item.remind, today)
   return (
-    <li className="row reminder">
+    <li className="reminder">
       <button
         type="button"
         className={`tick ${item.done ? 'on' : ''}`}
@@ -25,13 +28,16 @@ export function ReminderRow({
         aria-label={`${item.done ? 'Untick' : 'Tick'} ${item.title}`}
         onClick={() => onTick(item)}
       >
-        {item.done && <Check size={16} aria-hidden="true" />}
+        {item.done && <Check size={14} strokeWidth={3} aria-hidden="true" />}
       </button>
-      <button type="button" className="row-main reminder-open" onClick={() => onOpen(item.path)}>
-        <span className={item.done ? 'struck' : ''}>{item.title}</span>
-        <span className="muted">
-          {[when, item.label].filter(Boolean).join(' · ')}
-        </span>
+      <button type="button" className="reminder-open" onClick={() => onOpen(item.path)}>
+        <span className={`row-title ${item.done ? 'struck' : ''}`}>{item.title}</span>
+        {(when.text || item.label) && (
+          <span className="row-meta">
+            {when.text && <span className={when.overdue && !item.done ? 'when-overdue' : ''}>{when.text}</span>}
+            {item.label && <span className="chip">{item.label.replace(/_/g, ' ')}</span>}
+          </span>
+        )}
       </button>
     </li>
   )
@@ -57,7 +63,8 @@ export function Reminders({
   onOpen: (path: string) => void
   onChanged: () => void
 }) {
-  const groups = groupReminders(docs, useToday())
+  const today = useToday()
+  const groups = useMemo(() => groupReminders(docs, today), [docs, today])
   const [text, setText] = useState('')
   const [date, setDate] = useState('')
   const [time, setTime] = useState('')
@@ -80,45 +87,65 @@ export function Reminders({
 
   return (
     <div className="screen">
-      <h1 className="screen-title">
-        <DotText text="Reminders" />
-      </h1>
+      <header className="screen-head">
+        <h1 className="screen-title">
+          <DotText text="Reminders" />
+        </h1>
+      </header>
       <form className="glass quick-add" onSubmit={add}>
-        <label className="field grow">
-          New reminder
-          <input value={text} onChange={(e) => setText(e.target.value)} placeholder="What needs doing?" />
-        </label>
-        <label className="field">
-          Date
-          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-        </label>
-        <label className="field">
-          Time
-          <input type="time" value={time} disabled={!date} onChange={(e) => setTime(e.target.value)} />
-        </label>
-        <button type="submit" className="primary">
-          Add
-        </button>
+        <div className="quick-line">
+          <input
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder="New reminder"
+            aria-label="New reminder"
+            enterKeyHint="done"
+          />
+          <button type="submit" className="add" aria-label="Add reminder" disabled={!text.trim()}>
+            <Plus size={20} strokeWidth={2.25} aria-hidden="true" />
+          </button>
+        </div>
+        <div className="quick-when">
+          <label className="when">
+            Date
+            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          </label>
+          {date && (
+            <label className="when">
+              Time
+              <input type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+            </label>
+          )}
+        </div>
       </form>
       {error && <p className="error-line">{error}</p>}
       {SECTIONS.map(([key, label]) =>
         groups[key].length ? (
-          <section key={key} className="glass widget" aria-label={label}>
-            <h2 className="eyebrow">{label.toUpperCase()}</h2>
-            <ul className="rows">
+          <section key={key} className="group" aria-label={label}>
+            <h2 className={`group-label ${key === 'overdue' ? 'danger' : ''}`}>
+              {label}
+              <span className="count">{groups[key].length}</span>
+            </h2>
+            <ul className="rows glass card">
               {groups[key].map((item) => (
-                <ReminderRow key={item.path} item={item} onTick={onTick} onOpen={onOpen} />
+                <ReminderRow key={item.path} item={item} today={today} onTick={onTick} onOpen={onOpen} />
               ))}
             </ul>
           </section>
         ) : null,
       )}
+      {!SECTIONS.some(([key]) => groups[key].length) && <p className="glass empty">Nothing to do. Add one above.</p>}
       {groups.done.length > 0 && (
-        <details className="glass widget">
-          <summary className="eyebrow">DONE ({groups.done.length})</summary>
-          <ul className="rows">
+        <details className="group">
+          <summary className="group-label">
+            <span>
+              <ChevronRight size={14} aria-hidden="true" /> Done
+            </span>
+            <span className="count">{groups.done.length}</span>
+          </summary>
+          <ul className="rows glass card">
             {groups.done.map((item) => (
-              <ReminderRow key={item.path} item={item} onTick={onTick} onOpen={onOpen} />
+              <ReminderRow key={item.path} item={item} today={today} onTick={onTick} onOpen={onOpen} />
             ))}
           </ul>
         </details>

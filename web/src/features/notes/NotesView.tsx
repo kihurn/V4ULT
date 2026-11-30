@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useState, useSyncExternalStore } from 'react'
 import { DotText } from '../../components/DotText'
 import type { LocalDoc, Store } from '../../sync/db'
 import { nameFromFirstLine } from '../../sync/names'
@@ -56,32 +56,36 @@ export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLin
       open={open}
       onOpen={setOpen}
       onNew={async () => setOpen(await createNote(store, shown))}
+      onBack={wide ? undefined : () => setFolder(null)}
     />
   )
   const folders = <Folders docs={docs} current={shown} onPick={(f) => (setFolder(f), setOpen(null))} />
 
+  // Phone screens push forward and pop back; the first render and wide layouts do not move.
+  const depth = note ? 2 : list ? 1 : 0
+  const [moved, setMoved] = useState({ depth, dir: 'none' })
+  if (moved.depth !== depth) setMoved({ depth, dir: depth > moved.depth ? 'forward' : 'back' })
+  const dir = moved.depth === depth ? moved.dir : depth > moved.depth ? 'forward' : 'back'
+
   // One tree for both layouts: crossing 768px must not remount the open note, as that closes it.
   // Narrow, only one column shows at a time.
   return (
-    <div className={`notes ${wide ? 'three' : ''}`}>
+    <div className={`notes ${wide ? 'three' : ''}`} data-dir={dir}>
       <div className="col col-folders" hidden={!wide && (!!note || !!list)}>
         {!wide && (
-          <h1 className="screen-title">
-            <DotText text="Notes" />
-          </h1>
+          <header className="screen-head">
+            <h1 className="screen-title">
+              <DotText text="Notes" />
+            </h1>
+          </header>
         )}
         {folders}
       </div>
       <div className="col col-list" hidden={!wide && (!!note || !list)}>
-        {!wide && (
-          <button type="button" className="ghost back" onClick={() => setFolder(null)}>
-            ‹ Folders
-          </button>
-        )}
         {list}
       </div>
       <div className={`col col-note ${wide ? 'glass' : ''}`} hidden={!wide && !note}>
-        {note ?? <p className="muted empty">Pick a note.</p>}
+        {note ?? <p className="empty">Pick a note, or start one with the pen.</p>}
       </div>
     </div>
   )
