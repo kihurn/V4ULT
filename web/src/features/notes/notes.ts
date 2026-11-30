@@ -68,6 +68,9 @@ export const folderOf = (path: string) => path.split('/').slice(0, -1).join('/')
 export const isAssistant = (path: string) => path.startsWith('Assistant/')
 export const folderLabel = (folder: string) => folder || 'Unfiled'
 
+/** A draft with nothing typed. Closing it drops it (`finalizeNote`), so lists show it only while it is open. */
+export const blankDraft = (doc: { text: string; draft?: boolean }) => !!doc.draft && !lines(doc.text).length
+
 /** A draft shows its first line while it is being written. */
 export function displayTitle(doc: { path: string; text: string; draft?: boolean }): string {
   return (doc.draft ? lines(doc.text)[0] || 'Untitled' : '') || stem(doc.path)

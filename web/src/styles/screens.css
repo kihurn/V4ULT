@@ -63,8 +63,8 @@
 .three{flex-direction:row;align-items:flex-start;gap:16px}
 .col{min-width:0}
 .notes:not(.three) .col:not([hidden]){display:flex;flex-direction:column;gap:14px}
-.notes[data-dir=forward]:not(.three) .col:not([hidden]){animation:push-in 220ms var(--ease-out)}
-.notes[data-dir=back]:not(.three) .col:not([hidden]){animation:pop-back 200ms var(--ease-out)}
+.notes[data-dir=forward]:not(.three):not(.stack) .col:not([hidden]){animation:push-in 220ms var(--ease-out)}
+.notes[data-dir=back]:not(.three):not(.stack) .col:not([hidden]){animation:pop-back 200ms var(--ease-out)}
 @keyframes push-in{from{opacity:0;transform:translateX(24px)}}
 @keyframes pop-back{from{opacity:0;transform:translateX(-16px)}}
 .three .col{overflow-y:auto;max-height:calc(100svh - 160px - var(--safe-top));overscroll-behavior:contain;display:flex;flex-direction:column;gap:14px}
@@ -73,12 +73,12 @@
 .col-note>.empty{margin:auto;text-align:center}
 .three .pane-title{font-size:22px}
 .note-view{display:flex;flex-direction:column;gap:4px;min-height:100%}
-.note-bar{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:8px;min-height:52px;position:sticky;top:0;z-index:4;background:linear-gradient(var(--ink) 78%,#16171900);margin:0 -4px;padding:calc(var(--safe-top) + 4px) 4px 8px}
+.note-bar{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:52px;position:sticky;top:0;z-index:4;background:linear-gradient(var(--ink) 78%,#16171900);margin:0 -4px;padding:calc(var(--safe-top) + 4px) 4px 8px}
 .three .note-bar{position:static;background:none;margin:0;padding-top:4px}
 .note-title{font-size:15px;font-weight:600;color:var(--text-unit);text-align:center;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .note-bar-end{display:flex;justify-content:flex-end;min-width:44px}
 .note-body{max-width:68ch;width:100%;margin:0 auto;padding:0 4px}
-.note-body .cm-editor{min-height:60svh}
+.note-body .cm-content{min-height:60svh}
 .three .note-body{margin:0}
 
 .menu-wrap{position:relative}
@@ -123,8 +123,8 @@ details.group[open]>summary svg{transform:rotate(90deg)}
 .field input{margin:0;background:#ffffff10;border:0;border-radius:12px;padding:0 12px;color:var(--text);font-size:16px}
 
 /* Formatting bar: rides on the keyboard, moved by a transform only. */
-.format-bar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;align-items:center;gap:6px;padding:6px calc(10px + var(--safe-right)) 6px calc(10px + var(--safe-left));border-radius:0;will-change:transform;animation:fade-in 140ms ease}
-.format-bar button{width:46px;height:40px;min-height:40px;border-radius:11px;background:none;display:inline-flex;align-items:center;justify-content:center;color:var(--text);transition:transform 120ms var(--ease-out),background-color 120ms ease}
+.format-bar{position:fixed;left:0;right:0;bottom:0;z-index:20;height:44px;display:flex;align-items:center;gap:4px;padding:0 calc(8px + var(--safe-right)) 0 calc(8px + var(--safe-left));background:#242528;box-shadow:inset 0 1px 0 var(--hairline);will-change:transform}
+.format-bar button{width:44px;height:36px;min-height:36px;border-radius:11px;background:none;display:inline-flex;align-items:center;justify-content:center;color:var(--text);transition:transform 120ms var(--ease-out),background-color 120ms ease}
 .format-bar button:active{transform:scale(.9);background:#ffffff14}
 .format-bar .spacer{flex:1}
 
@@ -142,8 +142,46 @@ details.group[open]>summary svg{transform:rotate(90deg)}
 }
 .menu-scrim{position:fixed;inset:0;z-index:9}
 /* Without a keyboard on screen the bar sits on the home indicator, clear of it. */
-.format-bar:not(.docked){padding-bottom:calc(6px + var(--safe-bottom))}
 @media(max-width:767px){.note-body{padding-bottom:72px}}
 /* A pushed screen starts 24px to the right: it must not widen the page, or iOS zooms and pans sideways. */
 .app-main{overflow-x:clip}
 .disclosure{display:inline-flex;align-items:center;gap:4px}
+
+/* Phone, note open: the note lies over the list, which waits underneath where it was (iOS push). */
+.notes.stack:not(.three) .col-list{position:fixed;z-index:0;top:var(--under-top);left:0;right:0;padding:0 calc(16px + var(--safe-right)) 0 calc(16px + var(--safe-left));transform:translateX(-25%);pointer-events:none}
+.push-scrim{position:fixed;inset:0;z-index:1;background:#000;opacity:.35;pointer-events:none}
+/* Full bleed, and the stack clips its own overflow: the page must not widen while the note slides. */
+.app.note-open .app-main{overflow-x:visible}
+.notes.stack:not(.three){margin:0 calc(-16px - var(--safe-right)) 0 calc(-16px - var(--safe-left));overflow-x:clip}
+.notes.stack:not(.three) .col-note{position:relative;z-index:2;padding:0 calc(16px + var(--safe-right)) 0 calc(16px + var(--safe-left));min-height:100svh;background:var(--ink);box-shadow:-12px 0 32px -8px #0009}
+.notes.stack[data-dir=push] .col-note{animation:note-in 320ms var(--ease-drawer)}
+.notes.stack[data-dir=push] .col-list{animation:under-out 320ms var(--ease-drawer)}
+.notes.stack[data-dir=push] .push-scrim{animation:fade-in 320ms var(--ease-drawer)}
+.notes.stack.leaving .col-note{animation:note-out 260ms var(--ease-drawer) forwards}
+.notes.stack.leaving .col-list{animation:under-in 260ms var(--ease-drawer) forwards}
+.notes.stack.leaving .push-scrim{animation:fade-out 260ms var(--ease-drawer) forwards}
+.notes.leaving .col-note{pointer-events:none}
+@keyframes note-in{from{transform:translateX(100%)}}
+@keyframes note-out{to{transform:translateX(100%)}}
+@keyframes under-out{from{transform:none}}
+@keyframes under-in{to{transform:none}}
+@keyframes fade-out{to{opacity:0}}
+.edge-swipe{position:fixed;z-index:6;left:0;top:0;bottom:0;width:calc(18px + var(--safe-left));touch-action:none}
+
+/* Phone note list: a bar that picks up the title as the large one scrolls under it, and a compose button. */
+@media(max-width:767px){
+.app:has(.note-list-pane.phone) .app-top{position:relative}
+.note-list-pane.phone .pane-bar{position:sticky;top:0;z-index:4;margin:0 -16px;padding:calc(var(--safe-top) + 2px) 16px 6px;background:linear-gradient(var(--ink) 80%,#16171900)}
+.notes.stack .note-list-pane.phone .pane-bar{position:static}
+}
+.pane-bar-title{flex:1;text-align:center;font-size:16px;font-weight:600;opacity:0;transform:translateY(4px);transition:opacity 150ms ease,transform 150ms var(--ease-out);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pane-bar.collapsed .pane-bar-title{opacity:1;transform:none}
+.three .pane-bar-title{display:none}
+.compose{position:fixed;z-index:9;right:calc(20px + var(--safe-right));bottom:calc(10px + max(var(--safe-bottom),6px) + 76px);width:56px;height:56px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:var(--text);transition:transform 140ms var(--ease-out)}
+.compose:active{transform:scale(.92)}
+.notes.stack .compose{display:none}
+
+/* Swipe a note row left for Delete. */
+.rows>li.swipe{overflow:hidden;border-radius:var(--radius-row);touch-action:pan-y}
+.swipe-face{position:relative;background:var(--card);border-radius:var(--radius-row)}
+.swipe-delete{position:absolute;top:0;right:0;bottom:0;width:88px;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;background:#c8433a;color:#fff;font-size:12px;font-weight:600;border-radius:0 var(--radius-row) var(--radius-row) 0}

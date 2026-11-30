@@ -11,6 +11,8 @@ type Props = {
   doc: LocalDoc
   store: Store
   onBack: () => void
+  /** What back returns to, shown beside the chevron. */
+  backLabel: string
   onOpenLink: (target: string) => void
   /** The note got a new path (renamed from the menu). */
   onMoved: (path: string) => void
@@ -18,7 +20,7 @@ type Props = {
 }
 
 /** One open note. Mount it with `key={path}`: a closed note is named or dropped in the cleanup below. */
-export function NoteView({ doc, store, onBack, onOpenLink, onMoved, onChanged }: Props) {
+export function NoteView({ doc, store, onBack, backLabel, onOpenLink, onMoved, onChanged }: Props) {
   const { path } = doc
   const [menu, setMenu] = useState(false)
   const [dialog, setDialog] = useState<'rename' | 'delete' | null>(null)
@@ -46,10 +48,10 @@ export function NoteView({ doc, store, onBack, onOpenLink, onMoved, onChanged }:
   return (
     <section className="note-view">
       <header className="note-bar">
-        <button type="button" className="icon-button" aria-label="Back" onClick={onBack}>
-          <ChevronLeft size={22} aria-hidden="true" />
+        <button type="button" className="back" aria-label={`Back to ${backLabel}`} onClick={onBack}>
+          <ChevronLeft size={26} aria-hidden="true" />
+          {backLabel}
         </button>
-        <h2 className="note-title">{title}</h2>
         <div className="note-bar-end">
           {!doc.read_only && (
             <div className="menu-wrap">

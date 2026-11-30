@@ -27,6 +27,7 @@ export function Assistant({
           doc={{ ...doc, read_only: true }}
           store={store}
           onBack={() => setOpen(null)}
+          backLabel="Assistant"
           onOpenLink={onOpenLink}
           onMoved={setOpen}
           onChanged={() => {}}

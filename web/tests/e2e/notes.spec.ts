@@ -37,6 +37,34 @@ test('a note made by typing is listed under its first line', async ({ page, requ
   expect(await vaultText(request, 'Notes/Typed title.md')).toBe('Typed title\nsecond line')
 })
 
+test('a new note left empty leaves no row behind, not even for a frame', async ({ page, request }) => {
+  await page.goto('/')
+  await openFolder(page)
+  await page.getByRole('button', { name: 'New note' }).click()
+  await expect(page.locator('.cm-content')).toBeVisible()
+  // From the tap on Back, note what the list says after every DOM change.
+  await page.evaluate(() => {
+    const w = window as unknown as { seen: string[] }
+    w.seen = []
+    document.addEventListener(
+      'click',
+      () =>
+        new MutationObserver(() => w.seen.push(document.querySelector('ul[aria-label="Notes"]')?.textContent ?? '')).observe(
+          document.body,
+          { subtree: true, childList: true, characterData: true, attributes: true },
+        ),
+      { capture: true, once: true },
+    )
+  })
+  await page.getByRole('button', { name: 'Back' }).click()
+  await expect(page.getByRole('list', { name: 'Notes' })).toBeVisible()
+  await page.waitForTimeout(1500)
+  const seen = await page.evaluate(() => (window as unknown as { seen: string[] }).seen)
+  expect(seen.length).toBeGreaterThan(0)
+  for (const text of seen) expect(text).not.toMatch(/New Note|Untitled/)
+  expect(await paths(request)).not.toContain('Notes/Untitled.md')
+})
+
 test('ticking a reminder writes status done and the box', async ({ page, request }) => {
   const put = await request.put('/app/v1/documents/Tasks/Buy milk.md', {
     data: { text: '---\ntype: task\nstatus: todo\ndue: 2020-01-01\n---\n- [ ] Buy milk\n', base_version: null },

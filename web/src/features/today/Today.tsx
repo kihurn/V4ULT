@@ -3,7 +3,7 @@ import { useMemo } from 'react'
 import { DotText } from '../../components/DotText'
 import type { LocalDoc } from '../../sync/db'
 import type { SyncStatus } from '../../sync/useSync'
-import { displayTitle, isAssistant, preview } from '../notes/notes'
+import { blankDraft, displayTitle, isAssistant, preview } from '../notes/notes'
 import { ReminderRow } from '../reminders/RemindersView'
 import { groupReminders, stem, useToday, type Reminder } from '../reminders/reminders'
 import { plain } from '../search/searchLocal'
@@ -36,7 +36,7 @@ export function Today({ docs, sync, onTick, onOpen }: Props) {
   const recent = useMemo(
     () =>
       docs
-        .filter((d) => !isAssistant(d.path))
+        .filter((d) => !isAssistant(d.path) && !blankDraft(d))
         .sort((a, b) => b.modified - a.modified)
         .slice(0, 5),
     [docs],
