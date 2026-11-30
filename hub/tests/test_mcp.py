@@ -10,9 +10,10 @@ import httpx2
 import pytest
 import uvicorn
 from mcp import Client
+from mcp.client._probe import _parse_supported
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp_types.version import HANDSHAKE_PROTOCOL_VERSIONS, MODERN_PROTOCOL_VERSIONS
+from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from starlette.testclient import TestClient
 
 from v4ult_hub import server
@@ -396,7 +397,9 @@ def test_mcp_unknown_protocol_version_is_not_echoed(env, caplog):
     assert res.status_code == 400
     error = res.json()["error"]
     assert error["message"] == "Unsupported protocol version"
-    assert error["data"] == {"supported": list(MODERN_PROTOCOL_VERSIONS)}
+    assert error["data"] == {"supported": list(MODERN_PROTOCOL_VERSIONS), "requested": ""}
+    # The SDK client can now read it.
+    assert _parse_supported(error["data"]) == list(MODERN_PROTOCOL_VERSIONS)
     assert MARK not in res.text and MARK not in caplog.text
 
 
@@ -483,10 +486,10 @@ def test_error_data_keeps_only_the_servers_versions(data, kept):
     error = {"code": -32022, "message": "Unsupported protocol version", "data": data}
     body = _scrubbed(json.dumps({"jsonrpc": "2.0", "id": 1, "error": error}).encode())
     assert MARK.encode() not in body
-    assert json.loads(body)["error"].get("data") == (kept and {"supported": kept})
+    assert json.loads(body)["error"].get("data") == (kept and {"supported": kept, "requested": ""})
 
 
-def test_sdk_client_falls_back_to_the_older_protocol(env, monkeypatch):
+def test_sdk_client_retries_with_a_version_the_hub_has(env, monkeypatch):
     # A client newer than the hub: its first probe names a version the hub does not have.
     monkeypatch.setattr("mcp.client._probe.LATEST_MODERN_VERSION", "2099-01-01")
     port = free_port()
@@ -516,4 +519,5 @@ def test_sdk_client_falls_back_to_the_older_protocol(env, monkeypatch):
         http.should_exit = True
         thread.join(10)
     assert statuses[0] == 400  # the probe was refused
-    assert version in HANDSHAKE_PROTOCOL_VERSIONS and tools == len(TOOLS)
+    # It read data.supported and probed again, instead of dropping to the old handshake.
+    assert version == MODERN_PROTOCOL_VERSIONS[-1] and tools == len(TOOLS)

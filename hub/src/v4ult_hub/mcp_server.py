@@ -252,7 +252,8 @@ def _scrubbed(body: bytes) -> bytes:
     # For version negotiation. Passed on only if every entry is one the SDK itself lists.
     supported = data.get("supported") if isinstance(data, dict) else None
     if isinstance(supported, list) and supported and _all_known(supported):
-        reply["error"]["data"] = {"supported": supported}
+        # "requested" is required by the SDK client's parser. Empty: never the caller's value.
+        reply["error"]["data"] = {"supported": supported, "requested": ""}
     return json.dumps(reply).encode()
 
 
