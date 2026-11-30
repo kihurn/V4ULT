@@ -1,3 +1,5 @@
+import { EditorState } from '@codemirror/state'
+
 const BOM = '﻿'
 
 /**
@@ -7,20 +9,35 @@ const BOM = '﻿'
 export function splitText(raw: string) {
   const bom = raw.startsWith(BOM)
   const text = bom ? raw.slice(1) : raw
-  const sep = text.includes('\r\n') && !/(?<!\r)\n/.test(text) ? '\r\n' : '\n'
+  // No lookbehind: it breaks the bundle on iOS before 16.4.
+  const sep = text.includes('\r\n') && !/(^|[^\r])\n/.test(text) ? '\r\n' : '\n'
   return { text, sep, bom }
 }
 
-export const joinText = (text: string, _sep: string, bom: boolean) => (bom ? BOM : '') + text
+export const joinText = (text: string, bom: boolean) => (bom ? BOM : '') + text
+
+/** In a CRLF note, typed and pasted line breaks (often a bare LF) become CRLF. */
+export const lineBreaks = (sep: string) =>
+  sep === '\n'
+    ? []
+    : EditorState.transactionFilter.of((tr) => {
+        if (!tr.docChanged || !tr.isUserEvent('input')) return tr
+        const changes: { from: number; to: number; insert: string }[] = []
+        let embedded = false
+        tr.changes.iterChanges((from, to, _a, _b, inserted) => {
+          // A line that still holds a \n: the document split on \r\n only.
+          if (inserted.sliceString(0, undefined, '\0').includes('\n')) embedded = true
+          changes.push({ from, to, insert: inserted.sliceString(0, undefined, sep).replace(/\r?\n/g, sep) })
+        })
+        return embedded ? { changes, selection: tr.selection, effects: tr.effects, scrollIntoView: tr.scrollIntoView } : tr
+      })
 
 type Visibility = EventTarget & { visibilityState: string }
 
 /** Debounce edits into saveLocal; flush when the page is hidden and on dispose. */
 export function createAutosave(
-  path: string,
-  saveLocal: (path: string, text: string) => Promise<unknown>,
-  doc: Visibility = document,
-  delay = 1000,
+  save: (text: string) => Promise<unknown>,
+  { onError, doc = document, delay = 1000 }: { onError?: (e: unknown) => void; doc?: Visibility; delay?: number } = {},
 ) {
   let pending: string | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -29,7 +46,10 @@ export function createAutosave(
     if (pending === null) return
     const text = pending
     pending = null
-    void saveLocal(path, text)
+    save(text).catch((e) => {
+      pending ??= text // keep the text for the next flush unless something newer arrived
+      onError?.(e)
+    })
   }
   const onVis = () => doc.visibilityState === 'hidden' && flush()
   doc.addEventListener('visibilitychange', onVis)
@@ -39,7 +59,7 @@ export function createAutosave(
       clearTimeout(timer)
       timer = setTimeout(flush, delay)
     },
-    flush,
+    hasPending: () => pending !== null,
     dispose() {
       flush()
       doc.removeEventListener('visibilitychange', onVis)

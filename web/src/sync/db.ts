@@ -103,7 +103,8 @@ export class Store {
     }
   }
 
-  saveLocal(path: string, text: string): Promise<void> {
+  /** `baseVersion`: the version the text was edited from. It only sets the base of a new outbox entry. */
+  saveLocal(path: string, text: string, baseVersion?: string): Promise<void> {
     return this.change(async (c) => {
       // A late save under a name that has since changed belongs to the renamed note.
       const renamed = await c.outbox.get(path)
@@ -112,7 +113,7 @@ export class Store {
       const doc = await c.docs.get(path)
       if (!entry && doc?.text === text) return
       await c.docs.put({ path, text, version: doc?.version ?? '', read_only: false, modified: now() })
-      await c.queue(path, entry, { op: 'put', text, base: entry ? entry.base : doc?.version || null })
+      await c.queue(path, entry, { op: 'put', text, base: entry ? entry.base : baseVersion ?? (doc?.version || null) })
     })
   }
 

@@ -1,4 +1,5 @@
 import { syntaxTree } from '@codemirror/language'
+import type { SyntaxNode } from '@lezer/common'
 import { type EditorState, type Extension, type Range, StateEffect, StateField } from '@codemirror/state'
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from '@codemirror/view'
 import { CHECKBOX } from './checkbox'
@@ -54,7 +55,10 @@ class PropsWidget extends WidgetType {
       el.append(line)
     }
     el.onmousedown = (e) => e.preventDefault()
-    el.onclick = () => view.dispatch({ effects: setProps.of(true), selection: { anchor: 0 } })
+    el.onclick = () => {
+      view.dispatch({ effects: setProps.of(true), selection: { anchor: 0 } })
+      view.focus()
+    }
     return el
   }
   ignoreEvent() {
@@ -68,7 +72,10 @@ const frontmatter = StateField.define<{ expanded: boolean; deco: DecorationSet }
     let expanded = v.expanded
     for (const e of tr.effects) if (e.is(setProps)) expanded = e.value
     const end = frontmatterEnd(tr.state)
-    if (expanded && (end === null || tr.state.selection.main.head > end)) expanded = false
+    const head = tr.state.selection.main.head
+    if (end === null || head > end) expanded = false
+    // Moving or typing into a collapsed block opens it, so hidden text is never edited blind.
+    else if (tr.selection && head <= end) expanded = true
     return build(tr.state, expanded)
   },
   provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
@@ -109,6 +116,7 @@ class CheckboxWidget extends WidgetType {
     el.onmousedown = (e) => e.preventDefault()
     el.onclick = (e) => {
       e.preventDefault()
+      if (view.state.readOnly) return
       const at = view.posAtDOM(el) // start of `[ ]`
       view.dispatch({ changes: { from: at + 1, to: at + 2, insert: this.checked ? ' ' : 'x' } })
     }
@@ -120,6 +128,12 @@ class CheckboxWidget extends WidgetType {
 }
 
 // ---- marks ----
+
+const CODE = new Set(['FencedCode', 'CodeBlock', 'InlineCode'])
+function inCode(state: EditorState, pos: number) {
+  for (let n: SyntaxNode | null = syntaxTree(state).resolveInner(pos, 1); n; n = n.parent) if (CODE.has(n.name)) return true
+  return false
+}
 
 function decorate(view: EditorView, fmEnd: number | null): DecorationSet {
   const { state } = view
@@ -146,6 +160,15 @@ function decorate(view: EditorView, fmEnd: number | null): DecorationSet {
         } else if (name === 'HeaderMark') {
           const sp = state.sliceDoc(n.to, n.to + 1) === ' ' ? 1 : 0
           mark(n.from, n.to + sp)
+        } else if (name === 'Blockquote' || name === 'FencedCode') {
+          const cls = name === 'Blockquote' ? 'cm-quote' : 'cm-codeblock'
+          for (let l = state.doc.lineAt(Math.max(n.from, from)); l.from <= Math.min(n.to, to); l = state.doc.line(l.number + 1)) {
+            out.push(Decoration.line({ class: cls }).range(l.from))
+            if (l.number === state.doc.lines) break
+          }
+        } else if (name === 'QuoteMark') {
+          const sp = state.sliceDoc(n.to, n.to + 1) === ' ' ? 1 : 0
+          mark(n.from, n.to + sp)
         } else if (name === 'EmphasisMark' || name === 'LinkMark') {
           mark(n.from, n.to)
         } else if (name === 'CodeMark' && n.node.parent?.name === 'InlineCode') {
@@ -163,12 +186,13 @@ function decorate(view: EditorView, fmEnd: number | null): DecorationSet {
       pos = line.to + 1
       if (line.to < skip) continue
       const box = CHECKBOX.exec(line.text)
-      if (box) {
+      if (box && !inCode(state, line.from + box[1].length)) {
         const at = line.from + box[1].length - 1
         out.push(Decoration.replace({ widget: new CheckboxWidget(box[2] !== ' ') }).range(at, at + 3))
       }
       for (const m of line.text.matchAll(WIKI)) {
         const start = line.from + m.index!
+        if (inCode(state, start)) continue
         const [target, label] = m[1].split('|')
         const open = 2 + (label === undefined ? 0 : target.length + 1)
         const inner = start + open
@@ -189,7 +213,7 @@ const marks = ViewPlugin.fromClass(
       this.decorations = decorate(view, frontmatterEnd(view.state))
     }
     update(u: ViewUpdate) {
-      if (u.docChanged || u.selectionSet || u.viewportChanged || u.transactions.some((t) => t.effects.length)) {
+      if (u.docChanged || u.selectionSet || u.viewportChanged || syntaxTree(u.startState) !== syntaxTree(u.state) || u.transactions.some((t) => t.effects.length)) {
         this.decorations = decorate(u.view, frontmatterEnd(u.state))
       }
     }
@@ -224,6 +248,8 @@ const theme = EditorView.baseTheme({
   },
   '.cm-props-head': { color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '.08em', fontSize: '.8em' },
   '.cm-props-key': { color: 'var(--text-dim)', marginRight: '.6em' },
+  '.cm-quote': { borderLeft: '3px solid var(--text-dim)', paddingLeft: '12px', color: 'var(--text-unit)' },
+  '.cm-codeblock': { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: '.9em', background: 'rgba(242,241,238,.06)' },
   '.cm-fm-line': { color: 'var(--text-dim)', fontSize: '.85em' },
 })
 

@@ -1,16 +1,16 @@
 import { type EditorView } from '@codemirror/view'
 import { useEffect, useState } from 'react'
+import { CHECKBOX } from './checkbox'
 
-const BOX = /^(\s*)- \[[ xX]\] /
-const LIST = /^(\s*)(?:[-*+] )/
+const LIST = /^(\s*)(?:[-*+]|\d+[.)])\s+/
 
 export function checklist(view: EditorView) {
   const line = view.state.doc.lineAt(view.state.selection.main.head)
-  const box = BOX.exec(line.text)
+  const box = CHECKBOX.exec(line.text)
   const list = LIST.exec(line.text)
-  const at = line.from + (box ?? list ?? ['', ''])[1].length // after the indent
+  const at = line.from + /^\s*/.exec(line.text)![0].length // after the indent
   const change = box
-    ? { from: at, to: line.from + box[0].length } // checklist -> plain line
+    ? { from: at, to: line.from + box[0].length + (line.text[box[0].length] === ' ' ? 1 : 0) } // checklist -> plain line
     : list
       ? { from: line.from + list[0].length, insert: '[ ] ' } // bullet -> checklist
       : { from: at, insert: '- [ ] ' }
@@ -26,7 +26,7 @@ export function heading(view: EditorView) {
     ? { from: line.from, insert: '# ' }
     : m[1].length < 3
       ? { from: line.from, insert: '#' }
-      : { from: line.from, to: line.from + 4 }
+      : { from: line.from, to: line.from + m[0].length }
   view.dispatch({ changes: change })
   view.focus()
 }

@@ -116,6 +116,14 @@ describe('outbox', () => {
     expect(await store.outbox()).toMatchObject([{ path: 'Notes/a.md', op: 'put', text: 'three', base: sha('one') }])
     expect(await local()).toEqual({ 'Notes/a.md': 'three' })
   })
+  it('uses the version the edit started from as base of a new entry only', async () => {
+    await seed({ 'Notes/a.md': 'one' })
+    hub.files.set('Notes/a.md', 'newer')
+    await sync()
+    await store.saveLocal('Notes/a.md', 'two', sha('one'))
+    await store.saveLocal('Notes/a.md', 'three', sha('newer'))
+    expect(await store.outbox()).toMatchObject([{ op: 'put', text: 'three', base: sha('one') }])
+  })
   it('queues nothing for unchanged text', async () => {
     await seed({ 'Notes/a.md': '\uFEFFa\r\n' })
     await store.saveLocal('Notes/a.md', '\uFEFFa\r\n')

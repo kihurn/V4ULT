@@ -1,7 +1,7 @@
 import { EditorState } from '@codemirror/state'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toggleCheckbox } from './checkbox'
-import { createAutosave, joinText, splitText } from './text'
+import { createAutosave, joinText, lineBreaks, splitText } from './text'
 
 describe('toggleCheckbox', () => {
   it('flips only the target line', () => {
@@ -20,7 +20,7 @@ function open(raw: string) {
   const { text, sep, bom } = splitText(raw)
   return { state: EditorState.create({ doc: text, extensions: [EditorState.lineSeparator.of(sep)] }), sep, bom }
 }
-const save = (s: ReturnType<typeof open>) => joinText(s.state.doc.sliceString(0, undefined, s.sep), s.sep, s.bom)
+const save = (s: ReturnType<typeof open>) => joinText(s.state.doc.sliceString(0, undefined, s.sep), s.bom)
 
 describe('raw text round trip', () => {
   it('preserves CRLF and BOM', () => {
@@ -52,8 +52,8 @@ describe('autosave', () => {
   afterEach(() => vi.useRealTimers())
 
   it('debounces to 1 s', () => {
-    const saveLocal = vi.fn(async () => {})
-    const a = createAutosave('p.md', saveLocal, doc)
+    const saveLocal = vi.fn(async (_p: string, _t: string) => {})
+    const a = createAutosave((t) => saveLocal('p.md', t), { doc })
     a.change('a')
     vi.advanceTimersByTime(900)
     a.change('ab')
@@ -65,8 +65,8 @@ describe('autosave', () => {
     a.dispose()
   })
   it('flushes on visibilitychange', () => {
-    const saveLocal = vi.fn(async () => {})
-    const a = createAutosave('p.md', saveLocal, doc)
+    const saveLocal = vi.fn(async (_p: string, _t: string) => {})
+    const a = createAutosave((t) => saveLocal('p.md', t), { doc })
     a.change('typed')
     vi.advanceTimersByTime(300)
     doc.visibilityState = 'hidden'
@@ -76,14 +76,39 @@ describe('autosave', () => {
     expect(saveLocal).toHaveBeenCalledTimes(1)
     a.dispose()
   })
+  it('keeps the text and reports the error when a save fails', async () => {
+    const saveLocal = vi.fn().mockRejectedValueOnce(new Error('disk')).mockResolvedValue(undefined)
+    const onError = vi.fn()
+    const a = createAutosave((t) => saveLocal('p.md', t), { doc, onError })
+    a.change('x')
+    vi.advanceTimersByTime(1000)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(a.hasPending()).toBe(true)
+    a.dispose()
+    expect(saveLocal).toHaveBeenLastCalledWith('p.md', 'x')
+  })
   it('flushes on dispose and stops listening', () => {
-    const saveLocal = vi.fn(async () => {})
-    const a = createAutosave('p.md', saveLocal, doc)
+    const saveLocal = vi.fn(async (_p: string, _t: string) => {})
+    const a = createAutosave((t) => saveLocal('p.md', t), { doc })
     a.change('x')
     a.dispose()
     expect(saveLocal).toHaveBeenCalledTimes(1)
     doc.visibilityState = 'hidden'
     doc.dispatchEvent(new Event('visibilitychange'))
     expect(saveLocal).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('line breaks in CRLF notes', () => {
+  const state = (sep: string) => EditorState.create({ doc: 'ab', extensions: [EditorState.lineSeparator.of(sep), lineBreaks(sep)] })
+  it('maps a pasted bare LF to CRLF', () => {
+    const s = state('\r\n').update({ changes: { from: 1, insert: 'x\ny' }, userEvent: 'input.paste' }).state
+    expect(s.doc.sliceString(0, undefined, '\r\n')).toBe('ax\r\nyb')
+    expect(s.doc.lines).toBe(2)
+  })
+  it('leaves LF notes alone', () => {
+    const s = state('\n').update({ changes: { from: 1, insert: 'x\ny' }, userEvent: 'input.paste' }).state
+    expect(s.doc.toString()).toBe('ax\nyb')
   })
 })
