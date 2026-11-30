@@ -1,0 +1,114 @@
+"""The dashboard's ``/app/v1`` API, on its own listener. Not part of Kira's contract."""
+
+from pathlib import Path
+
+from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from va_contracts.hub import SearchResponse
+
+from v4ult_hub.api import invalid_request
+from v4ult_hub.core import HubCore
+from v4ult_hub.dashboard_access import BodyLimitMiddleware, OwnerMiddleware
+from v4ult_hub.dashboard_docs import DashboardDocs, VersionConflict
+from v4ult_hub.dashboard_models import (
+    Conflict,
+    DeleteBody,
+    DocBody,
+    DocMeta,
+    MoveBody,
+    PutBody,
+    TickBody,
+)
+from v4ult_hub.vault_api import GuardedRoute, run_search
+from v4ult_hub.vault_models import VaultSearchRequest
+
+_MAX_NOTE_BYTES = 5 * 1024 * 1024
+
+
+class _Route(GuardedRoute):
+    passes = (*GuardedRoute.passes, VersionConflict)  # answered with the current note
+
+    def classify(self, error: Exception) -> tuple[int, str]:
+        status, detail = super().classify(error)
+        return (422 if status == 400 else status), detail
+
+
+class _Spa(StaticFiles):
+    """The built front end: a path that is no file is one of the app's own screens."""
+
+    async def get_response(self, path: str, scope):
+        try:
+            return await super().get_response(path, scope)
+        except StarletteHTTPException as error:
+            # ``path`` has this system's separators.
+            if error.status_code != 404 or Path(path).parts[:1] == ("app",):
+                raise
+            return await super().get_response("index.html", scope)
+
+
+def _router(core: HubCore) -> APIRouter:
+    docs = DashboardDocs(core.settings.vault_path, core.indexer, core.documents, core.indexer.now)
+    api = APIRouter(prefix="/app/v1", route_class=_Route)
+
+    @api.get("/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    # Plain "def": the core blocks, so FastAPI runs these in its thread pool.
+    @api.post("/search")
+    def search(req: VaultSearchRequest) -> SearchResponse:
+        return run_search(core, req)
+
+    @api.get("/documents")
+    def list_documents() -> list[DocMeta]:
+        return docs.list()
+
+    @api.get("/documents/{path:path}")
+    def read(path: str) -> DocBody:
+        return docs.read(path)
+
+    @api.put("/documents/{path:path}")
+    def put(path: str, body: PutBody, response: Response) -> DocBody:
+        # A chunked body declares no length for the middleware to judge.
+        if len(body.text.encode()) > _MAX_NOTE_BYTES:
+            raise HTTPException(413, "note too large")
+        note, created = docs.save(path, body)
+        if created:
+            response.status_code = 201
+        return note
+
+    @api.post("/documents/{path:path}/move")
+    def move(path: str, body: MoveBody) -> DocBody:
+        return docs.move(path, body)
+
+    @api.post("/documents/{path:path}/tick")
+    def tick(path: str, body: TickBody) -> DocBody:
+        return docs.tick(path, body)
+
+    # POST, not DELETE: it carries a body.
+    @api.post("/documents/{path:path}/delete")
+    def delete(path: str, body: DeleteBody) -> None:
+        docs.delete(path, body)
+
+    return api
+
+
+def create_dashboard_app(core: HubCore, owner: str, static_dir: Path | None) -> FastAPI:
+    # Starlette builds middleware on the first request: fail on a bad setting now.
+    OwnerMiddleware(None, owner)
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(BodyLimitMiddleware, limit=_MAX_NOTE_BYTES)
+    app.add_middleware(OwnerMiddleware, owner=owner)  # added last, so it runs first
+    app.add_exception_handler(RequestValidationError, invalid_request)
+
+    @app.exception_handler(VersionConflict)
+    async def changed(_: Request, error: VersionConflict) -> JSONResponse:
+        return JSONResponse(Conflict(current=error.current).model_dump(), 409)
+
+    app.include_router(_router(core))
+    if static_dir:  # last: a mount at "/" takes every path not routed above
+        app.mount("/", _Spa(directory=static_dir, html=True))
+    return app

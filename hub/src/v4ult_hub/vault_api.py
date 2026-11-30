@@ -58,8 +58,14 @@ def _check_source(source: str) -> None:
         raise ValueError("source holds a control, format or replacement character")
 
 
-class _Route(APIRoute):
+class GuardedRoute(APIRoute):
     """Turns every failure into a status with a fixed body: never a 500."""
+
+    # Starlette's HTTPException: FastAPI's own is a subclass of it.
+    passes: tuple[type[Exception], ...] = (HTTPException, RequestValidationError)
+
+    def classify(self, error: Exception) -> tuple[int, str]:
+        return _classify(error)
 
     def get_route_handler(self):
         handle = super().get_route_handler()
@@ -67,11 +73,10 @@ class _Route(APIRoute):
         async def guarded(request: Request):
             try:
                 return await handle(request)
-            # Starlette's class: FastAPI's own is a subclass of it.
-            except (HTTPException, RequestValidationError):
+            except self.passes:
                 raise
             except Exception as error:  # noqa: BLE001 - the last stop before a 500
-                status, detail = _classify(error)
+                status, detail = self.classify(error)
                 # The route template, the type and (for our faults) the code locations:
                 # an error's text, and the real path, can hold the request's own.
                 where = ""
@@ -91,24 +96,28 @@ class _Route(APIRoute):
         return guarded
 
 
+def run_search(core: HubCore, req: VaultSearchRequest) -> SearchResponse:
+    start = time.perf_counter()
+    hits = search_core(
+        core.store,
+        core.embedder,
+        req.query,
+        req.k,
+        req.types,
+        req.folder,
+        req.expand_links,
+    )
+    took_ms = (time.perf_counter() - start) * 1000
+    return SearchResponse(hits=[SearchHit(**asdict(hit)) for hit in hits], took_ms=took_ms)
+
+
 def router(core: HubCore) -> APIRouter:
-    api = APIRouter(prefix="/vault/v1", route_class=_Route)
+    api = APIRouter(prefix="/vault/v1", route_class=GuardedRoute)
 
     # Plain "def": the core blocks, so FastAPI runs these in its thread pool.
     @api.post("/search")
     def search(req: VaultSearchRequest) -> SearchResponse:
-        start = time.perf_counter()
-        hits = search_core(
-            core.store,
-            core.embedder,
-            req.query,
-            req.k,
-            req.types,
-            req.folder,
-            req.expand_links,
-        )
-        took_ms = (time.perf_counter() - start) * 1000
-        return SearchResponse(hits=[SearchHit(**asdict(hit)) for hit in hits], took_ms=took_ms)
+        return run_search(core, req)
 
     @api.get("/documents")
     def list_documents(

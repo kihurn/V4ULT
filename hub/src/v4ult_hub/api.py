@@ -47,6 +47,12 @@ async def _refuse_surrogates(request: Request) -> None:
             raise HTTPException(400, "request text holds a lone surrogate")
 
 
+async def invalid_request(_, error: RequestValidationError) -> JSONResponse:
+    # The default handler echoes the input back.
+    detail = [{"type": e["type"], "msg": e["msg"]} for e in error.errors()]
+    return JSONResponse({"detail": detail}, 422)
+
+
 @contextmanager
 def _bad_request(route: str) -> Iterator[None]:
     """Per route, not app-wide: a ``ValueError`` elsewhere is a bug and should stay a 500."""
@@ -81,11 +87,7 @@ def create_app(core: HubCore, token: str) -> FastAPI:
     )
     app.add_middleware(AccessMiddleware, allowed_clients=core.settings.allowed_clients, token=token)
 
-    @app.exception_handler(RequestValidationError)
-    async def invalid(_, error: RequestValidationError) -> JSONResponse:
-        # The default echoes the input back.
-        detail = [{"type": e["type"], "msg": e["msg"]} for e in error.errors()]
-        return JSONResponse({"detail": detail}, 422)
+    app.add_exception_handler(RequestValidationError, invalid_request)
 
     # Plain "def": the core blocks, so FastAPI runs these in its thread pool.
     @app.post("/v1/search")

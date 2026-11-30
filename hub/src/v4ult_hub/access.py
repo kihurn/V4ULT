@@ -28,10 +28,10 @@ class AccessMiddleware:
             # Only the peer address: forwarding headers are anyone's to write.
             client = scope.get("client")
             if not client or not self._allows(client[0]):
-                await _refuse(scope, send, 403, b"client not allowed")
+                await refuse(scope, send, 403, b"client not allowed")
                 return
             if scope["path"] not in self._open and not self._authorized(scope):
-                await _refuse(scope, send, 401, b"missing or wrong bearer token")
+                await refuse(scope, send, 401, b"missing or wrong bearer token")
                 return
         await self._app(scope, receive, send)
 
@@ -51,7 +51,7 @@ class AccessMiddleware:
         return scheme.lower() == b"bearer" and hmac.compare_digest(token, self._token)
 
 
-async def _refuse(scope, send, status: int, reason: bytes) -> None:
+async def refuse(scope, send, status: int, reason: bytes) -> None:
     if scope["type"] == "websocket":
         await send({"type": "websocket.close", "code": 1008})
         return

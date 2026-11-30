@@ -14,6 +14,7 @@ import uvicorn
 from v4ult_hub.api import create_app
 from v4ult_hub.config import HubSettings
 from v4ult_hub.core import HubCore
+from v4ult_hub.dashboard_api import create_dashboard_app
 from v4ult_hub.mcp_server import create_mcp_app
 from v4ult_hub.retry import run_retry_loop
 from v4ult_hub.watcher import run_watcher
@@ -22,7 +23,7 @@ log = logging.getLogger(__name__)
 
 _WATCHER_READY_S = 10.0
 _JOIN_S = 10.0
-_MCP_DRAIN_S = 5  # for requests in flight at shutdown
+_DRAIN_S = 5  # for requests in flight at shutdown
 
 
 def _settings(argv: list[str] | None) -> HubSettings:
@@ -34,6 +35,21 @@ def _settings(argv: list[str] | None) -> HubSettings:
     parser.add_argument("--mcp-port", type=int)
     given = vars(parser.parse_args(argv))
     return HubSettings(**{key: value for key, value in given.items() if value is not None})
+
+
+def _dashboard_server(settings: HubSettings, core: HubCore) -> uvicorn.Server | None:
+    """The dashboard's listener, or None while no owner is set."""
+    if not settings.dashboard_owner:
+        return None
+    app = create_dashboard_app(core, settings.dashboard_owner, settings.dashboard_static)
+    config = uvicorn.Config(
+        app,
+        host=settings.dashboard_host,
+        port=settings.dashboard_port,
+        proxy_headers=False,  # the owner check must see the real peer
+        timeout_graceful_shutdown=_DRAIN_S,
+    )
+    return uvicorn.Server(config)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -52,9 +68,10 @@ def main(argv: list[str] | None = None) -> None:
             port=settings.mcp_port,
             proxy_headers=False,
             lifespan="on",  # the MCP app cannot serve without it
-            timeout_graceful_shutdown=_MCP_DRAIN_S,
+            timeout_graceful_shutdown=_DRAIN_S,
         )
     )
+    dashboard = _dashboard_server(settings, core)
     stop, watching, failed = threading.Event(), threading.Event(), threading.Event()
 
     def essential(name: str, work: Callable[[], None]) -> threading.Thread:
@@ -78,8 +95,12 @@ def main(argv: list[str] | None = None) -> None:
         return threading.Thread(target=run, name=name, daemon=True)
 
     watcher = essential("watcher", lambda: run_watcher(settings, core.indexer, stop, watching))
-    # In its own thread uvicorn leaves signals alone: REST's shutdown stops this one too.
-    mcp_thread = essential("mcp", lambda: asyncio.run(mcp.serve()))
+    # In its own thread uvicorn leaves signals alone: REST's shutdown stops these too.
+    others = {"mcp": mcp} | ({"dashboard": dashboard} if dashboard else {})
+    listeners = [
+        essential(name, lambda server=server: asyncio.run(server.serve()))
+        for name, server in others.items()
+    ]
     retry = threading.Thread(
         target=run_retry_loop, args=(core,), kwargs={"stop": stop}, name="retry"
     )
@@ -96,12 +117,14 @@ def main(argv: list[str] | None = None) -> None:
         if failed.is_set():
             sys.exit(1)
         core.indexer.sync()  # whatever changed between the first sync and the watcher
-        mcp_thread.start()
+        for thread in listeners:
+            thread.start()
         http.run()
     finally:
         stop.set()
-        mcp.should_exit = True
-        for thread in (mcp_thread, watcher):
+        for server in others.values():
+            server.should_exit = True
+        for thread in (*listeners, watcher):
             if thread.ident:
                 thread.join(_JOIN_S)
         if retry.ident:

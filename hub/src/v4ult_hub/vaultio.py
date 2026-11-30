@@ -303,7 +303,21 @@ def move_to_trash(
             attempt += 1
     except FileNotFoundError:
         return None
-    # Whatever was moved must be what the caller saw.
+    return target if _confirm_move(path, target, expected_hash) else None
+
+
+def move_if_unchanged(path: Path, target: Path, expected_hash: str) -> bool:
+    """Rename ``path`` to ``target``, overwriting nothing.
+
+    False, with the file left in place, if ``target`` is taken or ``path`` no longer
+    hashes to ``expected_hash``. ``FileNotFoundError`` if ``path`` is gone.
+    """
+    target.parent.mkdir(parents=True, exist_ok=True)
+    return _rename_new(path, target) and _confirm_move(path, target, expected_hash)
+
+
+def _confirm_move(path: Path, target: Path, expected_hash: str) -> bool:
+    """Whatever was moved must be what the caller saw; anything else is put back."""
     try:
         unchanged = _content_hash(target) == expected_hash
     except BaseException:
@@ -311,27 +325,27 @@ def move_to_trash(
         raise
     if not unchanged:
         _restore(target, path)
-        return None
+        return False
     try:
-        sync_dir(folder)
+        sync_dir(target.parent)
         sync_dir(path.parent)
     except OSError:
-        log.exception("moved %s to the trash but could not sync the folders", path)
-    return target
+        log.exception("moved %s but could not sync the folders", path)
+    return True
 
 
-def _restore(trashed: Path, path: Path) -> None:
+def _restore(moved: Path, path: Path) -> None:
     """Put a wrongly moved version back; beside a newer file if one has appeared."""
-    if _rename_new(trashed, path):
+    if _rename_new(moved, path):
         return
-    # Nobody has seen this text: left in .trash it would stay hidden.
+    # Nobody has seen this text: left where it went, it would stay hidden.
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     kept = _conflict_path(path, stamp)
     attempt = 1
-    while not _rename_new(trashed, kept):
+    while not _rename_new(moved, kept):
         attempt += 1
         kept = _conflict_path(path, f"{stamp}-{attempt}")
-    log.error("a new %s appeared; the version being deleted is kept in %s", path, kept)
+    log.error("a new %s appeared; the version being moved is kept in %s", path, kept)
 
 
 def _swap_back(temp: str, path: Path, ours: int) -> None:
