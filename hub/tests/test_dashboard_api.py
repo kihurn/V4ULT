@@ -84,6 +84,106 @@ def test_no_docs_or_schema_routes(dash, url):
     assert dash.get(url, headers=AUTH).status_code == 404
 
 
+# -- documents
+
+DOCS = "/app/v1/documents"
+
+
+@pytest.fixture
+def owner(env):
+    return env.client(AUTH)
+
+
+def test_create_edit_list_move_tick_delete(owner):
+    url = f"{DOCS}/Tasks/Buy milk.md"
+    text = "---\ntype: task\nstatus: todo\n---\n- [ ] milk\n"
+    made = owner.put(url, json={"text": text, "base_version": None})
+    assert made.status_code == 201 and made.json()["path"] == "Tasks/Buy milk.md"
+    again = owner.put(url, json={"text": text, "base_version": None})
+    assert again.status_code == 200 and again.json() == made.json()
+    assert owner.get(url).json() == made.json()
+    listed = {d["path"]: d for d in owner.get(DOCS).json()}
+    assert listed["Tasks/Buy milk.md"]["version"] == made.json()["version"]
+    base = made.json()["version"]
+    edited = owner.put(url, json={"text": text + "eggs\n", "base_version": base})
+    assert edited.status_code == 200
+    body = {"done": True, "base_version": edited.json()["version"]}
+    ticked = owner.post(f"{url}/tick", json=body)
+    assert ticked.status_code == 200 and "status: done" in ticked.json()["text"]
+    base = ticked.json()["version"]
+    moved = owner.post(f"{url}/move", json={"to": "Tasks/Milk.md", "base_version": base})
+    assert moved.status_code == 200 and moved.json()["path"] == "Tasks/Milk.md"
+    gone = owner.post(f"{DOCS}/Tasks/Milk.md/delete", json={"base_version": base})
+    assert (gone.status_code, gone.content) == (200, b"null")
+    assert owner.get(f"{DOCS}/Tasks/Milk.md").status_code == 404
+
+
+def test_conflict_response_shape(owner):
+    url = f"{DOCS}/Notes/x.md"
+    first = owner.put(url, json={"text": "theirs", "base_version": None}).json()
+    res = owner.put(url, json={"text": "mine", "base_version": "0" * 64})
+    assert res.status_code == 409
+    assert res.json() == {"detail": "changed", "current": first}
+    res = owner.post(f"{url}/delete", json={"base_version": "0" * 64})
+    assert res.status_code == 409 and res.json()["current"] == first
+    res = owner.put(f"{DOCS}/Notes/gone.md", json={"text": "m", "base_version": "0" * 64})
+    assert res.json() == {"detail": "changed", "current": None}
+
+
+def test_put_too_large(env, owner):
+    limit = 5 * 1024 * 1024
+    url = f"{DOCS}/Notes/big.md"
+    over = "é" * (limit // 2) + "a"  # counted in bytes, not characters
+    res = owner.put(url, json={"text": over, "base_version": None})
+    assert res.status_code == 413 and not (env.vault / "Notes/big.md").exists()
+    assert owner.put(url, json={"text": "a" * limit, "base_version": None}).status_code == 201
+
+
+def test_refusals_have_fixed_bodies(env, owner):
+    body = {"text": "PRIVMARK", "base_version": None}
+    res = owner.put(f"{DOCS}/Assistant/x.md", json=body)
+    assert (res.status_code, res.json()) == (403, {"detail": "not allowed there"})
+    assert owner.put(f"{DOCS}/Notes/%2E%2E/%2E%2E/x.md", json=body).status_code == 403
+    assert owner.get(f"{DOCS}/Notes/PRIVMARK.md").status_code == 404
+    res = owner.put(f"{DOCS}/Notes/x.md", json={"text": "PRIVMARK"})  # base_version is required
+    assert res.status_code == 422 and "PRIVMARK" not in res.text
+    lone = b'{"text": "PRIVMARK\\ud800", "base_version": null}'
+    headers = {"Content-Type": "application/json"}
+    res = owner.put(f"{DOCS}/Notes/x.md", content=lone, headers=headers)
+    assert res.status_code == 422 and "PRIVMARK" not in res.text
+    (env.vault / "Notes").mkdir(exist_ok=True)
+    (env.vault / "Notes/latin1.md").write_bytes(b"caf\xe9")
+    assert owner.get(f"{DOCS}/Notes/latin1.md").status_code == 422
+    assert not (env.vault / "Notes/x.md").exists()
+
+
+@pytest.mark.parametrize("kind", [None, "text/plain", "application/x-www-form-urlencoded"])
+def test_only_json_bodies_are_taken(env, owner, kind):
+    # Another site can send these through the user's browser without asking first, and
+    # tailscale serve would put the owner's name on the request.
+    headers = {"Content-Type": kind} if kind else {}
+    body = b'{"text": "planted", "base_version": null}'
+    res = owner.put(f"{DOCS}/Notes/x.md", content=body, headers=headers)
+    assert res.status_code == 422 and not (env.vault / "Notes/x.md").exists()
+
+
+def test_documents_need_the_owner(dash):
+    body = {"text": "x", "base_version": None}
+    assert dash.put(f"{DOCS}/Notes/x.md", json=body).status_code == 403
+    assert dash.get(DOCS).status_code == 403
+    assert dash.post("/app/v1/search", json={"query": "x"}).status_code == 403
+
+
+def test_search_route(owner):
+    owner.put(f"{DOCS}/Notes/Ramen.md", json={"text": "tonkotsu broth", "base_version": None})
+    res = owner.post("/app/v1/search", json={"query": "tonkotsu"})
+    assert res.status_code == 200
+    assert res.json()["hits"][0]["note_path"] == "Notes/Ramen.md"
+    res = owner.post("/app/v1/search", json={"query": "tonkotsu", "folder": "Tasks"})
+    assert res.json()["hits"] == []
+    assert owner.post("/app/v1/search", json={"query": ""}).status_code == 422
+
+
 # -- the service
 
 

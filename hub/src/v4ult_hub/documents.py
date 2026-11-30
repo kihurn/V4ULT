@@ -47,12 +47,12 @@ def _entries_named(directory: Path, name: str) -> list[str]:
     return sorted(found, key=lambda entry: (entry != name, entry))
 
 
-def _entry_named(directory: Path, name: str) -> str | None:
+def entry_named(directory: Path, name: str) -> str | None:
     """The entry ``name`` stands for. Windows cannot hold two cases of one name; Linux can."""
     return next(iter(_entries_named(directory, name)), None)
 
 
-def _checkboxes(lines: list[str]) -> list[tuple[int, str, bool, str]]:
+def checkboxes(lines: list[str]) -> list[tuple[int, str, bool, str]]:
     """``(line number, list marker, done, rest of line)`` for each checklist item."""
     found = []
     for number, (marker, content) in list_items(lines).items():
@@ -62,7 +62,7 @@ def _checkboxes(lines: list[str]) -> list[tuple[int, str, bool, str]]:
     return found
 
 
-def _relative(path: str) -> str:
+def relative_path(path: str) -> str:
     """``path`` tidied up, refusing any form that could point outside the vault."""
     parts = path.split("/")
     if path.startswith("/") or "\\" in path or ".." in parts or ":" in parts[0]:
@@ -106,7 +106,7 @@ class DocumentWriter:
         folder = self._folder(req.folder)
         title = one_line(req.title)
         rel = f"{folder}/{vaultio.sanitize_name(title)}.md"
-        self._check_writable(rel)
+        self.check_writable(rel)
         request = req.model_copy(update={"type": _type_for(req.type, folder), "title": title})
         op = DocumentOp(action="create", path=rel, source=req.source, create=request)
         self._compose(request).encode("utf-8")  # unusable text is refused now, not later
@@ -118,7 +118,7 @@ class DocumentWriter:
             path = self._vault / rel
             # A queued delete is the one thing that makes an existing title free.
             if "create" in queued or (
-                "delete" not in queued and _entry_named(path.parent, path.name)
+                "delete" not in queued and entry_named(path.parent, path.name)
             ):
                 raise FileExistsError(f"title already exists: {rel}")
             return self._run(op)
@@ -136,16 +136,8 @@ class DocumentWriter:
 
     def read(self, path: str) -> DocumentResponse:
         """Any note in the vault, hidden folders excepted."""
-        rel = self._as_on_disk(_relative(path))
-        resolved = (self._vault / rel).resolve()
-        root = self._vault.resolve()
-        if not resolved.is_relative_to(root):
-            raise PermissionError(f"path outside the vault: {path!r}")
-        parts = [*rel.split("/"), *resolved.relative_to(root).parts]
-        if any(part.startswith(".") for part in parts if part != "."):
-            raise PermissionError(f"hidden path: {path!r}")
-        if not rel.lower().endswith(".md") or not resolved.is_file():
-            raise FileNotFoundError(f"no such note: {path!r}")
+        rel = self._as_on_disk(relative_path(path))
+        resolved = self.resolve_readable(rel)
         # Never written back, so a badly encoded note can still be shown.
         text = resolved.read_text(encoding="utf-8", errors="replace")
         _, _, head, body = vaultio.split_note(text)
@@ -155,17 +147,30 @@ class DocumentWriter:
             meta, body = {}, text
         items = [
             ChecklistItem(text=rest.strip(), done=done)
-            for _, _, done, rest in _checkboxes(body.split("\n"))
+            for _, _, done, rest in checkboxes(body.split("\n"))
         ]
         return DocumentResponse(path=rel, frontmatter=jsonable(meta), body=body, items=items)
+
+    def resolve_readable(self, rel: str) -> Path:
+        """The file of the note ``rel``, if it may be shown: inside the vault, not hidden."""
+        resolved = (self._vault / rel).resolve()
+        root = self._vault.resolve()
+        if not resolved.is_relative_to(root):
+            raise PermissionError(f"path outside the vault: {rel!r}")
+        parts = [*rel.split("/"), *resolved.relative_to(root).parts]
+        if any(part.startswith(".") for part in parts if part != "."):
+            raise PermissionError(f"hidden path: {rel!r}")
+        if not rel.lower().endswith(".md") or not resolved.is_file():
+            raise FileNotFoundError(f"no such note: {rel!r}")
+        return resolved
 
     # -- how an operation runs
 
     def _change(self, op: DocumentOp) -> WriteResult:
-        asked = _relative(op.path)
-        self._check_writable(asked)  # first: a protected name is refused, twins or not
+        asked = relative_path(op.path)
+        self.check_writable(asked)  # first: a protected name is refused, twins or not
         rel = self._as_on_disk(asked, unique=True)
-        self._check_writable(rel)
+        self.check_writable(rel)
         op = op.model_copy(update={"path": rel})
         with self._queue.lock:
             # A queued create may be about to make the note.
@@ -206,12 +211,12 @@ class DocumentWriter:
             except FileExistsError:
                 raise Skip("name matches more than one note") from None
             op = op.model_copy(update={"path": rel})
-        self._check_writable(op.path)  # again: the queue file and the vault may have changed
+        self.check_writable(op.path)  # again: the queue file and the vault may have changed
         path = self._vault / op.path
         if op.action == "delete":
             return self._delete(op, path)
         if op.action == "create":
-            if _entry_named(path.parent, path.name):
+            if entry_named(path.parent, path.name):
                 raise Skip("title already exists")
             new, digest, entry = self._compose(op.create), None, op.create.title
             name = "create"
@@ -285,7 +290,7 @@ class DocumentWriter:
     def _append(self, req: DocumentAppend, text: str) -> tuple[str, str, str] | None:
         bom, newline, head, body = vaultio.split_note(text)
         lines = body.split("\n")
-        present = {normalize_fact(rest) for _, _, _, rest in _checkboxes(lines)}
+        present = {normalize_fact(rest) for _, _, _, rest in checkboxes(lines)}
         items = []
         for item in map(one_line, req.items):
             if normalize_fact(item) and normalize_fact(item) not in present:
@@ -309,7 +314,7 @@ class DocumentWriter:
         bom, newline, head, body = vaultio.split_note(text)
         lines = body.split("\n")
         wanted = normalize_fact(one_line(req.item))
-        matches = [box for box in _checkboxes(lines) if wanted and normalize_fact(box[3]) == wanted]
+        matches = [box for box in checkboxes(lines) if wanted and normalize_fact(box[3]) == wanted]
         if not matches:
             raise Skip("item not found")
         changing = [box for box in matches if box[2] != req.done]
@@ -336,7 +341,7 @@ class DocumentWriter:
         real: list[str] = []
         for part in parts:
             name = vaultio.sanitize_name(part)
-            real.append(_entry_named(self._vault.joinpath(*real), name) or name)
+            real.append(entry_named(self._vault.joinpath(*real), name) or name)
         return "/".join(real)
 
     def _as_on_disk(self, rel: str, *, unique: bool = False) -> str:
@@ -355,7 +360,7 @@ class DocumentWriter:
             real.append(found[0] if found else part)
         return "/".join(real)
 
-    def _check_writable(self, rel: str) -> None:
+    def check_writable(self, rel: str) -> None:
         resolved = (self._vault / rel).resolve()
         root = self._vault.resolve()
         if not resolved.is_relative_to(root):

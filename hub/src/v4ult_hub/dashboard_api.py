@@ -2,12 +2,82 @@
 
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from va_contracts.hub import SearchResponse
 
 from v4ult_hub.api import invalid_request
 from v4ult_hub.core import HubCore
 from v4ult_hub.dashboard_access import OwnerMiddleware
+from v4ult_hub.dashboard_docs import DashboardDocs, VersionConflict
+from v4ult_hub.dashboard_models import (
+    Conflict,
+    DeleteBody,
+    DocBody,
+    DocMeta,
+    MoveBody,
+    PutBody,
+    TickBody,
+)
+from v4ult_hub.vault_api import GuardedRoute, run_search
+from v4ult_hub.vault_models import VaultSearchRequest
+
+_MAX_NOTE_BYTES = 5 * 1024 * 1024
+
+
+class _Route(GuardedRoute):
+    passes = (*GuardedRoute.passes, VersionConflict)  # answered with the current note
+
+    def classify(self, error: Exception) -> tuple[int, str]:
+        status, detail = super().classify(error)
+        return (422 if status == 400 else status), detail
+
+
+def _router(core: HubCore) -> APIRouter:
+    docs = DashboardDocs(core.settings.vault_path, core.indexer, core.documents, core.indexer.now)
+    api = APIRouter(prefix="/app/v1", route_class=_Route)
+
+    @api.get("/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    # Plain "def": the core blocks, so FastAPI runs these in its thread pool.
+    @api.post("/search")
+    def search(req: VaultSearchRequest) -> SearchResponse:
+        return run_search(core, req)
+
+    @api.get("/documents")
+    def list_documents() -> list[DocMeta]:
+        return docs.list()
+
+    @api.get("/documents/{path:path}")
+    def read(path: str) -> DocBody:
+        return docs.read(path)
+
+    @api.put("/documents/{path:path}")
+    def put(path: str, body: PutBody, response: Response) -> DocBody:
+        if len(body.text.encode()) > _MAX_NOTE_BYTES:
+            raise HTTPException(413, "note too large")
+        note, created = docs.save(path, body)
+        if created:
+            response.status_code = 201
+        return note
+
+    @api.post("/documents/{path:path}/move")
+    def move(path: str, body: MoveBody) -> DocBody:
+        return docs.move(path, body)
+
+    @api.post("/documents/{path:path}/tick")
+    def tick(path: str, body: TickBody) -> DocBody:
+        return docs.tick(path, body)
+
+    # POST, not DELETE: it carries a body.
+    @api.post("/documents/{path:path}/delete")
+    def delete(path: str, body: DeleteBody) -> None:
+        docs.delete(path, body)
+
+    return api
 
 
 def create_dashboard_app(core: HubCore, owner: str, static_dir: Path | None) -> FastAPI:
@@ -17,8 +87,9 @@ def create_dashboard_app(core: HubCore, owner: str, static_dir: Path | None) -> 
     app.add_middleware(OwnerMiddleware, owner=owner)
     app.add_exception_handler(RequestValidationError, invalid_request)
 
-    @app.get("/app/v1/health")
-    def health() -> dict[str, str]:
-        return {"status": "ok"}
+    @app.exception_handler(VersionConflict)
+    async def changed(_: Request, error: VersionConflict) -> JSONResponse:
+        return JSONResponse(Conflict(current=error.current).model_dump(), 409)
 
+    app.include_router(_router(core))
     return app
