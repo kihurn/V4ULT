@@ -37,7 +37,6 @@ export function NoteList({
                   {displayTitle(doc)}
                   {doc.draft && <span className="muted"> (not synced yet)</span>}
                 </strong>
-                {doc.draft && <span className="muted"> (not synced yet)</span>}
                 <span className="muted preview">{preview(doc)}</span>
               </span>
             </button>

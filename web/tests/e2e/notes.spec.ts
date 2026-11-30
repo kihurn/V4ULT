@@ -29,7 +29,7 @@ test('a note made by typing is listed under its first line', async ({ page, requ
   expect(await paths(request)).not.toContain('Notes/Untitled.md')
   expect(await paths(request)).not.toContain('Notes/Typed title.md')
   await page.getByRole('button', { name: 'Back' }).click()
-  const list =page.getByRole('list', { name: 'Notes' })
+  const list = page.getByRole('list', { name: 'Notes' })
   await expect(list).toContainText('Typed title')
   await expect(list).toContainText('second line')
   await expect(list).not.toContainText('Untitled')

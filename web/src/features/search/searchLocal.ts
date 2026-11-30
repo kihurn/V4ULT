@@ -5,7 +5,9 @@ export const plain = (text: string) =>
   text
     .replace(/\[\[([^\]|]*)[^\]]*\]\]/g, '$1')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/^\s*(#{1,6}\s+|[-*+]\s+(\[[ xX]\]\s+)?|>\s?)/gm, '')
+    .replace(/^\s*(#{1,6}\s+|(?:[-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?|>\s?)/gm, '')
+    .replace(/^[ \t]*\|?[ \t]*:?-{3,}:?[ \t]*(\|[ \t]*:?-{3,}:?[ \t]*)*\|?[ \t]*$/gm, '') // table separator rows
+    .replace(/\|/g, ' ')
     .replace(/[*_`~]/g, '')
     .replace(/\s+/g, ' ')
     .trim()

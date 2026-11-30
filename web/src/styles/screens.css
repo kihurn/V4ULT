@@ -7,6 +7,8 @@
 .app-top{position:sticky;top:0;z-index:5;padding-bottom:12px}
 .search{display:flex;align-items:center;gap:10px;padding:0 16px;border-radius:16px;min-height:44px}
 .search input{flex:1;min-width:0;margin:0;padding:0;background:none;border:0;box-shadow:none;color:inherit;outline:none;font-size:16px}
+.search input:focus-visible{outline:none}
+.search:focus-within{outline:2px solid #f2f1ee;outline-offset:-2px}
 .screen,.notes{display:flex;flex-direction:column;gap:14px;animation:screen-in 180ms var(--ease-out) both}
 @keyframes screen-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 .screen-title{height:30px;margin:6px 0}

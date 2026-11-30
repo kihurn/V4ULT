@@ -48,8 +48,10 @@ describe('checkboxes', () => {
     const box = host.querySelector('.cm-check') as HTMLElement
     act(() => box.click())
     expect(doc()).toBe('a\n- [x] b\n')
+    expect(host.querySelector('.cm-check-on svg')).not.toBeNull() // a check glyph, not a filled square
     act(() => (host.querySelector('.cm-check') as HTMLElement).click())
     expect(doc()).toBe('a\n- [ ] b\n')
+    expect(host.querySelector('.cm-check svg')).toBeNull()
   })
   it('does nothing in a read-only note and saves nothing', async () => {
     await render({ text: '- [ ] b\n', readOnly: true })
