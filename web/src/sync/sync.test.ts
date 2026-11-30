@@ -539,3 +539,18 @@ describe('syncOnce', () => {
     expect(await local()).toEqual({ 'Notes/b.md': 'mine' })
   })
 })
+
+describe('aliases', () => {
+  it('a pulled note at an old name ends the redirect, even after it is deleted', async () => {
+    await seed({ 'Notes/A.md': 'a' })
+    await store.queueMove('Notes/A.md', 'Notes/B.md')
+    await sync()
+    hub.files.set('Notes/A.md', 'other') // a different note arrives at the old name
+    await sync()
+    hub.files.delete('Notes/A.md')
+    await sync()
+    await store.saveLocal('Notes/A.md', 'edit', sha('other'))
+    expect((await local())['Notes/B.md']).toBe('a')
+    expect(await store.outbox()).toMatchObject([{ path: 'Notes/A.md', op: 'put' }])
+  })
+})

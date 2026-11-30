@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { openDB } from 'idb'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { openStore, type Store } from './db'
+import { now, openStore, type Store } from './db'
 
 let store: Store
 beforeEach(async () => {
@@ -86,10 +86,26 @@ describe('settleDrafts', () => {
     await store.create('Notes/Untitled.md')
     await store.create('Notes/Untitled 2.md')
     await store.saveLocal('Notes/Untitled 2.md', 'Left open\nwhen the app was killed')
-    await store.settleDrafts()
+    await store.settleDrafts(now() + 61)
     expect(await docs()).toEqual([{ path: 'Notes/Left open.md', text: 'Left open\nwhen the app was killed', draft: undefined }])
     expect(await store.outbox()).toMatchObject([{ path: 'Notes/Left open.md', op: 'put', base: null }])
     expect(await store.outbox()).toHaveLength(1)
+  })
+  it('leaves a draft changed in the last minute: another tab may have it open', async () => {
+    await store.create('Notes/Untitled.md')
+    await store.saveLocal('Notes/Untitled.md', 'Typing')
+    await store.settleDrafts(now() + 30)
+    expect(await docs()).toEqual([{ path: 'Notes/Untitled.md', text: 'Typing', draft: true }])
+  })
+  it('prunes aliases of notes that have arrived, keeping those still needed', async () => {
+    await store.create('Notes/Untitled.md')
+    await store.saveLocal('Notes/Untitled.md', 'A')
+    await store.finishDraft('Notes/Untitled.md', 'Notes/A.md') // done: A holds the note
+    await synced('Notes/s.md', 'one')
+    await store.queueMove('Notes/s.md', 'Notes/t.md') // unsent: the hub still has s
+    await store.settleDrafts(now() + 61)
+    const aliases = await store.change((c) => c.aliases.getAllKeys())
+    expect(aliases).toEqual(['Notes/s.md'])
   })
 })
 

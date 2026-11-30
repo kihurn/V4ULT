@@ -59,6 +59,11 @@ export class Changes {
     }
     return path
   }
+  /** Keep the hub's note at its path: a note there now is that note, not one renamed away from it. */
+  async pulled(doc: LocalDoc) {
+    await this.aliases.delete(doc.path)
+    await this.docs.put(doc)
+  }
   /** The note at `from` is now at `to`. */
   async renamed(from: string, to: string) {
     await this.aliases.delete(to)
@@ -174,9 +179,22 @@ export class Store {
     })
   }
 
-  /** At launch no note is open: close the drafts left by an app that was killed while one was. */
-  async settleDrafts(): Promise<void> {
-    for (const doc of await this.docs()) if (doc.draft) await finalizeNote(this, doc.path)
+  /**
+   * At launch: close the drafts left by an app that was killed while one was open. A draft changed in the
+   * last minute is left alone, as another tab may have it open. `at` is the time in seconds.
+   * Also forgets the aliases nothing needs: the note arrived and the old name has no doc or unsent change.
+   */
+  async settleDrafts(at = now()): Promise<void> {
+    for (const doc of await this.docs()) if (doc.draft && doc.modified < at - 60) await finalizeNote(this, doc.path)
+    await this.change(async (c) => {
+      const done: string[] = [] // all found before any goes, so a chain is judged whole
+      for (const from of await c.aliases.getAllKeys()) {
+        if ((await c.docs.get(from)) || (await c.outbox.get(from))) continue
+        const to = await c.resolve(from)
+        if (to !== from && (await c.docs.get(to))) done.push(from)
+      }
+      for (const from of done) await c.aliases.delete(from)
+    })
   }
 
   queueTick(path: string, done: boolean): Promise<void> {

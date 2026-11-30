@@ -84,7 +84,7 @@ async function sync(store: Store, hub: SyncApi, device: string, now: () => Date)
       if (sent.op !== 'move') {
         if (!unchanged) return rebase(c, sent, result?.version ?? null)
         await c.outbox.delete(sent.path)
-        if (result) await c.docs.put({ ...result, modified: seconds() })
+        if (result) await c.pulled({ ...result, modified: seconds() })
         else await c.docs.delete(sent.path)
         return
       }
@@ -92,7 +92,7 @@ async function sync(store: Store, hub: SyncApi, device: string, now: () => Date)
       const to = sent.to!
       if (unchanged) {
         await c.outbox.delete(sent.path)
-        if (!(await c.outbox.get(to))) await c.docs.put({ ...result!, modified: seconds() })
+        if (!(await c.outbox.get(to))) await c.pulled({ ...result!, modified: seconds() })
       } else if (entry?.op === 'move') {
         // Renamed again meanwhile.
         await c.outbox.delete(sent.path)
@@ -112,7 +112,7 @@ async function sync(store: Store, hub: SyncApi, device: string, now: () => Date)
     if (!entry || entry.op === 'delete' || entry.op === 'move') return // changed meanwhile: next sync
     const text = entry.op === 'put' ? entry.text! : (await c.docs.get(path))?.text
     await c.outbox.delete(path)
-    if (current) await c.docs.put({ ...current, modified: seconds() })
+    if (current) await c.pulled({ ...current, modified: seconds() })
     else await c.docs.delete(path)
     if (text === undefined) return
     const slash = path.lastIndexOf('/') + 1
@@ -155,7 +155,7 @@ async function sync(store: Store, hub: SyncApi, device: string, now: () => Date)
       await store.change(async (c) => {
         if ((await c.outbox.get(path))?.rev !== sent.rev) return
         await c.outbox.delete(path)
-        await c.docs.put({ ...current!, modified: seconds() })
+        await c.pulled({ ...current!, modified: seconds() })
         report.conflicts.push(path)
       })
     } else if (op === 'move') {
@@ -164,7 +164,7 @@ async function sync(store: Store, hub: SyncApi, device: string, now: () => Date)
         if ((await c.outbox.get(path))?.rev !== sent.rev) return
         await c.outbox.delete(path)
         report.failed.push(path)
-        if (current) await c.docs.put({ ...current, modified: seconds() })
+        if (current) await c.pulled({ ...current, modified: seconds() })
         if (await c.outbox.get(sent.to!)) return makeCopy(c, sent.to!, null)
         await c.docs.delete(sent.to!)
       })
@@ -258,7 +258,7 @@ async function pull(store: Store, hub: SyncApi, report: SyncReport) {
       if (await c.pending(path)) return // edited while we were fetching
       const doc = body ?? (await c.docs.get(path))
       if (!doc) return
-      await c.docs.put({ ...doc, modified, read_only: body?.read_only ?? read_only })
+      await c.pulled({ ...doc, modified, read_only: body?.read_only ?? read_only })
       if (body) report.pulled++
     })
   }
