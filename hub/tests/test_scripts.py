@@ -214,3 +214,58 @@ def test_bench_reports_a_refused_request(bench, tmp_path):
     # Not httpx.HTTPStatusError: TestClient may be built on another httpx.
     with pytest.raises(Exception, match="401 Unauthorized"):  # no timing for a refusal
         bench.measure(client, "wrong", bench.make_queries(2, seed=1), warmup=0)
+
+
+# ---------------------------------------------------------------- the token
+
+
+def tokens_used(script, monkeypatch, argv):
+    """Run ``script.main`` without a hub, returning the tokens it would have sent."""
+    used = []
+    if script.__name__ == "contract_test":
+        monkeypatch.setattr(script, "run_checks", lambda client, token: used.append(token) or [])
+    else:
+        monkeypatch.setattr(
+            script, "measure", lambda client, token, *a: used.append(token) or [1.0]
+        )
+    assert script.main(["--url", "http://hub", *argv]) == 0
+    return used
+
+
+@pytest.fixture(params=["contract_test", "bench"])
+def script(request):
+    return request.getfixturevalue(request.param)
+
+
+@pytest.mark.parametrize(
+    "env, argv, expected",
+    [
+        ("from-env", [], "from-env"),
+        ("from-env\r\n", [], "from-env"),  # a stray newline would end up quoted in an error
+        ("from-env", ["--token", "from-flag"], "from-flag"),
+        (None, ["--token", "from-flag"], "from-flag"),
+    ],
+)
+def test_script_token_from_flag_or_environment(script, monkeypatch, env, argv, expected):
+    monkeypatch.delenv("V4ULT_HUB_TOKEN", raising=False)
+    if env is not None:
+        monkeypatch.setenv("V4ULT_HUB_TOKEN", env)
+    assert tokens_used(script, monkeypatch, argv) == [expected]
+
+
+@pytest.mark.parametrize("env", [None, "", "  "])
+def test_script_without_a_token_exits_without_echo(script, monkeypatch, capsys, env):
+    monkeypatch.delenv("V4ULT_HUB_TOKEN", raising=False)
+    if env is not None:
+        monkeypatch.setenv("V4ULT_HUB_TOKEN", env)
+
+    def no_client(*args, **kwargs):
+        raise AssertionError("nothing to connect with")
+
+    monkeypatch.setattr(script.httpx, "Client", no_client)
+    with pytest.raises(SystemExit) as stop:
+        script.main(["--url", "http://PRIVMARK"])
+    assert stop.value.code == 2
+    output = capsys.readouterr()
+    assert "no token: set V4ULT_HUB_TOKEN" in output.err
+    assert "PRIVMARK" not in output.err + output.out

@@ -4,6 +4,7 @@ Prints one PASS or FAIL line per check and exits 1 on any FAIL.
 """
 
 import argparse
+import os
 from collections.abc import Iterable, Iterator
 from datetime import datetime, timedelta
 from typing import NamedTuple
@@ -154,11 +155,15 @@ def report(checks: Iterable[Check]) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.partition("\n")[0])
     parser.add_argument("--url", default="http://10.10.10.2:8775")
-    parser.add_argument("--token", required=True)
+    parser.add_argument("--token", help="default: $V4ULT_HUB_TOKEN, which stays out of history")
     parser.add_argument(
         "--allow-live", action="store_true", help=f"allow port {_LIVE_PORT}, the live hub"
     )
     args = parser.parse_args(argv)
+    # Stripped: a stray newline would make the header illegal, and the error would quote it.
+    token = (args.token or os.environ.get("V4ULT_HUB_TOKEN") or "").strip()
+    if not token:
+        parser.error("no token: set V4ULT_HUB_TOKEN or pass --token")
     try:
         url = urlsplit(args.url)
         port = url.port
@@ -173,7 +178,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     # trust_env=False: a proxy from the environment must not see the token.
     with httpx.Client(base_url=args.url, timeout=30, trust_env=False) as client:
-        return report(run_checks(client, args.token))
+        return report(run_checks(client, token))
 
 
 if __name__ == "__main__":
