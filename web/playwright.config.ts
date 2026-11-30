@@ -15,6 +15,7 @@ const baseURL = `http://127.0.0.1:${PORT}` // not "localhost": the owner check w
 export default defineConfig({
   testDir: 'tests/e2e',
   workers: 1,
+  globalTeardown: './tests/e2e/teardown.ts',
   use: {
     baseURL,
     browserName: 'chromium',
@@ -27,7 +28,7 @@ export default defineConfig({
       command: 'uv run v4ult-hub',
       cwd: '../hub',
       url: `http://127.0.0.1:${HUB_PORT}`, // answers 403, which counts as up
-      timeout: 120_000,
+      timeout: 300_000, // a first run downloads the embedding model (bge-small)
       env: {
         V4ULT_HUB_VAULT_PATH: join(dir, 'vault'),
         V4ULT_HUB_DATA_DIR: join(dir, 'data'),
