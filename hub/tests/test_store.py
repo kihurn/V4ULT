@@ -140,6 +140,15 @@ def test_resolve_entity_case_and_alias(store):
     assert store.resolve_entity("Assistant/Memory", "Mom") is None
 
 
+def test_resolve_entity_prefers_the_exact_name(store):
+    # Names that differ only in an invisible character count as one, the typed one first.
+    for stem in ("a\u200db", "ab"):
+        add(store, f"P/{stem}.md", "x")
+    assert store.resolve_entity("P", "AB") == "P/ab.md"
+    assert store.resolve_entity("P", "a\u200db") == "P/a\u200db.md"
+    assert store.resolve_entity("P", "a\u200bb") == "P/ab.md"
+
+
 def test_list_notes_filters_and_order(store):
     add(store, "Lists/Old.md", "---\ntype: list\ncreated: 2026-01-01\nupdated: 2026-01-05\n---\nx")
     add(store, "Lists/New.md", "---\ntype: list\nupdated: 2026-11-29T10:00:00\n---\n# Groceries")

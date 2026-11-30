@@ -276,10 +276,11 @@ def test_deeply_nested_frontmatter_400(env, client):
     assert not (env.vault / "Notes/x.md").exists()
 
 
-def test_unexpected_error_is_not_500(env, client, caplog):
-    (env.vault / "Notes").mkdir()
-    # Valid YAML that cannot become JSON: a date as a nested key.
-    (env.vault / "Notes/odd.md").write_text(f"---\na:\n  2026-01-01: {MARKER}\n---\n")
+def test_unexpected_error_is_not_500(env, client, caplog, monkeypatch):
+    def bug(path):
+        raise TypeError(MARKER)
+
+    monkeypatch.setattr(env.core.documents, "read", bug)
     res = client.get(f"{DOCS}/Notes/odd.md")
     assert res.status_code == 503 and MARKER not in res.text
     assert "TypeError" in caplog.text and MARKER not in caplog.text
@@ -343,6 +344,39 @@ def test_lookalike_assistant_folder_is_not_writable(env, client):
     res = client.post(f"{DOCS}/Assistant%E2%80%8B/x.md/append", json={"text": "y", "source": "o"})
     assert res.status_code == 403
     assert note.read_bytes() == b"# hand\n"
+
+
+@pytest.mark.parametrize(
+    ("yaml", "expected"),
+    [
+        ("when: 2026-11-29 10:00:00", {"when": "2026-11-29T10:00:00"}),
+        ("log:\n  2026-11-28: done", {"log": {"2026-11-28": "done"}}),
+        ("log:\n  seen: [2026-11-27 09:30:00]", {"log": {"seen": ["2026-11-27T09:30:00"]}}),
+        ("log: [{2026-11-28: 2026-11-29}]", {"log": [{"2026-11-28": "2026-11-29"}]}),
+        ("1: {null: yes}", {"1": {"None": True}}),
+        ("x: [.nan, -.inf, 1.5]", {"x": ["nan", "-inf", 1.5]}),
+        ("x: &a [1, *a]", {"x": [1, "..."]}),
+        ("x: &a [1]\ny: *a", {"x": [1], "y": [1]}),
+    ],
+)
+def test_any_valid_frontmatter_reads_the_same_everywhere(env, yaml, expected):
+    by_hand(env, "Notes/d.md", f"---\n{yaml}\n---\n# D\nzebra\n")
+    env.settle()
+    client = env.client()
+    for url in (f"{DOCS}/Notes/d.md", "/v1/notes/Notes/d.md"):
+        res = client.get(url)
+        assert res.status_code == 200, res.text
+        assert res.json()["frontmatter"] == expected, url
+    hits = client.post("/vault/v1/search", json={"query": "zebra", "folder": "Notes"}).json()
+    assert [hit["frontmatter"] for hit in hits["hits"]] == [expected]
+
+
+def test_escaped_surrogate_in_frontmatter_reads(env, client):
+    # Search sees no frontmatter here: its YAML parser refuses the escape.
+    by_hand(env, "Notes/d.md", '---\n"k\\ud800": "v\\udc00"\n---\n# D\n')
+    for url in (f"{DOCS}/Notes/d.md", "/v1/notes/Notes/d.md"):
+        res = client.get(url)
+        assert res.status_code == 200 and res.json()["frontmatter"] == {"k?": "v?"}, url
 
 
 @pytest.mark.parametrize(

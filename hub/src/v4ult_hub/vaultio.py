@@ -13,7 +13,6 @@ import stat
 import sys
 import tempfile
 import threading
-import unicodedata
 from collections.abc import Callable
 from datetime import date, datetime
 from pathlib import Path
@@ -21,6 +20,7 @@ from pathlib import Path
 import yaml
 
 from v4ult_hub.indexer import Indexer, is_ignored
+from v4ult_hub.notes import visible
 
 log = logging.getLogger(__name__)
 
@@ -64,22 +64,9 @@ _SEEDS = {
 }
 
 
-def _visible(name: str) -> str:
-    """``name`` without invisible format characters (zero width, bidi), in NFC."""
-    # Dropped before NFC, which they would otherwise block.
-    return unicodedata.normalize(
-        "NFC", "".join(char for char in name if unicodedata.category(char) != "Cf")
-    )
-
-
-def fold_name(name: str) -> str:
-    """The form in which two names count as one: a hand-typed name may differ in these."""
-    return _visible(name).casefold()
-
-
 def sanitize_name(name: str) -> str:
     """A safe filename stem for ``name``; ``ValueError`` if nothing usable is left."""
-    name = _visible(name)  # an invisible character would make a look-alike of another name
+    name = visible(name)  # an invisible character would make a look-alike of another name
     cleaned = _cap(_UNSAFE.sub("-", name).strip(". "))
     first, dot, rest = cleaned.partition(".")
     if first.rstrip(" ").upper() in _RESERVED:

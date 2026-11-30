@@ -3,7 +3,6 @@
 Everything under ``Assistant/`` is the memory writer's; this module refuses to write there.
 """
 
-import json
 import logging
 import re
 import time
@@ -17,6 +16,7 @@ import yaml
 from v4ult_hub import vaultio
 from v4ult_hub.config import HubSettings
 from v4ult_hub.indexer import Indexer, is_ignored
+from v4ult_hub.notes import fold_name, jsonable
 from v4ult_hub.store import Store
 from v4ult_hub.vault_models import (
     ChecklistItem,
@@ -42,10 +42,8 @@ def _entry_named(directory: Path, name: str) -> str | None:
     """An existing entry matching ``name`` in any case: Windows cannot hold two."""
     if not directory.is_dir():
         return None
-    wanted = vaultio.fold_name(name)
-    return next(
-        (p.name for p in sorted(directory.iterdir()) if vaultio.fold_name(p.name) == wanted), None
-    )
+    wanted = fold_name(name)
+    return next((p.name for p in sorted(directory.iterdir()) if fold_name(p.name) == wanted), None)
 
 
 def _checkboxes(lines: list[str]) -> list[tuple[int, str, bool, str]]:
@@ -107,7 +105,7 @@ class DocumentWriter:
         op = DocumentOp(action="create", path=rel, source=req.source, create=request)
         self._compose(request).encode("utf-8")  # unusable text is refused now, not later
         with self._queue.lock:
-            key = vaultio.fold_name(rel)
+            key = fold_name(rel)
             queued = {
                 r.get("doc", {}).get("action") for r in self._queue.entries if r["key"] == key
             }
@@ -153,8 +151,7 @@ class DocumentWriter:
             ChecklistItem(text=rest.strip(), done=done)
             for _, _, done, rest in _checkboxes(body.split("\n"))
         ]
-        safe = json.loads(json.dumps({str(k): v for k, v in meta.items()}, default=str))
-        return DocumentResponse(path=rel, frontmatter=safe, body=body, items=items)
+        return DocumentResponse(path=rel, frontmatter=jsonable(meta), body=body, items=items)
 
     # -- how an operation runs
 
@@ -164,10 +161,7 @@ class DocumentWriter:
         op = op.model_copy(update={"path": rel})
         with self._queue.lock:
             # A queued create may be about to make the note.
-            if (
-                vaultio.fold_name(rel) not in self._queue.waiting()
-                and not (self._vault / rel).is_file()
-            ):
+            if fold_name(rel) not in self._queue.waiting() and not (self._vault / rel).is_file():
                 raise FileNotFoundError(f"no such note: {rel}")
             if op.action == "delete":
                 # What was asked to be deleted: a deferred retry must not take a later version.
@@ -190,7 +184,7 @@ class DocumentWriter:
         return self._attempt(op, waiting)
 
     def _attempt(self, op: DocumentOp, waiting: set[str]) -> tuple[str, str, str]:
-        key = vaultio.fold_name(op.path)
+        key = fold_name(op.path)
         status, reason = outcome(lambda: key not in waiting and self._write(op), key)
         return status, key, reason
 
@@ -336,7 +330,7 @@ class DocumentWriter:
             raise PermissionError(f"path outside the vault: {rel!r}")
         # Both as asked and as resolved: a symlink must not lead into a protected folder.
         for candidate in (rel, resolved.relative_to(root).as_posix()):
-            parts = [vaultio.fold_name(part) for part in candidate.split("/")]
+            parts = [fold_name(part) for part in candidate.split("/")]
             if (
                 parts[0].strip(". ") == "assistant"
                 or any(part.startswith(".") for part in parts)

@@ -8,12 +8,11 @@ import re
 import sqlite3
 import threading
 from dataclasses import dataclass
-from datetime import date
 from pathlib import Path, PurePosixPath
 
 import sqlite_vec
 
-from v4ult_hub.notes import ParsedNote
+from v4ult_hub.notes import ParsedNote, fold_name, jsonable
 
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
@@ -38,22 +37,9 @@ class NoteMeta:
     updated: str | None
 
 
-def _jsonable(value: object) -> object:
-    """YAML yields dates, sets and non-string keys; JSON takes none of them."""
-    if isinstance(value, dict):
-        return {str(_jsonable(k)): _jsonable(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple, set)):
-        return [_jsonable(v) for v in value]
-    if value is None or isinstance(value, (str, int, float)):
-        return value
-    if isinstance(value, date):  # includes datetime
-        return value.isoformat()
-    return str(value)
-
-
 def _iso(value: object) -> str | None:
     """An ISO date or datetime string, else None so it cannot break date filters."""
-    value = _jsonable(value)
+    value = jsonable(value)
     return value if isinstance(value, str) and _ISO_DATE.match(value) else None
 
 
@@ -130,7 +116,7 @@ class Store:
         row = (
             note.note_path,
             mtime,
-            json.dumps(_jsonable(note.frontmatter)),
+            json.dumps(jsonable(note.frontmatter)),
             note.type,
             path.stem.casefold(),
             folder,
@@ -242,16 +228,18 @@ class Store:
 
     def resolve_entity(self, folder: str, name: str) -> str | None:
         """A note directly in ``folder`` named ``name``, else one listing it as an alias."""
-        wanted = name.casefold()
+        wanted = fold_name(name)
         rows = self._query(
             "SELECT path, stem, aliases FROM notes WHERE folder = ? ORDER BY path",
             (folder.rstrip("/"),),
         )
-        for path, stem, _ in rows:
-            if stem == wanted:
+        # Folded here, not when indexing: rows already indexed hold names as typed.
+        # A stable sort: the stem exactly as asked wins over its look-alikes.
+        for path, stem, _ in sorted(rows, key=lambda row: row[1] != name.casefold()):
+            if fold_name(stem) == wanted:
                 return path
         for path, _, aliases in rows:
-            if wanted in (alias.casefold() for alias in json.loads(aliases)):
+            if wanted in map(fold_name, json.loads(aliases)):
                 return path
         return None
 

@@ -19,6 +19,7 @@ from va_contracts.hub import MemoryOp, NoteType, WriteMemoryResponse
 from v4ult_hub import vaultio
 from v4ult_hub.config import HubSettings
 from v4ult_hub.indexer import Indexer
+from v4ult_hub.notes import fold_name
 from v4ult_hub.store import Store
 
 log = logging.getLogger(__name__)
@@ -277,8 +278,6 @@ class MemoryWriter:
             rel = (
                 self._indexed(folder, name)
                 or self._indexed(folder, stem)
-                # The store compares code points: an alias may be typed decomposed.
-                or self._indexed(folder, unicodedata.normalize("NFD", name))
                 or self._on_disk(folder, stem)
                 or f"{folder}/{stem}.md"
             )
@@ -300,8 +299,7 @@ class MemoryWriter:
         matches = [
             path
             for path in sorted(directory.iterdir())
-            if path.suffix.lower() == ".md"
-            and vaultio.fold_name(path.stem) == vaultio.fold_name(stem)
+            if path.suffix.lower() == ".md" and fold_name(path.stem) == fold_name(stem)
         ]
         for path in matches:
             if path.is_file():

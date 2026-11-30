@@ -1,7 +1,10 @@
 """Markdown note parser: frontmatter, heading chunks, wiki links."""
 
+import math
 import re
+import unicodedata
 from dataclasses import dataclass, field
+from datetime import date
 
 import frontmatter
 import yaml
@@ -27,6 +30,42 @@ class ParsedNote:
     links: list[str]
     aliases: list[str] = field(default_factory=list)
     title: str | None = None  # first level-1 heading
+
+
+def visible(name: str) -> str:
+    """``name`` without invisible format characters (zero width, bidi), in NFC."""
+    # Dropped before NFC, which they would otherwise block.
+    return unicodedata.normalize(
+        "NFC", "".join(char for char in name if unicodedata.category(char) != "Cf")
+    )
+
+
+def fold_name(name: str) -> str:
+    """The form in which two names count as one: a hand-typed name may differ in these."""
+    return visible(name).casefold()
+
+
+def jsonable(value: object, _within: frozenset[int] = frozenset()) -> object:
+    """Frontmatter as JSON can carry it: whatever valid YAML holds, this takes.
+
+    Dates become ISO strings, keys become strings, and a list or mapping that holds
+    itself is cut off with ``"..."``.
+    """
+    if isinstance(value, (dict, list, tuple, set)):
+        if id(value) in _within:
+            return "..."
+        within = _within | {id(value)}
+        if isinstance(value, dict):
+            return {str(jsonable(k, within)): jsonable(v, within) for k, v in value.items()}
+        return [jsonable(v, within) for v in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if value is None or isinstance(value, (int, float)):
+        return value
+    if isinstance(value, date):  # includes datetime
+        return value.isoformat()
+    # A lone surrogate, which YAML can escape, cannot be encoded.
+    return str(value).encode("utf-8", "replace").decode("utf-8")
 
 
 def extract_links(text: str) -> list[str]:
@@ -87,7 +126,7 @@ def _aliases(value: object) -> list[str]:
         value = [value]
     if not isinstance(value, list):
         return []
-    return [str(item) for item in value if item is not None]
+    return [str(jsonable(item)) for item in value if item is not None]
 
 
 def parse_note(note_path: str, text: str) -> ParsedNote:
