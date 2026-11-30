@@ -6,7 +6,27 @@ import { stem } from '../reminders/reminders'
 
 export { finalizeNote } from '../../sync/db'
 
-/** The local copy, refreshed after every store change. */
+const same = (a: LocalDoc, b: LocalDoc) =>
+  a.path === b.path && a.text === b.text && a.version === b.version && a.modified === b.modified &&
+  a.read_only === b.read_only && a.draft === b.draft
+
+/** `next`, reusing the objects of `prev` that did not change; `prev` itself when nothing did. */
+export function reuseDocs(prev: LocalDoc[], next: LocalDoc[]): LocalDoc[] {
+  const old = new Map(prev.map((d) => [d.path, d]))
+  let unchanged = prev.length === next.length
+  const out = next.map((d, i) => {
+    const o = old.get(d.path)
+    const keep = o && same(o, d) ? o : d
+    if (keep !== prev[i]) unchanged = false
+    return keep
+  })
+  return unchanged ? prev : out
+}
+
+/**
+ * The local copy, refreshed after every store change. Unchanged docs keep their identity, so a save that
+ * changes one note does not make every screen and row render again; overlapping reloads run once more at most.
+ */
 export function useDocs(): LocalDoc[] {
   const [docs, setDocs] = useState<LocalDoc[]>([])
   useEffect(() => {
@@ -15,9 +35,25 @@ export function useDocs(): LocalDoc[] {
     getStore()
       .then((store) => {
         if (unmounted) return
-        const load = () => void store.docs().then((d) => !unmounted && setDocs(d))
-        leave = store.subscribe(load)
-        load()
+        let loading = false
+        let again = false
+        const load = async () => {
+          if (loading) return void (again = true)
+          loading = true
+          try {
+            do {
+              again = false
+              const d = await store.docs()
+              if (!unmounted) setDocs((prev) => reuseDocs(prev, d))
+            } while (again && !unmounted)
+          } catch (e) {
+            console.error(e)
+          } finally {
+            loading = false
+          }
+        }
+        leave = store.subscribe(() => void load())
+        void load()
       })
       .catch(console.error)
     return () => {

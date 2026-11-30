@@ -8,6 +8,8 @@ export function PixelBackground() {
     const ctx = canvas.getContext('2d')
     if (!ctx) return
     const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+    // Phones draw it once: a repainting canvas under blurred chrome re-composites every layer, every tick.
+    const still = () => reduced.matches || matchMedia('(pointer: coarse)').matches
     let frame = 0, last = 0
     function draw(time: number) {
       const width = innerWidth, height = innerHeight, dpr = Math.min(devicePixelRatio || 1, 2)
@@ -16,7 +18,7 @@ export function PixelBackground() {
       }
       ctx!.setTransform(dpr, 0, 0, dpr, 0, 0)
       ctx!.clearRect(0, 0, width, height)
-      const tick = reduced.matches ? 0 : time / 1000
+      const tick = still() ? 0 : time / 1000
       for (let x = 0; x < width; x += 28) {
         for (let y = 0; y < height; y += 28) {
           const seed = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453
@@ -35,7 +37,7 @@ export function PixelBackground() {
     function restart() {
       cancelAnimationFrame(frame)
       draw(performance.now())
-      if (!document.hidden && !reduced.matches) frame = requestAnimationFrame(loop)
+      if (!document.hidden && !still()) frame = requestAnimationFrame(loop)
     }
     restart()
     document.addEventListener('visibilitychange', restart)
