@@ -1,5 +1,6 @@
 // Client for the hub's dashboard API. No token: `tailscale serve` identifies the user.
-// A failed request rejects with fetch's own TypeError; an HTTP error with one of the classes below.
+// A failed request rejects with fetch's own TypeError, or a DOMException after the time limit;
+// an HTTP error rejects with one of the classes below.
 
 export type DocMeta = {
   path: string
@@ -36,12 +37,19 @@ export class TooLargeError extends Error {
   }
 }
 
+const TIMEOUT_MS = 15_000
+const SLOW_LINK_BYTES_PER_S = 50_000 // weak mobile signal: big notes get longer to upload
+
 async function request(path: string, method = 'GET', body?: unknown): Promise<Response> {
+  const json = body === undefined ? undefined : JSON.stringify(body)
+  const upload = json === undefined ? 0 : (json.length * 1000) / SLOW_LINK_BYTES_PER_S
   const response = await fetch(`/app/v1/${path}`, {
     method,
     credentials: 'same-origin',
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    // A network that drops tailnet traffic would otherwise leave a request hanging for minutes.
+    signal: AbortSignal.timeout(TIMEOUT_MS + upload),
+    headers: json === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: json,
   })
   if (response.status === 409) throw new ConflictError((await response.json()).current ?? null)
   if (response.status === 413) throw new TooLargeError()

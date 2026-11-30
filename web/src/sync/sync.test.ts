@@ -158,6 +158,15 @@ describe('outbox', () => {
     await store.queueMove('Notes/b.md', 'Notes/c.md')
     expect([...(await store.paths())].sort()).toEqual(['Notes/a.md', 'Notes/b.md', 'Notes/c.md'])
   })
+  it('tells listeners about a change until they leave', async () => {
+    let changes = 0
+    const leave = store.subscribe(() => changes++)
+    await store.saveLocal('Notes/a.md', 'a')
+    expect(changes).toBe(1)
+    leave()
+    await store.saveLocal('Notes/a.md', 'b')
+    expect(changes).toBe(1)
+  })
   it('applyTick flips status and the first box only', () => {
     expect(applyTick(task + '- [ ] other\n', true)).toBe('---\ntype: task\nstatus: done\n---\n- [x] ML Midterm\n- [ ] other\n')
     expect(applyTick(applyTick(task, true), false)).toBe(task)
@@ -331,6 +340,17 @@ describe('syncOnce', () => {
   })
   it('is neither denied nor offline after a good sync', async () => {
     expect(await sync()).toMatchObject({ denied: false, offline: false })
+  })
+  it.each(['TimeoutError', 'AbortError'])('treats a request ended by %s as offline and keeps the outbox', async (name) => {
+    await store.saveLocal('Notes/a.md', 'a')
+    await store.saveLocal('Notes/b.md', 'b')
+    hub.fail.set('Notes/a.md', new DOMException('timed out', name))
+    expect(await sync()).toMatchObject({ offline: true, sent: 0, failed: [] })
+    expect(await store.outbox()).toHaveLength(2)
+  })
+  it('reports a document list that timed out as offline', async () => {
+    hub.fail.set('', new DOMException('timed out', 'TimeoutError'))
+    expect(await sync()).toMatchObject({ offline: true, denied: false })
   })
   it.each([403, 422, 500])('keeps an entry answered with %i and sends the rest', async (status) => {
     await store.saveLocal('Notes/bad.md', 'bad')

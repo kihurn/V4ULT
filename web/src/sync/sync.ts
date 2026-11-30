@@ -32,7 +32,12 @@ export function syncOnce(store: Store, hub: SyncApi, device: string, now: () => 
 
 const isStatus = (error: unknown, ...statuses: number[]) => error instanceof ApiError && statuses.includes(error.status)
 // fetch rejects with TypeError; a captive portal's HTML gives SyntaxError; 502-504 is the proxy without a hub.
-const isOffline = (error: unknown) => error instanceof TypeError || error instanceof SyntaxError || isStatus(error, 502, 503, 504)
+// A request that hit its time limit rejects with a DOMException.
+const isOffline = (error: unknown) =>
+  error instanceof TypeError ||
+  error instanceof SyntaxError ||
+  (error instanceof DOMException && (error.name === 'TimeoutError' || error.name === 'AbortError')) ||
+  isStatus(error, 502, 503, 504)
 
 async function sync(store: Store, hub: SyncApi, device: string, now: () => Date): Promise<SyncReport> {
   const report: SyncReport = { sent: 0, pulled: 0, conflicts: [], tooLarge: [], failed: [], offline: false, denied: false }

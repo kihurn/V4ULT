@@ -1,13 +1,46 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { VitePWA } from 'vite-plugin-pwa'
 
 // In production `tailscale serve` adds this header. Dev only, and only on 127.0.0.1:
 // whoever reaches the dev server gets owner access to the hub.
 const owner = process.env.V4ULT_DEV_OWNER
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    // The injected registerSW.js only registers. Never import `virtual:pwa-register`: with autoUpdate it
+    // reloads the page on `controlling` and drops the last second of editor text. Never lazy-load the
+    // editor chunk: `cleanupOutdatedCaches` would delete it under a running page.
+    VitePWA({
+      registerType: 'autoUpdate',
+      includeManifestIcons: false, // the globs below already precache them
+      manifest: {
+        name: 'V4ULT',
+        short_name: 'V4ULT',
+        description: 'V4ULT — a little space for everything on your mind.',
+        display: 'standalone',
+        background_color: '#161719',
+        theme_color: '#161719',
+        icons: [192, 512].map((size) => ({ src: `/icon-${size}.png`, sizes: `${size}x${size}`, type: 'image/png' })),
+      },
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,png,json}'],
+        globIgnores: ['background.png'], // unused, 660 kB
+        navigateFallbackDenylist: [/^\/app\//],
+        // Inter, so the installed app looks the same offline.
+        runtimeCaching: [
+          {
+            urlPattern: /^https:\/\/fonts\.(googleapis|gstatic)\.com\//,
+            handler: 'StaleWhileRevalidate',
+            options: { cacheName: 'fonts' },
+          },
+        ],
+      },
+    }),
+  ],
   server: {
     proxy: {
       '/app/v1': {
