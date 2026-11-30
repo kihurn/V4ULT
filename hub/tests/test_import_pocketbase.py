@@ -503,3 +503,57 @@ def test_a_write_the_hub_skips(pb, reason, found, status):
     client = pb.httpx.Client(transport=pb.httpx.MockTransport(handler), base_url="http://hub")
     [result] = pb.send(client, TOKEN, pb.plan({"tasks": [record("t1", "Groceries")]}))
     assert result.status == status
+
+
+# ---------------------------------------------------------------- where the token comes from
+
+
+@pytest.mark.parametrize(
+    ("env", "argv", "expected"),
+    [
+        ("from-env", [], "from-env"),
+        ("  from-env\r\n", [], "from-env"),
+        ("from-env", ["--token", "from-flag"], "from-flag"),
+        (None, ["--token", " from-flag\n"], "from-flag"),
+        ("from-env", ["--token", ""], "from-env"),
+    ],
+)
+def test_token_from_flag_or_environment(pb, tmp_path, monkeypatch, env, argv, expected):
+    monkeypatch.delenv("V4ULT_HUB_TOKEN", raising=False)
+    if env is not None:
+        monkeypatch.setenv("V4ULT_HUB_TOKEN", env)
+    used = []
+
+    def handler(request):
+        used.append(request.headers["authorization"])
+        return pb.httpx.Response(401)
+
+    mocked(pb, monkeypatch, handler)
+    directory = export(tmp_path, **sample())
+    assert pb.main(["--export", str(directory), "--url", "http://hub", *argv]) == 2
+    assert used == [f"Bearer {expected}"]
+
+
+@pytest.mark.parametrize("env", [None, "", "  \n"])
+def test_without_a_token_nothing_connects(pb, tmp_path, monkeypatch, capsys, env):
+    monkeypatch.delenv("V4ULT_HUB_TOKEN", raising=False)
+    if env is not None:
+        monkeypatch.setenv("V4ULT_HUB_TOKEN", env)
+    monkeypatch.setattr(pb.httpx, "Client", None)
+    directory = export(tmp_path, **sample())
+    with pytest.raises(SystemExit) as stop:
+        pb.main(["--export", str(directory), "--url", "http://PRIVMARK"])
+    assert stop.value.code == 2
+    output = capsys.readouterr()
+    assert "no token: set V4ULT_HUB_TOKEN" in output.err
+    assert "PRIVMARK" not in output.err + output.out
+
+
+def test_unusable_token_from_the_environment_is_not_echoed(pb, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("V4ULT_HUB_TOKEN", "secret value")
+    monkeypatch.setattr(pb.httpx, "Client", None)
+    directory = export(tmp_path, **sample())
+    with pytest.raises(SystemExit) as stop:
+        pb.main(["--export", str(directory), "--url", "http://hub"])
+    assert stop.value.code == 2
+    assert "secret" not in "".join(capsys.readouterr())

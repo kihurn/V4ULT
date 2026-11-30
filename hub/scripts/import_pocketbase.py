@@ -8,6 +8,7 @@ Exits 1 if any record was not imported, 2 if nothing could be started.
 import argparse
 import html
 import json
+import os
 import re
 from collections import Counter
 from dataclasses import dataclass
@@ -428,13 +429,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.partition("\n")[0], allow_abbrev=False)
     parser.add_argument("--export", type=Path, required=True, help="folder with the JSON files")
     parser.add_argument("--url", required=True, help="the hub, as http://host:port")
-    parser.add_argument("--token", required=True)
+    parser.add_argument("--token", help="default: $V4ULT_HUB_TOKEN, which stays out of history")
     parser.add_argument("--dry-run", action="store_true", help="map and count, send nothing")
     args, extra = parser.parse_known_args(argv)
     if extra:  # never echoed: a stray word may be part of the token
         parser.error("unrecognized arguments")
-    if not re.fullmatch(r"[!-~]+", args.token):
-        parser.error("--token must be printable ASCII without spaces")
+    # Stripped: a stray newline would make the header illegal, and the error would quote it.
+    token = (args.token or os.environ.get("V4ULT_HUB_TOKEN") or "").strip()
+    if not token:
+        parser.error("no token: set V4ULT_HUB_TOKEN or pass --token")
+    if not re.fullmatch(r"[!-~]+", token):
+        parser.error("the token must be printable ASCII without spaces")
     url = urlsplit(args.url)
     if url.scheme not in ("http", "https") or not url.hostname:
         parser.error("--url must be http://host:port")
@@ -454,12 +459,12 @@ def main(argv: list[str] | None = None) -> int:
             check = client.get(
                 "/vault/v1/documents",
                 params={"limit": 1},
-                headers={"Authorization": f"Bearer {args.token}"},
+                headers={"Authorization": f"Bearer {token}"},
             )
             if check.status_code != 200:
                 print(f"the hub refused the request: status {check.status_code}")
                 return 2
-            results = send(client, args.token, entries)
+            results = send(client, token, entries)
     except (httpx.HTTPError, httpx.InvalidURL) as error:
         print(f"cannot reach the hub: {type(error).__name__}")
         return 2
