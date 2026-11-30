@@ -10,11 +10,13 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from va_contracts.hub import NoteType
 
 from v4ult_hub.api import create_app
 from v4ult_hub.config import HubSettings
 from v4ult_hub.core import HubCore
 from v4ult_hub.embed import HashEmbedder
+from v4ult_hub.writer import entity_note_path
 
 SCRIPT = Path(__file__).parents[1] / "scripts" / "import_pocketbase.py"
 TOKEN = "test-token-123"
@@ -667,3 +669,21 @@ def test_unclosed_tags_do_not_take_quadratic_time(pb, content):
 )
 def test_hidden_parts_and_links_are_matched_left_to_right(pb, content, text):
     assert pb.plain_text(content) == text
+
+
+@pytest.mark.parametrize("title", ["<iframe src=x>", "a <svg onload=x> b", "<!-- hidden"])
+def test_no_live_html_in_a_title(pb, hub, tmp_path, title):
+    collections = {
+        "tasks": [record("t", title)],
+        "notes": [record("n", title, content="text")],
+        "items": [record("e", title, kind="event", content="fact")],
+    }
+    results = run(pb, hub, tmp_path, **collections)
+    assert [r.status for r in results] == ["imported", "imported", "merged"]
+    event = entity_note_path(NoteType.event, results[2].entry.title)
+    for path in (results[0].path, results[1].path, event):
+        body = hub.read(path).body
+        assert not LIVE.search(body), body
+        assert "&lt;" in body
+    again = run(pb, hub, tmp_path, **collections)
+    assert [r.status for r in again] == ["skipped", "skipped", "merged"]

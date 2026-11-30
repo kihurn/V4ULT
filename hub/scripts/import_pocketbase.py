@@ -257,7 +257,7 @@ def _event(entry: Entry, record: dict) -> None:
 def _map(entry: Entry, record: object) -> None:
     if not isinstance(record, dict):
         raise _Bad("not a record")
-    entry.title = one_line(_text(record, "title"))
+    entry.title = _inert(one_line(_text(record, "title")))  # the hub writes it as a heading
     if not entry.title:
         raise _Bad("no title")
     try:
