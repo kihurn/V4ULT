@@ -11,12 +11,14 @@ function useDocs() {
   useEffect(() => {
     let leave = () => {};
     let unmounted = false;
-    void getStore().then((store) => {
-      if (unmounted) return;
-      const load = () => void store.docs().then(setDocs);
-      leave = store.subscribe(load);
-      load();
-    });
+    getStore()
+      .then((store) => {
+        if (unmounted) return;
+        const load = () => void store.docs().then(setDocs);
+        leave = store.subscribe(load);
+        load();
+      })
+      .catch(console.error);
     return () => {
       unmounted = true;
       leave();

@@ -176,6 +176,12 @@ describe('useSync', () => {
     expect(sync.conflicts).toEqual(['b.md'])
     expect(localStorage.getItem('v4ult.conflicts')).toBe('["b.md"]')
   })
+  it.each(['{broken', '{"a":1}', 'null', '[1,"a.md"]'])('starts from usable conflicts when %s was saved', async (saved) => {
+    localStorage.setItem('v4ult.conflicts', saved)
+    await mount()
+    expect(sync.state).toBe('synced')
+    expect(sync.conflicts).toEqual(saved.startsWith('[') ? ['a.md'] : [])
+  })
   it('survives a sync that throws', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     hub.run.mockImplementationOnce(async () => {

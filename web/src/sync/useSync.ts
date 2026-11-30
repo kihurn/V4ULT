@@ -39,13 +39,23 @@ export function deviceName(): string {
   return name
 }
 
+/** The saved conflict paths; none if what was saved cannot be read. */
+function savedConflicts(): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(CONFLICTS) ?? '[]')
+    return Array.isArray(saved) ? saved.filter((path) => typeof path === 'string') : []
+  } catch {
+    return []
+  }
+}
+
 function restore(): SyncStatus {
   const last = localStorage.getItem(LAST_SYNCED)
   return {
     state: 'syncing',
     pending: 0,
     lastSynced: last ? new Date(last) : null,
-    conflicts: JSON.parse(localStorage.getItem(CONFLICTS) ?? '[]'),
+    conflicts: savedConflicts(),
     tooLarge: [],
     failed: [],
     denied: false,
