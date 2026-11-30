@@ -128,7 +128,8 @@ def test_contract_test_against_testclient(contract_test, tmp_path):
     results = list(contract_test.run_checks(client, TOKEN))
     assert [r for r in results if not r.ok] == []
     names = [r.name for r in results]
-    assert len(names) == len(set(names)) == 2 * len(ENDPOINTS) - 1
+    assert len(names) == len(set(names)) == 2 * len(ENDPOINTS)
+    assert "health without token is 200" in names
     for route in ENDPOINTS:
         assert route in names
         assert (f"{route} without token is 401" in names) == (route != "health")
@@ -151,6 +152,7 @@ def test_contract_test_fails_when_a_route_is_open(contract_test):
     results = {r.name: r for r in contract_test.run_checks(client, TOKEN)}
     assert not results["search"].ok  # 200, but not a SearchResponse
     assert not results["search without token is 401"].ok
+    assert not results["health without token is 200"].ok  # 200, but not a HealthResponse
 
 
 def test_contract_test_refuses_live_port(contract_test, monkeypatch, capsys):
@@ -165,6 +167,19 @@ def test_contract_test_refuses_live_port(contract_test, monkeypatch, capsys):
     assert "--allow-live" in capsys.readouterr().err
     with pytest.raises(AssertionError):  # allowed: it goes on to connect
         contract_test.main(["--url", url, "--token", TOKEN, "--allow-live"])
+
+
+def test_contract_test_fails_when_health_needs_a_token(contract_test):
+    health = {"status": "ok", "notes_indexed": 1, "embed_model": "m"}
+
+    def answer(request):
+        return httpx.Response(200 if "authorization" in request.headers else 401, json=health)
+
+    client = httpx.Client(transport=httpx.MockTransport(answer), base_url="http://hub")
+    results = {r.name: r for r in contract_test.run_checks(client, TOKEN)}
+    assert results["health"].ok
+    open_health = results["health without token is 200"]
+    assert (open_health.ok, open_health.detail) == (False, "status 401")
 
 
 # ---------------------------------------------------------------- bench_search
