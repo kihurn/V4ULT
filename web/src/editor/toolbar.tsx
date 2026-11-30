@@ -1,5 +1,7 @@
 import { type EditorView } from '@codemirror/view'
-import { useEffect, useState } from 'react'
+import { Bold, ChevronDown, Heading, Link2, ListChecks, type LucideIcon } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { CHECKBOX } from './checkbox'
 
 const LIST = /^(\s*)(?:[-*+]|\d+[.)])\s+/
@@ -50,40 +52,61 @@ export function link(view: EditorView) {
   view.focus()
 }
 
-const BUTTONS: [string, string, (v: EditorView) => void][] = [
-  ['Checklist', '☐', checklist],
-  ['Heading', 'H', heading],
-  ['Bold', 'B', bold],
-  ['Link', '🔗', link],
+const BUTTONS: [string, LucideIcon, (v: EditorView) => void][] = [
+  ['Checklist', ListChecks, checklist],
+  ['Heading', Heading, heading],
+  ['Bold', Bold, bold],
+  ['Link', Link2, link],
 ]
 
-/** Buttons that ride above the on-screen keyboard. Renders nothing on devices without touch. */
+/**
+ * Buttons that ride above the on-screen keyboard, while the note has focus. Renders nothing on devices
+ * without touch. It lives in `body`, so no transformed ancestor can capture its fixed position, and it
+ * follows the keyboard with a transform written straight to the element: no React render per scroll event.
+ */
 export function Toolbar({ view }: { view: EditorView | null }) {
-  const [lift, setLift] = useState(0)
+  const bar = useRef<HTMLDivElement>(null)
+  const [focused, setFocused] = useState(false)
   const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
   useEffect(() => {
+    if (!view || !touch) return
+    const sync = () => setFocused(view.hasFocus)
+    const dom = view.contentDOM
+    dom.addEventListener('focus', sync)
+    dom.addEventListener('blur', sync)
+    sync()
+    return () => {
+      dom.removeEventListener('focus', sync)
+      dom.removeEventListener('blur', sync)
+    }
+  }, [view, touch])
+  useEffect(() => {
     const vv = window.visualViewport
-    if (!vv || !touch) return
-    const fit = () => setLift(Math.max(0, window.innerHeight - vv.height - vv.offsetTop))
+    if (!vv || !focused) return
+    let frame = 0
+    const fit = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        const lift = Math.max(0, window.innerHeight - vv.height - vv.offsetTop)
+        if (bar.current) {
+          bar.current.style.transform = `translateY(${-lift}px)`
+          bar.current.classList.toggle('docked', lift > 0)
+        }
+      })
+    }
     fit()
     vv.addEventListener('resize', fit)
     vv.addEventListener('scroll', fit)
     return () => {
+      cancelAnimationFrame(frame)
       vv.removeEventListener('resize', fit)
       vv.removeEventListener('scroll', fit)
     }
-  }, [touch])
-  if (!touch || !view) return null
-  return (
-    <div
-      role="toolbar"
-      aria-label="Formatting"
-      style={{
-        position: 'fixed', left: 0, right: 0, bottom: lift, display: 'flex', gap: 8, padding: '8px 12px',
-        background: 'var(--glass-tint)', backdropFilter: 'blur(var(--glass-blur))', zIndex: 20,
-      }}
-    >
-      {BUTTONS.map(([label, glyph, run]) => (
+  }, [focused])
+  if (!touch || !view || !focused) return null
+  return createPortal(
+    <div ref={bar} role="toolbar" aria-label="Formatting" className="format-bar chrome">
+      {BUTTONS.map(([label, Icon, run]) => (
         <button
           key={label}
           type="button"
@@ -91,11 +114,20 @@ export function Toolbar({ view }: { view: EditorView | null }) {
           // pointerdown would blur the editor and drop the keyboard
           onPointerDown={(e) => e.preventDefault()}
           onClick={() => run(view)}
-          style={{ minWidth: 44, height: 40, borderRadius: 12, border: '1px solid rgba(242,241,238,.14)', color: 'var(--text)', background: 'transparent', font: 'inherit' }}
         >
-          {glyph}
+          <Icon size={20} aria-hidden="true" />
         </button>
       ))}
-    </div>
+      <span className="spacer" />
+      <button
+        type="button"
+        aria-label="Hide keyboard"
+        onPointerDown={(e) => e.preventDefault()}
+        onClick={() => view.contentDOM.blur()}
+      >
+        <ChevronDown size={22} aria-hidden="true" />
+      </button>
+    </div>,
+    document.body,
   )
 }
