@@ -83,6 +83,8 @@ def outcome(write: Callable[[], bool], label: str) -> tuple[str, str]:
         return "skipped", str(skip)
     except vaultio.FrontmatterError as error:
         return "skipped", str(error)
+    except RecursionError:  # it loaded, but is too deep to compare or write again
+        return "skipped", "frontmatter is nested too deeply"
     except UnicodeDecodeError:
         return "skipped", "note is not valid UTF-8"
     except UnicodeEncodeError:

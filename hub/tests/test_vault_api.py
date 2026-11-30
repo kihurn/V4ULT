@@ -372,11 +372,105 @@ def test_any_valid_frontmatter_reads_the_same_everywhere(env, yaml, expected):
 
 
 def test_escaped_surrogate_in_frontmatter_reads(env, client):
-    # Search sees no frontmatter here: its YAML parser refuses the escape.
+    # The parser refuses the escape, so the note reads as one without frontmatter.
     by_hand(env, "Notes/d.md", '---\n"k\\ud800": "v\\udc00"\n---\n# D\n')
     for url in (f"{DOCS}/Notes/d.md", "/v1/notes/Notes/d.md"):
         res = client.get(url)
-        assert res.status_code == 200 and res.json()["frontmatter"] == {"k?": "v?"}, url
+        assert res.status_code == 200 and res.json()["frontmatter"] == {}, url
+
+
+def alias_bomb(levels):
+    """``levels`` lists, each holding the one before nine times: 9**levels leaves."""
+    lines = ["a0: &a0 [" + ", ".join(["x"] * 9) + "]"]
+    for i in range(1, levels):
+        lines.append(f"a{i}: &a{i} [" + ", ".join([f"*a{i - 1}"] * 9) + "]")
+    return "\n".join([*lines, f"aliases: [Bombo, *a{levels - 1}]", f"sources: *a{levels - 1}"])
+
+
+def memory(client, entity):
+    op = {"op": "upsert", "type": "person", "entity": entity, "fact": "likes tea", "source": "o"}
+    res = client.post("/v1/memory", json={"ops": [op]})
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+def test_alias_bomb_is_bounded(env):
+    note = "Assistant/Memory/People/Bomb.md"
+    by_hand(env, note, f"---\n{alias_bomb(9)}\n---\n# Bomb\nzebra\n")
+    by_hand(env, "Notes/bomb.md", f"---\n{alias_bomb(9)}\n---\n# Bomb\nyak\n")
+    client = env.client()
+    start = time.perf_counter()
+    env.core.indexer.sync()
+    env.now += 60
+    for url in (f"{DOCS}/{note}", f"/v1/notes/{note}"):
+        res = client.get(url)
+        assert res.status_code == 200 and len(res.content) < 500_000, url
+    written = memory(client, "Bombo")
+    appended = client.post(f"{DOCS}/Notes/bomb.md/append", json={"text": "y", "source": "o"})
+    assert time.perf_counter() - start < 1
+    assert written["applied"] == 1, written
+    assert [p.name for p in (env.vault / note).parent.iterdir()] == ["Bomb.md"]
+    assert appended.json()["status"] == "applied", appended.text
+
+
+def flow(depth):
+    return "a: " + "[" * depth + "]" * depth
+
+
+def block(depth):
+    return "".join(" " * i + "k:\n" for i in range(depth))
+
+
+@pytest.mark.parametrize(
+    ("head", "parsed"),
+    [(flow(5000), False), (block(3000), False), (flow(700), True), (block(700), True)],
+    ids=["flow5000", "block3000", "flow700", "block700"],
+)
+def test_deep_frontmatter_is_never_fatal(env, head, parsed):
+    text = f"---\n{head}\n---\n# Deep\nzebra\n"
+    notes = ["Assistant/Memory/People/Deep.md", "Notes/deep.md"]
+    paths = [by_hand(env, rel, text) for rel in notes]
+    by_hand(env, "Notes/z.md", "# Z\nyak\n")
+    env.now += 60
+    env.core.indexer.sync()
+    client = env.client()
+
+    def search(query):
+        res = client.post("/vault/v1/search", json={"query": query, "folder": "Notes"})
+        assert res.status_code == 200, res.text
+        return {hit["note_path"]: hit["frontmatter"] for hit in res.json()["hits"]}
+
+    found = search("zebra yak")
+    assert "Notes/z.md" in found
+    for url in (f"{DOCS}/Notes/deep.md", "/v1/notes/Notes/deep.md"):
+        res = client.get(url)
+        assert res.status_code == 200, url
+        assert res.json()["frontmatter"] == found["Notes/deep.md"], url
+        assert bool(res.json()["frontmatter"]) == parsed
+        assert res.json()["body"].startswith("---") != parsed
+    written = memory(client, "Deep")
+    assert (written["applied"], len(written["skipped"])) == (0, 1), written
+    appended = client.post(f"{DOCS}/Notes/deep.md/append", json={"text": "y", "source": "o"})
+    assert appended.status_code == 200 and appended.json()["status"] == "skipped", appended.text
+    assert [path.read_bytes() for path in paths] == [text.encode()] * 2
+
+
+def test_note_starting_with_blank_lines(env):
+    top = "\r\n  \r\n"
+    text = f"{top}---\r\ntype: note\r\n---\r\n# D\r\nzebra\r\n"
+    paths = [by_hand(env, rel, text) for rel in ("Assistant/Memory/People/Ana.md", "Notes/d.md")]
+    env.settle()
+    client = env.client()
+    res = client.get(f"{DOCS}/Notes/d.md")
+    hits = client.post("/vault/v1/search", json={"query": "zebra", "folder": "Notes"}).json()
+    assert res.json()["frontmatter"] == hits["hits"][0]["frontmatter"] == {"type": "note"}
+    assert memory(client, "Ana")["applied"] == 1
+    appended = client.post(f"{DOCS}/Notes/d.md/append", json={"text": "y", "source": "o"})
+    assert appended.json()["status"] == "applied", appended.text
+    for path in paths:
+        written = path.read_bytes().decode()
+        assert written.startswith(f"{top}---\r\ntype: note\r\n")
+        assert written.count("---") == 2
 
 
 @pytest.mark.parametrize(
