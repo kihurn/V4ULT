@@ -26,6 +26,14 @@ describe('api', () => {
     expect(request.headers.has('authorization')).toBe(false)
     expect(request.headers.get('content-type')).toBe('application/json')
   })
+  it('gives up on a request after 15 s', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout')
+    const fetch = mockFetch(200, body)
+    await getDoc('Notes/a.md')
+    expect(timeout).toHaveBeenCalledWith(15_000)
+    expect(fetch.mock.calls[0][1]?.signal).toBe(timeout.mock.results[0].value)
+    timeout.mockRestore()
+  })
   it('encodes each path segment', async () => {
     const fetch = mockFetch(200, body)
     await getDoc('My Notes/C# 100%? (1).md')

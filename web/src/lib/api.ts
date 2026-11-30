@@ -1,5 +1,6 @@
 // Client for the hub's dashboard API. No token: `tailscale serve` identifies the user.
-// A failed request rejects with fetch's own TypeError; an HTTP error with one of the classes below.
+// A failed request rejects with fetch's own TypeError, or a DOMException after the time limit;
+// an HTTP error rejects with one of the classes below.
 
 export type DocMeta = {
   path: string
@@ -36,10 +37,14 @@ export class TooLargeError extends Error {
   }
 }
 
+const TIMEOUT_MS = 15_000
+
 async function request(path: string, method = 'GET', body?: unknown): Promise<Response> {
   const response = await fetch(`/app/v1/${path}`, {
     method,
     credentials: 'same-origin',
+    // A network that drops tailnet traffic would otherwise leave a request hanging for minutes.
+    signal: AbortSignal.timeout(TIMEOUT_MS),
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   })

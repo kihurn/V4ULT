@@ -341,6 +341,17 @@ describe('syncOnce', () => {
   it('is neither denied nor offline after a good sync', async () => {
     expect(await sync()).toMatchObject({ denied: false, offline: false })
   })
+  it.each(['TimeoutError', 'AbortError'])('treats a request ended by %s as offline and keeps the outbox', async (name) => {
+    await store.saveLocal('Notes/a.md', 'a')
+    await store.saveLocal('Notes/b.md', 'b')
+    hub.fail.set('Notes/a.md', new DOMException('timed out', name))
+    expect(await sync()).toMatchObject({ offline: true, sent: 0, failed: [] })
+    expect(await store.outbox()).toHaveLength(2)
+  })
+  it('reports a document list that timed out as offline', async () => {
+    hub.fail.set('', new DOMException('timed out', 'TimeoutError'))
+    expect(await sync()).toMatchObject({ offline: true, denied: false })
+  })
   it.each([403, 422, 500])('keeps an entry answered with %i and sends the rest', async (status) => {
     await store.saveLocal('Notes/bad.md', 'bad')
     await store.saveLocal('Notes/a.md', 'a')
