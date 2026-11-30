@@ -164,7 +164,10 @@ class DashboardDocs:
         if path.is_dir():
             raise PermissionError(f"not a note: {rel!r}")
         # Strict UTF-8 (``ValueError``): text decoded with replacements would be saved so.
-        text, _ = vaultio.read_file(path)
+        try:
+            text, _ = vaultio.read_file(path)
+        except NotADirectoryError:  # Linux's answer where a parent is a file
+            return None
         return None if text is None else self._body(rel, text)
 
     def _unchanged(self, rel: str, base_version: str) -> DocBody:

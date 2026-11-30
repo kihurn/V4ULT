@@ -172,7 +172,9 @@ def test_put_rejects_escaping_paths(docs, vault, rel):
 
 
 def test_awkward_but_safe_names_are_accepted(docs, vault):
-    for rel in ("Notes/Plan \U0001f680 (v2).md", "Root note.md", "New folder/Sub/n.md"):
+    conflict_copy = "Notes/Groceries (conflict, kihurn-iphone 2026-11-30 1405).md"
+    names = ("Notes/Plan \U0001f680 (v2).md", "Root note.md", "New folder/Sub/n.md")
+    for rel in (*names, conflict_copy):
         assert put(docs, rel, "x").path == rel
         assert (vault / rel).is_file()
 
