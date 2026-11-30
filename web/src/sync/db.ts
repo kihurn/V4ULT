@@ -196,8 +196,8 @@ export async function openStore(): Promise<Store> {
 export function applyTick(text: string, done: boolean): string {
   const newline = text.includes('\r\n') ? '\r\n' : '\n'
   const status = `status: ${done ? 'done' : 'todo'}`
-  const match = /^(﻿?(?:[ \t]*\r?\n)*---[ \t]*\r?\n)((?:.*\r?\n)*?)(---[ \t]*(?:\r?\n|$))/.exec(text)
-  const bom = text.startsWith('﻿') ? '﻿' : ''
+  const match = /^(\uFEFF?(?:[ \t]*\r?\n)*---[ \t]*\r?\n)((?:.*\r?\n)*?)(---[ \t]*(?:\r?\n|$))/.exec(text)
+  const bom = text.startsWith('\uFEFF') ? '\uFEFF' : ''
   const [all, open, head, close] = match ?? [bom, `${bom}---${newline}`, '', `---${newline}`]
   const newHead = /^status:/m.test(head) ? head.replace(/^status:.*$/m, status) : head + status + newline
   const body = text.slice(all.length).replace(/^([ \t]*[-*+] \[)[ xX]\]/m, `$1${done ? 'x' : ' '}]`)

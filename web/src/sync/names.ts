@@ -4,19 +4,20 @@ const UNSAFE = /[/\\:*?"<>|\x00-\x1f\x7f]/g
 const RESERVED = /^(CON|PRN|AUX|NUL|(COM|LPT)[0-9¹²³])$/i
 const MAX_CHARS = 120
 const MAX_BYTES = 240 // Linux allows 255 per file name, ".md" and a clash number included
+const HUB_CHARS = 100 // the hub refuses a new name longer than this
 
 // Invisible format characters go: the hub refuses look-alike names.
 const visible = (value: string) => value.replace(/\p{Cf}/gu, '').normalize('NFC')
 
-function cap(value: string, bytes = MAX_BYTES) {
-  const chars = Array.from(value).slice(0, MAX_CHARS)
+function cap(value: string, bytes = MAX_BYTES, length = MAX_CHARS) {
+  const chars = Array.from(value).slice(0, length)
   const encoder = new TextEncoder()
   while (encoder.encode(chars.join('')).length > bytes) chars.pop()
   return chars.join('').replace(/[. ]+$/, '')
 }
 
 function firstLine(text: string) {
-  const body = text.replace(/^﻿/, '').replace(/^---\r?\n[\s\S]*?\r?\n---[ \t]*(\r?\n|$)/, '')
+  const body = text.replace(/^\uFEFF/, '').replace(/^---\r?\n[\s\S]*?\r?\n---[ \t]*(\r?\n|$)/, '')
   return body.split(/\r?\n/, 1)[0].replace(/^\s*(#{1,6}\s+|[-*+]\s+(\[[ xX]\]\s+)?)/, '')
 }
 
@@ -44,6 +45,7 @@ export function conflictName(title: string, device: string, at: Date, n = 1): st
   const two = (value: number) => String(value).padStart(2, '0')
   const stamp = `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}${two(at.getMinutes())}`
   const from = cap(visible(device).replace(UNSAFE, '-'), 40)
-  const suffix = ` (conflict, ${from} ${stamp})${n > 1 ? ` ${n}` : ''}.md`
-  return cap(title, MAX_BYTES - new TextEncoder().encode(suffix).length) + suffix
+  const suffix = ` (conflict, ${from} ${stamp})${n > 1 ? ` ${n}` : ''}`
+  const safe = visible(title).replace(UNSAFE, '-').replace(/^[. ]+/, '')
+  return `${cap(safe, MAX_BYTES - new TextEncoder().encode(suffix).length, HUB_CHARS - Array.from(suffix).length)}${suffix}.md`
 }

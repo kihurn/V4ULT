@@ -117,8 +117,8 @@ describe('outbox', () => {
     expect(await local()).toEqual({ 'Notes/a.md': 'three' })
   })
   it('queues nothing for unchanged text', async () => {
-    await seed({ 'Notes/a.md': '﻿a\r\n' })
-    await store.saveLocal('Notes/a.md', '﻿a\r\n')
+    await seed({ 'Notes/a.md': '\uFEFFa\r\n' })
+    await store.saveLocal('Notes/a.md', '\uFEFFa\r\n')
     expect(await store.outbox()).toEqual([])
   })
   it('survives reopening the app', async () => {
@@ -149,7 +149,7 @@ describe('outbox', () => {
   it('applyTick flips status and the first box only', () => {
     expect(applyTick(task + '- [ ] other\n', true)).toBe('---\ntype: task\nstatus: done\n---\n- [x] ML Midterm\n- [ ] other\n')
     expect(applyTick(applyTick(task, true), false)).toBe(task)
-    expect(applyTick('﻿---\r\nstatus: todo\r\n---\r\n- [ ] a\r\n', true)).toBe('﻿---\r\nstatus: done\r\n---\r\n- [x] a\r\n')
+    expect(applyTick('\uFEFF---\r\nstatus: todo\r\n---\r\n- [ ] a\r\n', true)).toBe('\uFEFF---\r\nstatus: done\r\n---\r\n- [x] a\r\n')
     expect(applyTick('---\ntype: task\n---\nx\n', true)).toBe('---\ntype: task\nstatus: done\n---\nx\n')
     expect(applyTick('- [ ] a\n', true)).toBe('---\nstatus: done\n---\n- [x] a\n')
   })

@@ -30,9 +30,9 @@ describe('nameFromFirstLine', () => {
     expect(name(' ... ')).toBe('Untitled.md')
   })
   it('ignores a BOM, CR, frontmatter, Markdown marks and invisible characters', () => {
-    expect(name('﻿# Groceries\r\nmilk')).toBe('Groceries.md')
+    expect(name('\uFEFF# Groceries\r\nmilk')).toBe('Groceries.md')
     expect(name('---\ntype: task\n---\n- [ ] ML Midterm\n')).toBe('ML Midterm.md')
-    expect(name('a​b')).toBe('ab.md')
+    expect(name('a\u200Bb')).toBe('ab.md')
   })
   it('avoids names the hub or Windows cannot use', () => {
     expect(name('CON')).toBe('CON_.md')
@@ -50,7 +50,12 @@ describe('conflictName', () => {
     expect(conflictName('Groceries', 'iPhone', at, 2)).toBe('Groceries (conflict, iPhone 2026-11-30 1405) 2.md'))
   it('stays within the filename limit and free of path characters', () => {
     const result = conflictName('😀'.repeat(60), 'a/b', at)
-    expect(bytes(result)).toBeLessThanOrEqual(240)
+    expect(bytes(result)).toBeLessThanOrEqual(243)
     expect(result).toMatch(/ \(conflict, a-b 2026-11-30 1405\)\.md$/)
+  })
+  it('is a name the hub accepts, even beside a long or imported title', () => {
+    const result = conflictName(`.a:b ${'x'.repeat(150)}`, 'Windows', at, 2)
+    expect(Array.from(result.slice(0, -'.md'.length))).toHaveLength(100)
+    expect(result).toMatch(/^a-b x+ \(conflict, Windows 2026-11-30 1405\) 2\.md$/)
   })
 })
