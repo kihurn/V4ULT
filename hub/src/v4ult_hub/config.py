@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -16,3 +17,12 @@ class HubSettings(BaseSettings):
     debounce_s: float = 2.0
     human_edit_grace_s: float = 5.0
     allowed_clients: list[str] = ["10.10.10.1", "127.0.0.1"]
+    dashboard_port: int = 8767
+    dashboard_host: str = "127.0.0.1"
+    dashboard_owner: str | None = None  # a Tailscale login; unset, there is no dashboard
+    dashboard_static: Path | None = None
+
+    @field_validator("dashboard_static", mode="before")
+    @classmethod
+    def _blank_is_unset(cls, value: object) -> object:
+        return None if value == "" else value  # Path("") would serve the working directory
