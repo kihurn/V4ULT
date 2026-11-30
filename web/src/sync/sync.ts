@@ -14,6 +14,8 @@ export type SyncReport = {
   /** Refused by the hub. Unsent text stays queued; a refused rename is dropped. */
   failed: string[]
   offline: boolean
+  /** The hub's owner check refused us: it was reached, so this is not offline. */
+  denied: boolean
 }
 
 const running = new WeakMap<Store, Promise<SyncReport>>()
@@ -33,7 +35,7 @@ const isStatus = (error: unknown, ...statuses: number[]) => error instanceof Api
 const isOffline = (error: unknown) => error instanceof TypeError || error instanceof SyntaxError || isStatus(error, 502, 503, 504)
 
 async function sync(store: Store, hub: SyncApi, device: string, now: () => Date): Promise<SyncReport> {
-  const report: SyncReport = { sent: 0, pulled: 0, conflicts: [], tooLarge: [], failed: [], offline: false }
+  const report: SyncReport = { sent: 0, pulled: 0, conflicts: [], tooLarge: [], failed: [], offline: false, denied: false }
   const queue = (await store.outbox()).map((entry) => entry.path)
   const blocked = new Set<string>()
   const copies = new Set<string>()
@@ -222,7 +224,8 @@ async function sync(store: Store, hub: SyncApi, device: string, now: () => Date)
     await pull(store, hub, report)
   } catch (error) {
     if (!isOffline(error) && !(error instanceof ApiError)) throw error
-    report.offline = true
+    if (isStatus(error, 401, 403)) report.denied = true
+    else report.offline = true
   }
   return report
 }

@@ -313,6 +313,13 @@ describe('syncOnce', () => {
     expect((await sync()).offline).toBe(true)
     expect(await store.outbox()).toHaveLength(1)
   })
+  it.each([401, 403])('reports a %i on the document list as denied, not offline', async (status) => {
+    hub.fail.set('', new ApiError(status))
+    expect(await sync()).toMatchObject({ denied: true, offline: false })
+  })
+  it('is neither denied nor offline after a good sync', async () => {
+    expect(await sync()).toMatchObject({ denied: false, offline: false })
+  })
   it.each([403, 422, 500])('keeps an entry answered with %i and sends the rest', async (status) => {
     await store.saveLocal('Notes/bad.md', 'bad')
     await store.saveLocal('Notes/a.md', 'a')
