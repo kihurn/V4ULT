@@ -1,6 +1,7 @@
 """Import a PocketBase JSON export (tasks, notes, items) through the hub's API.
 
-Safe to repeat: a document imported before is skipped, and event facts are merged.
+Safe to repeat: a document imported before is skipped. Event facts are merged into
+memory notes, so a re-run may restore facts you deleted.
 A title held by any other note is a conflict: that record is not in the vault.
 Exits 1 if any record was not imported, 2 if nothing could be started.
 """
@@ -43,9 +44,13 @@ _ATTRS = r"""(?:"[^"]*"|'[^']*'|[^'"<>])*"""
 _IS_HTML = re.compile(
     rf"</(?:{_BLOCK}|{_LINE}|{_INLINE})\s*>|<(?:br|hr|img)\b{_ATTRS}>", re.IGNORECASE
 )
-_HIDDEN = re.compile(
-    rf"<!--.*?-->|<(script|style)\b{_ATTRS}>.*?</\1\s*>", re.IGNORECASE | re.DOTALL
-)
+_HIDDEN_OPEN = re.compile(rf"<!--|<(script|style)\b{_ATTRS}>", re.IGNORECASE)
+_HIDDEN_CLOSE = {
+    "!": re.compile("-->"),
+    "script": re.compile(r"</script\s*>", re.IGNORECASE),
+    "style": re.compile(r"</style\s*>", re.IGNORECASE),
+}
+_ANCHOR_CLOSE = re.compile(r"</a\s*>", re.IGNORECASE)
 _ANCHOR = re.compile(rf"<a(?=[\s/>])({_ATTRS})>(.*?)</a\s*>", re.IGNORECASE | re.DOTALL)
 _TAG = re.compile(rf"<(/?)({_BLOCK}|{_LINE}|{_INLINE})(?=[\s/>])({_ATTRS})>", re.IGNORECASE)
 
@@ -70,7 +75,7 @@ class Entry:
 @dataclass
 class Result:
     entry: Entry
-    status: str  # imported, skipped, conflict, deferred, failed, not sent, would import
+    status: str  # imported, merged, skipped, conflict, deferred, failed, not sent, would import
     detail: str = ""
     path: str = ""
 
@@ -90,6 +95,35 @@ def _link(match: re.Match) -> str:
     if not href or href.startswith(("#", "javascript:")) or href == text.strip():
         return f"<span>{text}</span>"
     return f"<span>{text} ({href})</span>"
+
+
+def _links(text: str) -> str:
+    # Only up to the last "</a>": past it, every "<a" would scan to the end for nothing.
+    end = 0
+    for found in _ANCHOR_CLOSE.finditer(text):
+        end = found.end()
+    return _ANCHOR.sub(_link, text[:end]) + text[end:]
+
+
+def _drop_hidden(text: str) -> str:
+    """Without comments, scripts and styles, in one pass. An unclosed one stays."""
+    kept, done, unclosed = [], 0, set()
+    for opener in _HIDDEN_OPEN.finditer(text):
+        kind = (opener[1] or "!").lower()
+        if opener.start() < done or kind in unclosed:
+            continue
+        closer = _HIDDEN_CLOSE[kind].search(text, opener.end())
+        if closer is None:  # none further on either: never search for this kind again
+            unclosed.add(kind)
+            continue
+        kept.append(text[done : opener.start()])
+        done = closer.end()
+    return "".join([*kept, text[done:]])
+
+
+def _inert(text: str) -> str:
+    """No tag or comment can start in ``text``: Obsidian renders raw HTML, iframes too."""
+    return re.sub(r"<(?=[A-Za-z/!])", "&lt;", text)
 
 
 def _tag(match: re.Match) -> str:
@@ -113,8 +147,8 @@ def plain_text(content: str) -> str:
     content = content.replace("\r\n", "\n")
     if not _IS_HTML.search(content):
         return content.rstrip()
-    text = re.sub(r"\n[ \t]+(?=<)", "\n", _HIDDEN.sub("", content))  # source indentation
-    text = _TAG.sub(_tag, _ANCHOR.sub(_link, text))
+    text = re.sub(r"\n[ \t]+(?=<)", "\n", _drop_hidden(content))  # source indentation
+    text = _TAG.sub(_tag, _links(text))
     text = html.unescape(text).replace("\xa0", " ")  # last: "&lt;p&gt;" is text
     text = "\n".join(line.rstrip() for line in text.split("\n"))
     text = re.sub(r"(?m)^-\n+", "- ", text)  # a paragraph inside a list item
@@ -189,7 +223,7 @@ def _document(entry: Entry, record: dict, folder: str, kind: str, body: str, **m
         folder=folder,
         title=entry.title,
         type=kind,
-        body=body,
+        body=_inert(body),
         frontmatter={key: value for key, value in meta.items() if value},
         source=SOURCE,
     )
@@ -209,7 +243,9 @@ def _event(entry: Entry, record: dict) -> None:
     if _tags(record):
         facts.append(f"Tags: {', '.join(_tags(record))}")
     ops = [
-        MemoryOp(op="upsert", type=NoteType.event, entity=entry.title, fact=fact, source=SOURCE)
+        MemoryOp(
+            op="upsert", type=NoteType.event, entity=entry.title, fact=_inert(fact), source=SOURCE
+        )
         for fact in map(one_line, facts)
         if fact.strip(". ")
     ]
@@ -360,7 +396,8 @@ def _send_one(client: httpx.Client, headers: dict, entry: Entry) -> Result:
         answer = WriteMemoryResponse.model_validate(response.json())
         if answer.skipped:
             return Result(entry, "failed", ascii("; ".join(answer.skipped)))
-        return Result(entry, "deferred" if answer.deferred else "imported")
+        # "merged": the hub counts a fact that was already there as applied.
+        return Result(entry, "deferred" if answer.deferred else "merged")
     written = WriteResult.model_validate(response.json())
     if written.status == "skipped":
         if (written.reason or "").startswith(_EXISTS):
@@ -401,7 +438,7 @@ def report(results: list[Result], dry_run: bool) -> int:
             label += f" {entry.title!a}"
         if isinstance(entry.request, DocumentCreate) and entry.request.title != entry.title:
             print(f"RENAMED {label} to {entry.request.title!a}: another record has it")
-        if result.status not in ("imported", "would import"):
+        if result.status not in ("imported", "merged", "would import"):
             detail = f": {result.detail}" if result.detail else ""
             print(f"{result.status.upper()} {label}{detail}")
     events = Counter(
@@ -410,14 +447,19 @@ def report(results: list[Result], dry_run: bool) -> int:
     for title, count in events.items():
         if count > 1:
             print(f"NOTE {count} events share the title {title!a}: their facts share a note")
-    statuses = ("would import", "failed")
-    if not dry_run:
-        statuses = ("imported", "skipped", "conflict", "deferred", "failed")
     counts = Counter((r.entry.kind, r.status) for r in results)
     for kind in dict.fromkeys(r.entry.kind for r in results):
+        if dry_run:
+            statuses = ("would import", "failed")
+        elif kind == "event":
+            statuses = ("merged", "deferred", "failed")
+        else:
+            statuses = ("imported", "skipped", "conflict", "deferred", "failed")
         line = ", ".join(f"{status} {counts[kind, status]}" for status in statuses)
         unsent = counts[kind, "not sent"]
         print(f"{kind}: {line}" + (f", not sent {unsent}" if unsent else ""))
+    if events:
+        print("events: facts are merged into memory notes; a re-run may restore facts you deleted")
     if dry_run:
         print("dry run: nothing was sent, so existing titles are not checked")
     elif any(r.status == "deferred" for r in results):

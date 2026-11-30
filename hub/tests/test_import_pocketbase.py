@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import re
 import sys
 import time
 from datetime import timedelta, timezone
@@ -142,7 +143,7 @@ def test_maps_checklist_and_link_items(pb, hub, tmp_path):
     assert packing.frontmatter["tags"] == ["travel", "home"]
 
     bank = hub.read("Notes/Bank.md")
-    assert "Keep a<b and <T> as typed" in bank.body  # item content is plain text
+    assert "Keep a&lt;b and &lt;T> as typed" in bank.body  # text, never live HTML
     assert "https://example.com/a" in bank.body
     assert "- Branch: Cheras" in bank.body
     assert bank.frontmatter["type"] == "note"
@@ -169,7 +170,7 @@ def test_maps_event_item_to_memory_ops(pb, hub, tmp_path):
         "At Kampung Baru",
         "Wear batik",
     ]
-    assert pb.send(hub.client, TOKEN, [entry])[0].status == "imported"
+    assert pb.send(hub.client, TOKEN, [entry])[0].status == "merged"
     note = hub.read("Assistant/Memory/Events/Kenduri.md")
     assert "- Starts 2026-03-05\n- Bring kuih\n- At Kampung Baru\n- Wear batik\n" in note.body
 
@@ -202,7 +203,7 @@ def test_note_html_stripped(pb, hub, tmp_path):
     assert "Visit the market (https://example.com/m) & eat." in body
     assert "- nasi lemak\n" in body and "- teh tarik" in body
     assert "line\nbreak" in body
-    assert "<p> stays" in body  # an escaped tag is text
+    assert "&lt;p> stays" in body  # an escaped tag stays text, never markup
     assert "alert" not in body and "p{}" not in body
     assert "<ul>" not in body and "<strong>" not in body and "\n\n\n" not in body
     assert saved.frontmatter["tags"] == ["food", "weekend"]
@@ -253,12 +254,12 @@ def test_dry_run_writes_nothing(pb, tmp_path, monkeypatch, capsys):
 
 def test_rerun_skips_existing(pb, hub, tmp_path):
     first = run(pb, hub, tmp_path, **sample())
-    assert [r.status for r in first] == ["imported"] * 3
+    assert [r.status for r in first] == ["imported", "imported", "merged"]
     before = hub.files()
     hub.now += 60
     again = run(pb, hub, tmp_path, **sample())
     # An event is merged fact by fact: the hub reports a repeat as applied.
-    assert outcomes(again) == [("t1", "skipped"), ("n1", "skipped"), ("i1", "imported")]
+    assert outcomes(again) == [("t1", "skipped"), ("n1", "skipped"), ("i1", "merged")]
     assert hub.files() == before  # the Changelog included
 
 
@@ -557,3 +558,112 @@ def test_unusable_token_from_the_environment_is_not_echoed(pb, tmp_path, monkeyp
         pb.main(["--export", str(directory), "--url", "http://hub"])
     assert stop.value.code == 2
     assert "secret" not in "".join(capsys.readouterr())
+
+
+# ---------------------------------------------------------------- review fixes
+
+
+def test_rerun_into_a_folder_of_another_case_skips_everything(pb, hub, tmp_path, capsys):
+    (hub.vault / "tasks").mkdir()
+    tasks = [record("t1", "One"), record("t2", "Two")]
+    first = run(pb, hub, tmp_path, tasks=tasks)
+    assert [r.status for r in first] == ["imported", "imported"]
+    assert sorted(p.name for p in (hub.vault / "tasks").iterdir()) == ["One.md", "Two.md"]
+    again = run(pb, hub, tmp_path, tasks=tasks)
+    assert [r.status for r in again] == ["skipped", "skipped"]
+    assert pb.report(again, dry_run=False) == 0
+    assert "task: imported 0, skipped 2, conflict 0" in capsys.readouterr().out
+
+
+def test_events_are_counted_as_merged_and_say_so(pb, hub, tmp_path, capsys):
+    events = [record(n, n, kind="event", content="fact") for n in ("a", "b")]
+    for _ in range(2):
+        results = run(pb, hub, tmp_path, items=events)
+        assert pb.report(results, dry_run=False) == 0
+        out = capsys.readouterr().out
+        assert "event: merged 2, deferred 0, failed 0" in out
+        assert "MERGED" not in out  # nothing to check record by record
+        assert out.count("a re-run may restore facts you deleted") == 1
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_no_event_note_without_events(pb, hub, tmp_path, capsys, dry_run):
+    results = run(pb, hub, tmp_path, tasks=[record("t", "x")])
+    pb.report(results, dry_run=dry_run)
+    assert "restore facts" not in capsys.readouterr().out
+
+
+LIVE = re.compile(r"<(?=[A-Za-z/!])")
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "<p>x</p><iframe src=x></iframe>",
+        "<iframe src=x></iframe>",
+        "<p>x</p><svg onload=x>",
+        "<svg onload=x>",
+        "<p>x</p><script>steal()",
+        "<script>steal()",
+        "<p>&lt;iframe src=x&gt;&lt;/iframe&gt;</p>",
+        "&lt;iframe src=x&gt;",
+        "<p>x</p><!-- unclosed",
+    ],
+)
+def test_no_live_html_reaches_the_vault(pb, hub, tmp_path, content):
+    collections = {
+        "notes": [record("n", "Note", content=content)],
+        "items": [
+            record(
+                "i",
+                "Item",
+                kind="checklist",
+                content=content,
+                data={
+                    "url": "<iframe>",
+                    "fields": [{"key": "<svg onload=x>", "value": "<b>"}],
+                    "checklist": [{"text": "<iframe src=y>"}],
+                },
+            ),
+            record("e", "Event", kind="event", content=content),
+        ],
+    }
+    results = run(pb, hub, tmp_path, **collections)
+    assert [r.status for r in results] == ["imported", "imported", "merged"]
+    for path in ("Notes/Note.md", "Lists/Item.md", "Assistant/Memory/Events/Event.md"):
+        body = hub.read(path).body
+        assert not LIVE.search(body), body
+
+
+def test_escaping_keeps_the_text(pb):
+    [note] = pb.plan({"notes": [record("n", "x", content="<p>&lt;iframe&gt; a < b</p>")]})
+    assert note.request.body == "&lt;iframe> a < b"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "<script>" * 13_000,
+        "<style>" * 13_000,
+        "<a href=x>" * 10_000,
+        "<!--" * 25_000,
+    ],
+)
+def test_unclosed_tags_do_not_take_quadratic_time(pb, content):
+    start = time.perf_counter()
+    pb.plain_text("<p>x</p>" + content)
+    assert time.perf_counter() - start < 1.0  # was 4 to 10 s
+
+
+@pytest.mark.parametrize(
+    ("content", "text"),
+    [
+        ("<p>a<!-- x -->b<script>y</script>c<style>z</STYLE >d</p>", "abcd"),
+        ("<p>a</p><script><!--</script><p>b --> c</p>", "a\n\nb --> c"),
+        ("<p>a<!-- <script> -->b</p><script>y</script>", "ab"),
+        ("<p>a<script>kept</p><!-- gone -->", "a<script>kept"),
+        ('<p><a href="u">one</a> <a href="v">two</p>', "one (u) two"),
+    ],
+)
+def test_hidden_parts_and_links_are_matched_left_to_right(pb, content, text):
+    assert pb.plain_text(content) == text
