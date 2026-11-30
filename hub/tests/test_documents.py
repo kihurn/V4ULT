@@ -739,3 +739,36 @@ def test_delete_of_a_note_not_yet_there_never_trashes_it(env, caplog, appears):
         env.memory.retry_deferred()
     assert (env.vault / GROCERIES).is_file() and queued(env) == []
     assert "note changed since the delete was requested" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "asked", ["lists/shopping.md", "LISTS/Shopping.md", "Lists/SHOPPING.md", "lists/Shopping.md"]
+)
+def test_read_matches_names_in_any_case_like_writes(env, asked):
+    (env.vault / "Lists").mkdir(exist_ok=True)
+    (env.vault / "Lists" / "Shopping.md").write_text("- [ ] milk\n", encoding="utf-8")
+    # A file system that folds case answers to the asked name itself.
+    expected = asked if (env.vault / asked).is_file() else "Lists/Shopping.md"
+    doc = env.docs.read(asked)
+    assert doc.path == expected
+    assert [item.text for item in doc.items] == ["milk"]
+
+
+def test_read_prefers_the_exact_path(env):
+    for folder in ("Lists", "lists"):
+        (env.vault / folder).mkdir(exist_ok=True)
+    if len([p for p in env.vault.iterdir() if p.name.lower() == "lists"]) < 2:
+        pytest.skip("this file system folds case")
+    (env.vault / "Lists" / "a.md").write_text("upper\n", encoding="utf-8")
+    (env.vault / "lists" / "a.md").write_text("lower\n", encoding="utf-8")
+    assert env.docs.read("lists/a.md").body.strip() == "lower"
+    assert env.docs.read("Lists/a.md").body.strip() == "upper"
+
+
+@pytest.mark.parametrize("path", [".OBSIDIAN/x.md", ".Trash/x.md"])
+def test_read_of_a_hidden_path_in_another_case_is_refused(env, path):
+    for folder in (".obsidian", ".trash"):
+        (env.vault / folder).mkdir(exist_ok=True)
+        (env.vault / folder / "x.md").write_text("secret\n", encoding="utf-8")
+    with pytest.raises(PermissionError):
+        env.docs.read(path)

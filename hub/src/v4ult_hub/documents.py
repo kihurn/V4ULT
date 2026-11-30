@@ -130,7 +130,7 @@ class DocumentWriter:
 
     def read(self, path: str) -> DocumentResponse:
         """Any note in the vault, hidden folders excepted."""
-        rel = _relative(path)
+        rel = self._as_on_disk(_relative(path))
         resolved = (self._vault / rel).resolve()
         root = self._vault.resolve()
         if not resolved.is_relative_to(root):
@@ -321,6 +321,15 @@ class DocumentWriter:
         for part in parts:
             name = vaultio.sanitize_name(part)
             real.append(_entry_named(self._vault.joinpath(*real), name) or name)
+        return "/".join(real)
+
+    def _as_on_disk(self, rel: str) -> str:
+        """``rel`` if it is a file, else with each part matched in any case, as writes do."""
+        if (self._vault / rel).is_file():
+            return rel
+        real: list[str] = []
+        for part in rel.split("/"):
+            real.append(_entry_named(self._vault.joinpath(*real), part) or part)
         return "/".join(real)
 
     def _check_writable(self, rel: str) -> None:
