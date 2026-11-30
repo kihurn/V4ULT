@@ -1,0 +1,137 @@
+// @vitest-environment jsdom
+import { EditorView } from '@codemirror/view'
+import { createElement } from 'react'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Editor } from './Editor'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+// jsdom has no layout; CodeMirror measures with these.
+Range.prototype.getClientRects = () => [] as unknown as DOMRectList
+Range.prototype.getBoundingClientRect = () => new DOMRect()
+document.elementFromPoint = () => null
+
+let host: HTMLElement
+let root: Root
+const saveLocal = vi.fn(async (_p: string, _t: string, _v?: string) => {})
+const onOpenLink = vi.fn()
+
+type Opts = { text: string; version?: string; readOnly?: boolean }
+const render = (o: Opts) =>
+  act(() =>
+    root.render(
+      createElement(Editor, { path: 'Notes/a.md', version: 'v1', onOpenLink, store: { saveLocal }, ...o }),
+    ),
+  )
+const cm = () => EditorView.findFromDOM(host.querySelector('.cm-editor') as HTMLElement)!
+const doc = () => cm().state.doc.toString()
+const hidden = () => host.querySelector('.cm-content')!.textContent
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  saveLocal.mockClear()
+  onOpenLink.mockClear()
+  host = document.body.appendChild(document.createElement('div'))
+  root = createRoot(host)
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  vi.useRealTimers()
+})
+
+describe('checkboxes', () => {
+  it('a click changes exactly one char', async () => {
+    await render({ text: 'a\n- [ ] b\n' })
+    const box = host.querySelector('.cm-check') as HTMLElement
+    act(() => box.click())
+    expect(doc()).toBe('a\n- [x] b\n')
+    act(() => (host.querySelector('.cm-check') as HTMLElement).click())
+    expect(doc()).toBe('a\n- [ ] b\n')
+  })
+  it('does nothing in a read-only note and saves nothing', async () => {
+    await render({ text: '- [ ] b\n', readOnly: true })
+    act(() => (host.querySelector('.cm-check') as HTMLElement).click())
+    expect(doc()).toBe('- [ ] b\n')
+    vi.advanceTimersByTime(2000)
+    expect(saveLocal).not.toHaveBeenCalled()
+  })
+})
+
+describe('code is not markup', () => {
+  it('gives fenced and inline code no widgets or links', async () => {
+    await render({ text: 'x\n\n```\n- [ ] a\n[[b]]\n```\n\n`[[c]]`\n' })
+    expect(host.querySelector('.cm-check')).toBeNull()
+    expect(host.querySelector('.cm-wikilink')).toBeNull()
+  })
+})
+
+describe('wiki links', () => {
+  it('a mousedown on [[a|label]] opens a', async () => {
+    await render({ text: 'see [[a|label]]\n\ntail\n' })
+    act(() => cm().dispatch({ selection: { anchor: doc().length } }))
+    const link = host.querySelector('.cm-wikilink') as HTMLElement
+    expect(link.textContent).toBe('label')
+    act(() => void link.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })))
+    expect(onOpenLink).toHaveBeenCalledWith('a')
+  })
+})
+
+describe('marks', () => {
+  it('hides marks off the cursor line and dims them on it', async () => {
+    await render({ text: '# Title\n\nsome **bold** text\n' })
+    act(() => cm().dispatch({ selection: { anchor: doc().length } }))
+    expect(hidden()).not.toContain('# ')
+    expect(hidden()).toContain('some bold text')
+    expect(host.querySelector('.cm-mark-dim')).toBeNull()
+    act(() => cm().dispatch({ selection: { anchor: 2 } }))
+    expect(hidden()).toContain('# Title')
+    expect(host.querySelector('.cm-mark-dim')?.textContent).toBe('# ')
+  })
+})
+
+describe('adopting stored text', () => {
+  it('takes a new text prop when nothing is pending, without saving it', async () => {
+    await render({ text: 'one\n' })
+    await render({ text: 'two\n', version: 'v2' })
+    expect(doc()).toBe('two\n')
+    vi.advanceTimersByTime(2000)
+    expect(saveLocal).not.toHaveBeenCalled()
+  })
+  it('keeps the document when edits are pending', async () => {
+    await render({ text: 'one\n' })
+    act(() => cm().dispatch({ changes: { from: 0, insert: 'x' } }))
+    await render({ text: 'two\n', version: 'v2' })
+    expect(doc()).toBe('xone\n')
+  })
+  it('reopens when the line endings changed', async () => {
+    await render({ text: 'a\n' })
+    await render({ text: 'b\r\nc\r\n', version: 'v2' })
+    expect(cm().state.doc.sliceString(0, undefined, '\r\n')).toBe('b\r\nc\r\n')
+  })
+  it('moves the base forward when our own save comes back while typing continues', async () => {
+    await render({ text: 'one\n', version: 'v0' })
+    act(() => cm().dispatch({ changes: { from: 0, insert: 'x' } }))
+    act(() => void vi.advanceTimersByTime(1000)) // saves xone on v0
+    act(() => cm().dispatch({ changes: { from: 0, insert: 'y' } }))
+    await render({ text: 'xone\n', version: 'v1' }) // the hub now holds our first save
+    act(() => void vi.advanceTimersByTime(1000))
+    expect(saveLocal).toHaveBeenLastCalledWith('Notes/a.md', 'yxone\n', 'v1')
+  })
+  it('keeps the old base when someone else changed the text', async () => {
+    await render({ text: 'one\n', version: 'v0' })
+    act(() => cm().dispatch({ changes: { from: 0, insert: 'x' } }))
+    await render({ text: 'other\n', version: 'v1' })
+    act(() => void vi.advanceTimersByTime(1000))
+    expect(saveLocal).toHaveBeenLastCalledWith('Notes/a.md', 'xone\n', 'v0')
+  })
+  it('saves with the version the editor opened from', async () => {
+    await render({ text: 'one\n', version: 'v1' })
+    act(() => cm().dispatch({ changes: { from: 0, insert: 'x' } }))
+    await render({ text: 'one\n', version: 'v2' }) // same text, new version: the base moves
+    vi.advanceTimersByTime(1000)
+    expect(saveLocal).toHaveBeenCalledWith('Notes/a.md', 'xone\n', 'v2')
+  })
+})
