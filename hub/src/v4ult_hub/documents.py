@@ -156,7 +156,7 @@ class DocumentWriter:
     # -- how an operation runs
 
     def _change(self, op: DocumentOp) -> WriteResult:
-        rel = _relative(op.path)
+        rel = self._as_on_disk(_relative(op.path))  # the note ``read`` would show
         self._check_writable(rel)
         op = op.model_copy(update={"path": rel})
         with self._queue.lock:
@@ -190,6 +190,10 @@ class DocumentWriter:
 
     def _write(self, op: DocumentOp) -> bool:
         """False means try again later."""
+        if op.action in ("append", "check"):
+            # A queued create may have made the note, in another case, since the request.
+            # Not for a delete: it takes only the very file that was asked for.
+            op = op.model_copy(update={"path": self._as_on_disk(op.path)})
         self._check_writable(op.path)  # again: the queue file and the vault may have changed
         path = self._vault / op.path
         if op.action == "delete":
@@ -324,7 +328,7 @@ class DocumentWriter:
         return "/".join(real)
 
     def _as_on_disk(self, rel: str) -> str:
-        """``rel`` if it is a file, else with each part matched in any case, as writes do."""
+        """``rel`` if it is a file, else with each part matched in any case, as ``create`` does."""
         if (self._vault / rel).is_file():
             return rel
         real: list[str] = []

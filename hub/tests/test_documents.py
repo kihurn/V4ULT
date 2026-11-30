@@ -772,3 +772,82 @@ def test_read_of_a_hidden_path_in_another_case_is_refused(env, path):
         (env.vault / folder / "x.md").write_text("secret\n", encoding="utf-8")
     with pytest.raises(PermissionError):
         env.docs.read(path)
+
+
+# ---------------------------------------------------------------- names in any case
+
+_NOTE = "- [ ] milk\n"
+_ACTIONS = {
+    "append": lambda env, path: append(env, path, items=["eggs"]),
+    "check": lambda env, path: check(env, "milk", path=path),
+    "delete": lambda env, path: env.docs.delete(path, "otto"),
+}
+
+
+def done_to(env, action, note):
+    if action == "delete":
+        return not note.exists()
+    wanted = "- [ ] eggs" if action == "append" else "- [x] milk"
+    return wanted in note.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("action", _ACTIONS)
+@pytest.mark.parametrize("asked", ["Tasks/x.md", "TASKS/X.md", "tasks/X.md"])
+def test_write_matches_names_in_any_case_like_read(env, action, asked):
+    note = put(env, "tasks/x.md", _NOTE)
+    shown = env.docs.read(asked).path
+    result = _ACTIONS[action](env, asked)
+    assert (result.status, result.path) == ("applied", shown)
+    assert done_to(env, action, note)
+    assert [p.name for p in env.vault.iterdir() if p.name.lower() == "tasks"] == ["tasks"]
+
+
+@pytest.mark.parametrize("action", _ACTIONS)
+def test_deferred_write_in_another_case_applies_later(env, action):
+    note = put(env, "tasks/x.md", _NOTE, age=1)
+    assert _ACTIONS[action](env, "Tasks/x.md").status == "deferred"
+    env.now[0] += 10
+    env.start()
+    assert env.memory.retry_deferred() == 1
+    assert done_to(env, action, note)
+
+
+@pytest.mark.parametrize("action", ["append", "check"])
+def test_change_in_another_case_follows_a_queued_create(env, action):
+    # A file in the way keeps the create queued: the note does not exist at request time.
+    put(env, "tasks/other.md", "x\n")
+    blocked = pytest.MonkeyPatch()
+    blocked.setattr(vaultio, "atomic_write", lambda *args, **kwargs: False)
+    assert create(env, "x", "Tasks", body="- [ ] milk").status == "deferred"
+    assert _ACTIONS[action](env, "Tasks/X.md").status == "deferred"
+    blocked.undo()
+    env.now[0] += 10
+    assert env.memory.retry_deferred() == 2
+    assert done_to(env, action, env.vault / "tasks" / "x.md")
+
+
+@pytest.mark.parametrize("action", _ACTIONS)
+@pytest.mark.parametrize(
+    "asked",
+    [
+        "assistant/Memory/People/Mom.md",
+        "ASSISTANT/memory/people/mom.md",
+        "Assistant\u200b/Memory/People/Mom.md",
+        "assi\u200bstant/Memory/People/Mom.md",
+    ],
+)
+def test_assistant_in_another_case_stays_refused(env, action, asked):
+    note = put(env, "Assistant/Memory/People/Mom.md", _NOTE)
+    with pytest.raises(PermissionError):
+        _ACTIONS[action](env, asked)
+    assert note.read_text(encoding="utf-8") == _NOTE
+    assert not (env.vault / ".trash").exists() and not env.queue_file.exists()
+
+
+@pytest.mark.parametrize("action", _ACTIONS)
+@pytest.mark.parametrize("asked", [".OBSIDIAN/x.md", ".Trash/x.md"])
+def test_hidden_folder_in_another_case_stays_refused(env, action, asked):
+    notes = [put(env, f"{folder}/x.md", _NOTE) for folder in (".obsidian", ".trash")]
+    with pytest.raises(PermissionError):
+        _ACTIONS[action](env, asked)
+    assert [note.read_text(encoding="utf-8") for note in notes] == [_NOTE, _NOTE]
