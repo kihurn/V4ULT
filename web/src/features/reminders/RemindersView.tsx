@@ -138,8 +138,9 @@ export function Reminders({
       {groups.done.length > 0 && (
         <details className="group">
           <summary className="group-label">
-            <span>
-              <ChevronRight size={14} aria-hidden="true" /> Done
+            <span className="disclosure">
+              <ChevronRight size={14} aria-hidden="true" />
+              Done
             </span>
             <span className="count">{groups.done.length}</span>
           </summary>
