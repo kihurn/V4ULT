@@ -173,6 +173,12 @@ Afterwards stop the bench instance with Ctrl+C and delete `/tmp/v4ult-bench`.
 - Search latency over 200 queries: **p50 24.28 ms, p95 40.06 ms, p99 46.45 ms** (target: p95
   under 50 ms).
 
+## PocketBase import
+
+`uv run python scripts/import_pocketbase.py --export DIR --url URL [--dry-run]` takes about
+30-110 ms per record (a 10k-record import: about 17 min), and every 409 on a re-run logs a
+hub WARNING.
+
 ## Known contract gap
 
 The contract defines no request or response model for `POST /v1/lexicon`. The hub accepts and
