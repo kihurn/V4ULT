@@ -23,7 +23,7 @@ export function Navigation({
 }: Readonly<{ tab: Tab; onChange: (tab: Tab) => void }>) {
   return (
     <nav
-      className="bottom-nav glass"
+      className="bottom-nav chrome"
       aria-label="Main navigation"
       style={
         {
@@ -41,7 +41,7 @@ export function Navigation({
           className={tab === id ? "active" : ""}
           onClick={() => onChange(id)}
         >
-          <Icon size={20} aria-hidden="true" />
+          <Icon size={22} strokeWidth={tab === id ? 2 : 1.75} aria-hidden="true" />
           <span className="nav-label" aria-hidden="true">
             {label}
           </span>
