@@ -9,6 +9,9 @@ the desktop over the direct cable.
 > port forwarding.** The hub holds personal notes, speaks plain HTTP and relies on one shared
 > token. It is built for the direct cable between the desktop and the laptop only. Serve and
 > other local proxies also make remote callers appear as `127.0.0.1`, which is on the allowlist.
+>
+> The dashboard port 8767 is the one exception: it is published to the tailnet with Tailscale
+> Serve on purpose (see [Dashboard](#dashboard)). Tailscale Funnel stays forbidden for every port.
 
 ## Ports and access
 
@@ -178,6 +181,39 @@ Afterwards stop the bench instance with Ctrl+C and delete `/tmp/v4ult-bench`.
 `uv run python scripts/import_pocketbase.py --export DIR --url URL [--dry-run]` takes about
 30-110 ms per record (a 10k-record import: about 17 min), and every 409 on a re-run logs a
 hub WARNING.
+
+## Dashboard
+
+The notes app in `web/` is served by the hub on a third listener, `127.0.0.1:8767`, and published
+to the tailnet as `https://kihurn-hp.tailec5cbe.ts.net` by `tailscale serve`. Only requests whose
+`Tailscale-User-Login` header (added by `tailscale serve`) equals `V4ULT_HUB_DASHBOARD_OWNER` get
+in; everything else gets 403. With the owner unset, the listener does not start. The agent token
+is never used or accepted there.
+
+Build (on the laptop, as `kihurn`; Node 22 is installed in user space with fnm, no sudo):
+
+```sh
+eval "$(~/.local/share/fnm/fnm env)"
+cd ~/v4ult/web && npm ci && npm run build
+```
+
+Enable (once). Add to `/etc/v4ult-hub.env`:
+
+```sh
+V4ULT_HUB_DASHBOARD_OWNER=<your tailscale login, as in `tailscale whois`>
+V4ULT_HUB_DASHBOARD_STATIC=/home/kihurn/v4ult/web/dist
+```
+
+Then, as root:
+
+```sh
+systemctl restart v4ult-hub
+tailscale serve --bg --https=443 http://127.0.0.1:8767
+```
+
+Install on the iPhone: open `https://kihurn-hp.tailec5cbe.ts.net` in Safari with Tailscale on,
+then Share, Add to Home Screen. After an update, rebuild `web/` and reload the app: the service
+worker picks up the new files, and no hub restart is needed unless `hub/` changed.
 
 ## Known contract gap
 

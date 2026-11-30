@@ -25,4 +25,10 @@ Rules:
 
 ## Hub
 
-The repository has no frontend. The React app and PocketBase backend were retired; the last version is tag `v1.2.3`. See `hub/README.md` for running, deploying and testing the hub. Run hub tests with `cd hub && uv run pytest -m "not slow"`.
+`hub/` is the knowledge hub (Python). See `hub/README.md` for running, deploying and testing it. Run hub tests with `cd hub && uv run pytest -m "not slow"`.
+
+`web/` is the dashboard, a React notes app served by the hub on port 8767. It is the old V4ULT front end (tag `v1.2.3`) restored on the hub's `/app/v1` API, with PocketBase removed. Check it with `cd web && npm run lint && npm test && npm run build`. The e2e tests (`npx playwright test`) need a fresh `npm run build`, and `uv` to start a throwaway hub.
+
+## Design
+
+For interface styling and interaction polish, read `.agents/skills/emil-design-eng/SKILL.md` from emilkowalski/skills. Preserve user preferences: Ferro-inspired graphite widgets, off-white accents, dot-matrix display headings, Inter body text and short loading entrances. The editor is Obsidian-style live preview over raw Markdown: never re-serialise a note, and keep bytes the user did not touch.
