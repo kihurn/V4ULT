@@ -1,0 +1,22 @@
+[Unit]
+Description=V4ULT knowledge hub (REST 8765, MCP 8766)
+# Wait for the network if it comes, and start anyway if it does not: no Requires=.
+# The hub binds 0.0.0.0, so an unplugged cable does not stop it binding.
+Wants=network-online.target
+After=network-online.target
+# Never give up restarting.
+StartLimitIntervalSec=0
+
+[Service]
+User=kihurn
+WorkingDirectory=/home/kihurn/v4ult/hub
+EnvironmentFile=/etc/v4ult-hub.env
+# fastembed's default cache is under /tmp, which a reboot clears: the model would then
+# need the internet at every boot.
+Environment=FASTEMBED_CACHE_PATH=/home/kihurn/.cache/v4ult-hub/fastembed
+ExecStart=/home/kihurn/.local/bin/uv run --frozen v4ult-hub
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
