@@ -5,6 +5,8 @@ from pathlib import Path
 from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from va_contracts.hub import SearchResponse
 
 from v4ult_hub.api import invalid_request
@@ -32,6 +34,19 @@ class _Route(GuardedRoute):
     def classify(self, error: Exception) -> tuple[int, str]:
         status, detail = super().classify(error)
         return (422 if status == 400 else status), detail
+
+
+class _Spa(StaticFiles):
+    """The built front end: a path that is no file is one of the app's own screens."""
+
+    async def get_response(self, path: str, scope):
+        try:
+            return await super().get_response(path, scope)
+        except StarletteHTTPException as error:
+            # ``path`` has this system's separators.
+            if error.status_code != 404 or Path(path).parts[:1] == ("app",):
+                raise
+            return await super().get_response("index.html", scope)
 
 
 def _router(core: HubCore) -> APIRouter:
@@ -92,4 +107,6 @@ def create_dashboard_app(core: HubCore, owner: str, static_dir: Path | None) -> 
         return JSONResponse(Conflict(current=error.current).model_dump(), 409)
 
     app.include_router(_router(core))
+    if static_dir:  # last: a mount at "/" takes every path not routed above
+        app.mount("/", _Spa(directory=static_dir, html=True))
     return app

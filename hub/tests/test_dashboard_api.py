@@ -184,6 +184,29 @@ def test_search_route(owner):
     assert owner.post("/app/v1/search", json={"query": ""}).status_code == 422
 
 
+# -- the front end
+
+
+def test_spa_fallback(env, tmp_path):
+    site = tmp_path / "site"
+    (site / "assets").mkdir(parents=True)
+    (site / "index.html").write_text("<title>shell</title>")
+    (site / "assets/app.js").write_text("js")
+    (tmp_path / "secret.txt").write_text("secret")
+    web = env.client(AUTH, static=site)
+    for url in ("/", "/notes/x", "/notes/Some%20Note.md", "/application"):
+        res = web.get(url)
+        assert (res.status_code, res.text) == (200, "<title>shell</title>"), url
+    assert web.get("/assets/app.js").text == "js"
+    for url in ("/app", "/app/v1/nope", "/app/v1/search", "/app/nope"):
+        assert web.get(url).status_code == 404, url
+    assert web.get("/app/v1/health").json() == {"status": "ok"}
+    assert "secret" not in web.get("/%2E%2E/secret.txt").text
+    assert web.post("/notes/x").status_code == 405
+    stranger = env.client(static=site)
+    assert [stranger.get(url).status_code for url in ("/", "/assets/app.js")] == [403, 403]
+
+
 # -- the service
 
 
