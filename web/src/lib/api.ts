@@ -38,15 +38,18 @@ export class TooLargeError extends Error {
 }
 
 const TIMEOUT_MS = 15_000
+const SLOW_LINK_BYTES_PER_S = 50_000 // weak mobile signal: big notes get longer to upload
 
 async function request(path: string, method = 'GET', body?: unknown): Promise<Response> {
+  const json = body === undefined ? undefined : JSON.stringify(body)
+  const upload = json === undefined ? 0 : (json.length * 1000) / SLOW_LINK_BYTES_PER_S
   const response = await fetch(`/app/v1/${path}`, {
     method,
     credentials: 'same-origin',
     // A network that drops tailnet traffic would otherwise leave a request hanging for minutes.
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(TIMEOUT_MS + upload),
+    headers: json === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: json,
   })
   if (response.status === 409) throw new ConflictError((await response.json()).current ?? null)
   if (response.status === 413) throw new TooLargeError()
