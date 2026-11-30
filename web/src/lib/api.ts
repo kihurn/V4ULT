@@ -42,7 +42,7 @@ const SLOW_LINK_BYTES_PER_S = 50_000 // weak mobile signal: big notes get longer
 
 async function request(path: string, method = 'GET', body?: unknown): Promise<Response> {
   const json = body === undefined ? undefined : JSON.stringify(body)
-  const upload = json === undefined ? 0 : (json.length * 1000) / SLOW_LINK_BYTES_PER_S
+  const upload = json === undefined ? 0 : Math.ceil((json.length * 1000) / SLOW_LINK_BYTES_PER_S)
   const response = await fetch(`/app/v1/${path}`, {
     method,
     credentials: 'same-origin',
