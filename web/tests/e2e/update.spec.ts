@@ -60,11 +60,30 @@ test('a new build waits for the open note, then loads; on a list screen it loads
     })
     .toBe(true)
 
-  // On the notes list, with nothing typed: the next build loads by itself.
-  await page.evaluate(() => ((window as { stale?: boolean }).stale = true))
+  // Back instead of the pill: the reload still waits for the last words and the naming.
+  await page.getByRole('button', { name: 'New note' }).click()
+  await page.locator('.cm-content').click()
+  await page.keyboard.type('Closed with back')
   build(true)
   const third = builtScript()
-  await Promise.all([page.waitForEvent('load', { timeout: 30_000 }), foreground(page)])
+  await foreground(page)
+  await expect(pill).toBeVisible({ timeout: 30_000 })
+  await page.keyboard.type(', just now')
+  await Promise.all([page.waitForEvent('load'), page.getByRole('button', { name: /^Back/ }).click()])
   expect(await runningScript(page)).toBe(third)
+  await openNotes()
+  await expect(notes).toContainText('Closed with back, just now')
+  await expect
+    .poll(async () => (await request.get('/app/v1/documents/Notes/Closed%20with%20back%2C%20just%20now.md')).ok(), {
+      timeout: 45_000,
+    })
+    .toBe(true)
+
+  // On the notes list, with nothing typed: the next build loads by itself.
+  await page.evaluate(() => ((window as { stale?: boolean }).stale = true))
+  build(false)
+  const fourth = builtScript()
+  await Promise.all([page.waitForEvent('load', { timeout: 30_000 }), foreground(page)])
+  expect(await runningScript(page)).toBe(fourth)
   expect(await page.evaluate(() => (window as { stale?: boolean }).stale)).toBeUndefined()
 })

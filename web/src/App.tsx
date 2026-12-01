@@ -1,5 +1,4 @@
-import { useEffect, useState } from "react";
-import { flushSync } from "react-dom";
+import { useEffect, useRef, useState } from "react";
 import { Assistant } from "./features/assistant/Assistant";
 import { Cleanup } from "./features/cleanup/Cleanup";
 import { Notes, createNote, useWide } from "./features/notes/NotesView";
@@ -26,13 +25,26 @@ export default function App() {
   const [open, setOpen] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [missing, setMissing] = useState<string | null>(null);
-  const [updating, setUpdating] = useState(false);
   // A note shows in an editor: a new build waits for it to close.
   const editorOpen =
     !query.trim() &&
     open !== null &&
     ((tab === "notes" && !isAssistant(open)) || (tab === "assistant" && isAssistant(open)));
-  const updateReady = useAppUpdate(editorOpen || updating);
+  const shown = useRef<string | null>(null);
+  if (editorOpen) shown.current = open;
+  const reloading = useRef(false);
+  /**
+   * Loads the new build once the last note shown is saved, however it closed: its editor's flush lands first,
+   * then its draft is named or dropped, as back does. Another call while this one waits does nothing.
+   */
+  async function reload() {
+    if (reloading.current) return;
+    reloading.current = true;
+    await new Promise((resolve) => setTimeout(resolve, 0)); // the editor's flush is queued before what follows
+    if (store && shown.current) await finalizeNote(store, shown.current).catch(console.error);
+    location.reload();
+  }
+  const updateReady = useAppUpdate(editorOpen, { reload });
 
   useEffect(() => {
     // Before any note opens: drafts left open by an app that was killed are closed now.
@@ -78,15 +90,6 @@ export default function App() {
   const noteOpen =
     !wide && open !== null && ((tab === "notes" && !isAssistant(open)) || (tab === "assistant" && isAssistant(open)));
 
-  /** Closes the note as back does (the editor flushes, a draft is named or dropped), then loads the new build. */
-  async function update() {
-    const path = open!;
-    flushSync(() => (setUpdating(true), setOpen(null)));
-    await new Promise((resolve) => setTimeout(resolve, 0)); // the editor's flush is queued before what follows
-    await finalizeNote(store!, path).catch(console.error);
-    location.reload();
-  }
-
   return (
     <>
       <PixelBackground />
@@ -127,7 +130,8 @@ export default function App() {
         />
       </div>
       {updateReady && editorOpen && (
-        <button type="button" className="update-pill chrome" onClick={update}>
+        // Closing the note is enough: with no editor open, the new build loads.
+        <button type="button" className="update-pill chrome" onClick={() => setOpen(null)}>
           Update ready
         </button>
       )}
