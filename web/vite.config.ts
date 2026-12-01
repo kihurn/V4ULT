@@ -29,6 +29,9 @@ export default defineConfig({
         icons: [192, 512].map((size) => ({ src: `/icon-${size}.png`, sizes: `${size}x${size}`, type: 'image/png' })),
       },
       workbox: {
+        // A new build takes over at once. The plugin sets these only when it injects its own register script.
+        skipWaiting: true,
+        clientsClaim: true,
         globPatterns: ['**/*.{js,css,html,png,json}'],
         globIgnores: ['background.png'], // unused, 660 kB
         navigateFallbackDenylist: [/^\/app\//],
