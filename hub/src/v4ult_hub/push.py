@@ -9,7 +9,7 @@ import re
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated
@@ -39,6 +39,8 @@ _TIMEOUT_S = 10  # a hung connection must not stop the scheduler
 
 # Takes a subscription and the payload; raises ``Gone`` or, to be retried, anything else.
 Sender = Callable[[dict, str], None]
+# Takes the time now; gives ``(time due, name, payload)``. A name is sent once.
+Source = Callable[[float], Iterable[tuple[float, str, dict]]]
 
 
 class Gone(Exception):
@@ -203,6 +205,7 @@ class Push:
         clock: Callable[[], float] = time.time,
     ) -> None:
         self.public_key = public_key
+        self.sources: list[Source] = []  # besides the reminders in the vault
         self._vault = vault
         self._subscribers = data_dir / "push" / "subscriptions.json"
         self._sent = data_dir / "push" / "sent.json"
@@ -280,27 +283,39 @@ class Push:
         sent = {key: mark for key, mark in old.items() if now - mark["at"] <= _KEEP_S}
         if sent != old:
             _save(self._sent, sent)
+        for at, name, payload in self._due(now):
+            if 0 <= now - at <= _LATE_S:
+                self._send_once(sent, at, name, payload)
+
+    def _due(self, now: float) -> Iterator[tuple[float, str, dict]]:
         for at, payload in _reminders(self._vault):
-            if not 0 <= now - at <= _LATE_S:
-                continue
             # shortcut: a renamed note sends again within the 6 hours; track notes by an
             # id in their frontmatter if that ever bothers.
-            name = f"{payload['path']}\n{payload['remind']}"
-            key = hashlib.sha256(name.encode("utf-8", "surrogateescape")).hexdigest()
-            mark = sent.get(key, {"at": at, "tries": 0, "done": False})
-            if mark["done"]:
+            yield at, f"{payload['path']}\n{payload['remind']}", payload
+        for source in self.sources:
+            try:
+                items = list(source(now))
+            except Exception as error:  # noqa: BLE001 - one source must not stop the rest
+                log.error("could not check a push source: %s", type(error).__name__)
                 continue
-            # Marked first: if the hub dies mid-send, a lost reminder beats a repeated one.
-            sent[key] = mark | {"done": True}
-            _save(self._sent, sent)
-            count = self.deliver(payload)
-            if count["sent"]:
-                continue
-            tries = mark["tries"] + bool(count["failed"])
-            sent[key] = mark | {"tries": tries, "done": tries >= MAX_TRIES}
-            _save(self._sent, sent)
-            if tries >= MAX_TRIES:
-                log.error("gave up on a reminder after %d tries", tries)
+            yield from items
+
+    def _send_once(self, sent: dict, at: float, name: str, payload: dict) -> None:
+        key = hashlib.sha256(name.encode("utf-8", "surrogateescape")).hexdigest()
+        mark = sent.get(key, {"at": at, "tries": 0, "done": False})
+        if mark["done"]:
+            return
+        # Marked first: if the hub dies mid-send, a lost reminder beats a repeated one.
+        sent[key] = mark | {"done": True}
+        _save(self._sent, sent)
+        count = self.deliver(payload)
+        if count["sent"]:
+            return
+        tries = mark["tries"] + bool(count["failed"])
+        sent[key] = mark | {"tries": tries, "done": tries >= MAX_TRIES}
+        _save(self._sent, sent)
+        if tries >= MAX_TRIES:
+            log.error("gave up on a reminder after %d tries", tries)
 
     def run(self, stop: threading.Event) -> None:
         while not stop.is_set():

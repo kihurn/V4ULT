@@ -12,7 +12,7 @@ import re
 import sqlite3
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -28,6 +28,14 @@ _ZONE = timezone(timedelta(hours=8))
 _PAST = timedelta(days=30)
 _AHEAD = timedelta(days=90)
 _MOST = 500  # occurrences of one calendar object in the window; past that it is nonsense
+
+_HOUR = 3600.0
+# A deadline's nags, in seconds from when it is due: a day before, then every two hours
+# from twelve hours before to three days after.
+_SLOTS = (-24 * _HOUR, *(hour * _HOUR for hour in range(-12, 73, 2)))
+_LAST_NAG = 72 * _HOUR
+_QUIET_FROM, _QUIET_TO = 23, 8  # Kuala Lumpur hours without nags
+_EARLY = 30 * 60  # how long before an event its push goes
 
 CATEGORIES = ("holiday", "event", "deadline", "urgent")
 _NAGGING = ("deadline", "urgent")
@@ -166,6 +174,48 @@ def _event(row: sqlite3.Row) -> dict:
         "nag": nagging and notify,
         "completed": bool(row["completed"]),
     }
+
+
+def _quiet(at: datetime) -> bool:
+    return at.hour >= _QUIET_FROM or at.hour < _QUIET_TO
+
+
+def _after_quiet(stamp: float) -> float:
+    """``stamp``, or the 08:00 that ends the quiet hours it falls in."""
+    at = datetime.fromtimestamp(stamp, _ZONE)
+    if not _quiet(at):
+        return stamp
+    morning = at.replace(hour=_QUIET_TO, minute=0, second=0, microsecond=0)
+    if at.hour >= _QUIET_FROM:
+        morning += timedelta(days=1)
+    return morning.timestamp()
+
+
+def _nag(deadline: float, now: float) -> float | None:
+    """When the latest nag due by now was to go. Earlier ones are never made up for."""
+    if _quiet(datetime.fromtimestamp(now, _ZONE)):
+        return None
+    times = (_after_quiet(deadline + slot) for slot in _SLOTS)
+    return max((at for at in times if at <= min(now, deadline + _LAST_NAG)), default=None)
+
+
+def _reminder(row: sqlite3.Row, event: dict, now: float) -> tuple[float, str] | None:
+    """``(time, title)`` of the push this event has due, if any."""
+    if event["nag"]:
+        # An all-day item is due when its last day ends.
+        deadline = row["ends"] if event["all_day"] else row["starts"]
+        at = _nag(deadline, now)
+        if at is None:
+            return None
+        return at, f"Overdue: {event['title']}" if at > deadline else event["title"]
+    if event["all_day"] or event["category"] == "holiday":
+        day = date.fromisoformat(event["start"][:10])
+        at = (_instant(day) + timedelta(hours=_QUIET_TO)).timestamp()
+    elif now > row["starts"]:
+        return None  # it has begun
+    else:
+        at = row["starts"] - _EARLY
+    return (at, event["title"]) if at <= now else None
 
 
 class ICloudCalendar:
@@ -332,5 +382,30 @@ class ICloudCalendar:
 
     # -- nags
 
-    def due(self, now: float):
-        return iter(())
+    def due(self, now: float) -> Iterator[tuple[float, str, dict]]:
+        """``(time, name, payload)`` of the pushes due, for ``Push.sources``.
+
+        The payloads share a ``tag`` per occurrence, so a nag replaces the one before it.
+        """
+        if not self.enabled:
+            return
+        # Nothing further out has anything due yet, and nothing older is still nagged.
+        span = (now - 5 * 24 * _HOUR, now + 2 * 24 * _HOUR)
+        for row in self._rows(_SELECT + " WHERE e.ends >= ? AND e.starts <= ?", span):
+            event = _event(row)
+            if not event["notify"] or event["completed"]:
+                continue
+            found = _reminder(row, event, now)
+            if found is None:
+                continue
+            at, title = found
+            all_day = event["all_day"]
+            payload = {
+                "title": title,
+                "path": "",  # no note to open
+                "remind": "" if all_day else event["start"][: len("2026-12-01T09:00")],
+                "due": event["start"] if all_day else "",
+                "tag": f"calendar:{event['key']}",
+                "calendar_key": event["key"],
+            }
+            yield at, f"calendar\n{event['key']}\n{int(at)}", payload

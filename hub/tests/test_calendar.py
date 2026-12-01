@@ -69,7 +69,19 @@ def test_category_rules(title, calendar, expected):
 
 
 @pytest.mark.parametrize(
-    "word", "due deadline submit submission assignment quiz test exam midterm final".split()
+    "word",
+    [
+        "due",
+        "deadline",
+        "submit",
+        "submission",
+        "assignment",
+        "quiz",
+        "test",
+        "exam",
+        "midterm",
+        "final",
+    ],
 )
 def test_every_deadline_word(word):
     assert category_of(f"Maths {word}", "Uni") == "deadline"
