@@ -10,7 +10,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlparse
@@ -25,12 +25,12 @@ from pywebpush import WebPushException, webpush
 from v4ult_hub import vaultio
 from v4ult_hub.config import HubSettings
 from v4ult_hub.indexer import is_ignored
+from v4ult_hub.schedule import ZONE as _ZONE
+from v4ult_hub.schedule import push_due
 from v4ult_hub.vault_api import GuardedRoute
 
 log = logging.getLogger(__name__)
 
-# Asia/Kuala_Lumpur has no daylight saving, and Windows has no zone database.
-_ZONE = timezone(timedelta(hours=8))
 _LATE_S = 6 * 3600  # how late a missed reminder may still go out
 _KEEP_S = 7 * 24 * 3600  # sent records: far past _LATE_S, after which they cannot matter
 MAX_TRIES = 30  # failed minutes before a reminder is given up
@@ -167,8 +167,69 @@ def _when(value: object) -> datetime | None:
     return value if value.tzinfo else value.replace(tzinfo=_ZONE)
 
 
-def _reminders(vault: Path) -> Iterator[tuple[float, dict]]:
-    """``(time, payload)`` of every open note in ``Tasks/`` with a ``remind`` time."""
+def _due_value(value: object) -> date | datetime | None:
+    """A ``due`` value: a day or a time, as text or as what YAML made of it."""
+    if isinstance(value, str):
+        day_only = len(value) == len("2026-12-01")
+        value = (date if day_only else datetime).fromisoformat(value)
+    if isinstance(value, datetime):
+        return value.astimezone(_ZONE) if value.tzinfo else value.replace(tzinfo=_ZONE)
+    return value if isinstance(value, date) else None
+
+
+def _minute(at: datetime) -> str:
+    return at.astimezone(_ZONE).strftime("%Y-%m-%dT%H:%M")
+
+
+def _reminder(path: str, title: str, meta: dict) -> tuple[float, str, dict] | None:
+    """The push at the note's ``remind`` time."""
+    at = _when(meta.get("remind"))
+    if at is None:
+        return None
+    stamp, remind = at.timestamp(), _minute(at)
+    due = str(meta.get("due") or "")
+    payload = {"title": title, "path": path, "remind": remind, "due": due}
+    # shortcut: a renamed note sends again within the 6 hours, this and the current ``due``
+    # slot (once, under the new path as its tag); track notes by an id in their
+    # frontmatter if that ever bothers.
+    return stamp, f"{path}\n{remind}", payload
+
+
+def _scheduled(
+    path: str, title: str, meta: dict, now: float, since: float
+) -> tuple[float, str, dict] | None:
+    """The push the note's ``due`` and ``category`` ask for by now, none from before
+    ``since``. A deadline without a ``due`` is due at its ``remind`` time.
+    """
+    category = "deadline" if str(meta.get("category")).strip().lower() == "deadline" else "event"
+    due = meta.get("due")
+    if due in (None, ""):
+        at = _when(meta.get("remind")) if category == "deadline" else None
+        start = at and at.astimezone(_ZONE)
+    else:
+        start = _due_value(due)
+    if start is None:
+        return None
+    timed = isinstance(start, datetime)
+    end = None if timed else start + timedelta(days=1)
+    found = push_due(category, start, end, now, since)
+    if found is None:
+        return None
+    at, overdue = found
+    if at < since:  # from before these pushes were first looked at
+        return None
+    payload = {
+        "title": f"Overdue: {title}" if overdue else title,
+        "path": path,
+        "remind": _minute(start) if timed else "",
+        "due": str(due or ""),
+    }
+    # Named by its minute like a ``remind``: one push when the two fall together.
+    return at, f"{path}\n{_minute(datetime.fromtimestamp(at, _ZONE))}", payload
+
+
+def _reminders(vault: Path, now: float, since: float) -> Iterator[tuple[float, str, dict]]:
+    """``(time, name, payload)`` of the pushes of every open note in ``Tasks/``."""
     root = vault.resolve()
     for file in sorted((vault / "Tasks").rglob("*.[mM][dD]")):
         rel = file.relative_to(vault).as_posix()
@@ -181,20 +242,28 @@ def _reminders(vault: Path) -> Iterator[tuple[float, dict]]:
             meta = vaultio.load_frontmatter(head or "")
             if str(meta.get("status")).strip().lower() == "done":
                 continue
-            at = _when(meta.get("remind"))
-            if at is None:
-                continue
-            stamp = at.timestamp()
-            remind = at.astimezone(_ZONE).strftime("%Y-%m-%dT%H:%M")
-            due = str(meta.get("due") or "")
         except (OSError, ValueError, OverflowError, RecursionError) as error:
             log.debug("no reminder from %s: %s", rel, type(error).__name__)
             continue
-        yield stamp, {"title": file.stem, "path": rel, "remind": remind, "due": due}
+        taken = None  # the name of the ``remind`` push
+        # Apart: a bad ``remind`` must not cost the ``due`` pushes, nor the reverse.
+        try:
+            found = _reminder(rel, file.stem, meta)
+            if found:
+                taken = found[1]
+                yield found
+        except (ValueError, OverflowError, RecursionError) as error:
+            log.debug("no reminder from %s: %s", rel, type(error).__name__)
+        try:
+            found = _scheduled(rel, file.stem, meta, now, since)
+            if found and found[1] != taken:
+                yield found
+        except (ValueError, OverflowError, RecursionError) as error:
+            log.debug("no due push from %s: %s", rel, type(error).__name__)
 
 
 class Push:
-    """State is two JSON files in ``<data_dir>/push/``. They cannot be rebuilt."""
+    """State is JSON files in ``<data_dir>/push/``. They cannot be rebuilt."""
 
     def __init__(
         self,
@@ -209,6 +278,7 @@ class Push:
         self._vault = vault
         self._subscribers = data_dir / "push" / "subscriptions.json"
         self._sent = data_dir / "push" / "sent.json"
+        self._since = data_dir / "push" / "since.json"
         self._sender = sender
         self._clock = clock
         self._lock = threading.Lock()  # the routes and the scheduler share the subscriptions
@@ -283,15 +353,16 @@ class Push:
         sent = {key: mark for key, mark in old.items() if now - mark["at"] <= _KEEP_S}
         if sent != old:
             _save(self._sent, sent)
-        for at, name, payload in self._due(now):
+        since = _load(self._since).get("at")
+        if since is None:  # the first look: earlier slots and overdue tasks are not news
+            since = now
+            _save(self._since, {"at": since})
+        for at, name, payload in self._due(now, since):
             if 0 <= now - at <= _LATE_S:
                 self._send_once(sent, at, name, payload)
 
-    def _due(self, now: float) -> Iterator[tuple[float, str, dict]]:
-        for at, payload in _reminders(self._vault):
-            # shortcut: a renamed note sends again within the 6 hours; track notes by an
-            # id in their frontmatter if that ever bothers.
-            yield at, f"{payload['path']}\n{payload['remind']}", payload
+    def _due(self, now: float, since: float) -> Iterator[tuple[float, str, dict]]:
+        yield from _reminders(self._vault, now, since)
         for source in self.sources:
             try:
                 items = list(source(now))

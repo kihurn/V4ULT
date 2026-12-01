@@ -48,11 +48,11 @@ def starts(text):
 @pytest.mark.parametrize(
     ("title", "calendar", "expected"),
     [
-        ("Assignment due", "Malaysia Holidays", "holiday"),  # the calendar wins over the title
-        ("URGENT: exam", "Uni", "urgent"),  # urgent before deadline
-        ("Non-urgently needed", "Home", "urgent"),  # "contains", as the spec says
-        ("! call the bank", "Home", "urgent"),
-        ("call the bank!", "Home", "urgent"),
+        ("Assignment due", "Malaysia Holidays", "event"),  # the calendar wins over the title
+        ("URGENT: call", "Uni", "deadline"),
+        ("Non-urgently needed", "Home", "deadline"),  # "contains", as the spec says
+        ("! call the bank", "Home", "deadline"),
+        ("call the bank!", "Home", "deadline"),
         ("wow! lunch", "Home", "event"),
         ("CVNLP Assignment 2", "Uni", "deadline"),
         ("Quiz", "Uni", "deadline"),
@@ -249,7 +249,7 @@ def test_defaults_by_category(env):
     env.add(vevent(uid="h", summary="Deepavali"), calendar="Holidays in Malaysia")
     env.sync()
     flags = {e["category"]: (e["notify"], e["nag"]) for e in env.calendar.listing()["events"]}
-    assert flags == {"event": (False, False), "urgent": (True, True), "holiday": (False, False)}
+    assert flags == {"event": (True, False), "deadline": (True, True)}
 
 
 def test_listing_filters_by_range_and_category(env):
@@ -297,16 +297,16 @@ def test_override_applies_to_the_uid_and_completion_to_the_occurrence(env):
     env.add(weekly())
     first, second = env.sync()["events"]
     assert first["key"] != second["key"]
-    changed = env.calendar.change(first["key"], category="urgent", notify=False, completed=True)
+    changed = env.calendar.change(first["key"], category="event", notify=False, completed=True)
     assert (changed["category"], changed["notify"], changed["nag"], changed["completed"]) == (
-        "urgent",
+        "event",
         False,
         False,
         True,
     )
     env.sync()  # a sync keeps what the user chose
     first, second = env.new().listing()["events"]
-    assert [first["category"], second["category"]] == ["urgent", "urgent"]
+    assert [first["category"], second["category"]] == ["event", "event"]
     assert [first["notify"], second["notify"]] == [False, False]
     assert [first["completed"], second["completed"]] == [True, False]
     env.calendar.change(first["key"], completed=False)
@@ -316,31 +316,65 @@ def test_override_applies_to_the_uid_and_completion_to_the_occurrence(env):
 def test_one_choice_does_not_reset_the_other(env):
     env.add(vevent())
     key = env.sync()["events"][0]["key"]
-    env.calendar.change(key, notify=True)
-    env.calendar.change(key, category="holiday")
+    env.calendar.change(key, notify=False)
+    env.calendar.change(key, category="deadline")
     event = env.calendar.listing()["events"][0]
-    assert (event["category"], event["notify"], event["nag"]) == ("holiday", True, False)
+    assert (event["category"], event["notify"], event["nag"]) == ("deadline", False, False)
 
 
-def test_notify_follows_the_chosen_category_until_set(env):
+def test_notify_is_on_whatever_the_category_until_set(env):
     env.add(vevent())
     key = env.sync()["events"][0]["key"]
     assert env.calendar.change(key, category="deadline")["notify"] is True
+    assert env.calendar.change(key, category="event")["notify"] is True
 
 
 def test_auto_gives_a_choice_back_to_the_rules(env):
     env.add(weekly())
     key = env.sync()["events"][0]["key"]
-    env.calendar.change(key, category="holiday", notify=True, completed=True)
+    env.calendar.change(key, category="event", notify=False, completed=True)
     event = env.calendar.change(key, category="auto")
-    assert (event["category"], event["notify"], event["completed"]) == ("deadline", True, True)
-    env.calendar.change(key, category="holiday")
+    assert (event["category"], event["notify"], event["completed"]) == ("deadline", False, True)
+    env.calendar.change(key, category="event")
     event = env.calendar.change(key, notify="auto")
-    assert (event["category"], event["notify"]) == ("holiday", False)
+    assert (event["category"], event["notify"]) == ("event", True)
     env.calendar.change(key, category="auto")
     assert env.calendar._rows("SELECT * FROM overrides") == []
     assert [e["category"] for e in env.calendar.listing()["events"]] == ["deadline"] * 2
-    assert env.calendar.change(key, category="auto", notify="auto")["notify"] is True
+
+
+@pytest.mark.parametrize("gone", ["urgent", "holiday"])
+def test_the_old_categories_are_refused(env, gone):
+    env.sync()
+    with pytest.raises(ValueError):
+        env.calendar.listing(category=gone)
+
+
+def test_stored_choices_of_the_old_categories_are_migrated_once(env):
+    old = [
+        ("u", "urgent", None),
+        ("u0", "urgent", 0),
+        ("h", "holiday", None),
+        ("h1", "holiday", 1),
+        ("d", "deadline", 0),
+        ("e", "event", None),
+        ("n", None, 0),
+    ]
+    with env.calendar._db:
+        env.calendar._db.executemany("INSERT INTO overrides VALUES (?,?,?)", old)
+    expected = {
+        "u": ("deadline", None),
+        "u0": ("deadline", 0),
+        "h": ("event", None),
+        "h1": ("event", 1),
+        "d": ("deadline", 0),
+        "e": ("event", None),
+        "n": (None, 0),
+    }
+    for _ in range(2):  # a second start changes nothing
+        rows = env.new()._rows("SELECT * FROM overrides")
+        assert {r["uid"]: (r["category"], r["notify"]) for r in rows} == expected
+        assert len(rows) == len(old)
 
 
 def test_changing_an_unknown_event(env):

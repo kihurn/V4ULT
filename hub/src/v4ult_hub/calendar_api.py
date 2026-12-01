@@ -3,19 +3,27 @@
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 
 from v4ult_hub.calendar import CATEGORIES, ICloudCalendar
 from v4ult_hub.vault_api import GuardedRoute
+
+# What an app from before there were two categories still sends.
+_OLD = {"urgent": "deadline", "holiday": "event"}
 
 
 class _Change(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     # "auto" drops the user's choice: the rules decide again.
-    category: Literal[(*CATEGORIES, "auto")] | None = None
+    category: Literal[(*CATEGORIES, "auto", *_OLD)] | None = None
     notify: bool | Literal["auto"] | None = None
     completed: bool | None = None
+
+    @field_validator("category")
+    @classmethod
+    def _today(cls, value: str | None) -> str | None:
+        return _OLD.get(value, value)
 
 
 def router(calendar: ICloudCalendar) -> APIRouter:
