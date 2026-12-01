@@ -1,0 +1,70 @@
+# Cleanup, push reminders and the vault chat test (2026-12-01)
+
+Projects 2 and 3 from the dashboard spec, plus a quick test that a local LLM can use the vault. Project 4 (Ask via Otto/Kira) waits until Otto and Kira exist; the vault chat test below is its first step.
+
+The user asked for the work to be split into modules, one builder each, merged by the PM. The API between hub and web modules is fixed here so the halves can be built in parallel. Calls marked *(PM call)* were not discussed with the user and can be corrected.
+
+## Module 1: vault chat test (desktop, standalone)
+
+Goal: show that a local LLM finds specific facts in the vault through the hub.
+
+- `hub/scripts/vault_chat.py`, run on the Windows desktop. Talks to Ollama at `127.0.0.1:11434` (default model `gemma4-hybridagent:latest`, `--model` to change) with tool calling. Tools map to the hub REST API on `http://10.10.10.2:8765` (bearer token from an env var, never printed or logged): search, get note, related notes. Plain stdin/stdout chat; `--ask "question"` for one shot; `--show-tools` prints each tool call and the note paths it got.
+- `--eval questions.jsonl`: runs the question set from the link graph work (each line has a question and expected note paths, kept outside the repo) and reports per question whether the model's tool calls fetched the expected notes and whether its answer cites them.
+- No new hub code. Uses only existing endpoints. No dependency beyond what `hub/` already has plus `httpx`/`requests` if already present.
+
+## Module 2 + 3: Cleanup (project 2)
+
+A nightly check of the vault produces a list of suggested fixes; the Cleanup tab shows them, and the user ticks the ones to apply.
+
+### Checks (PM call: first set, more later)
+
+| kind | what | fix on tick |
+|---|---|---|
+| `reminder_mismatch` | task whose `status` disagrees with its first body checkbox | make the checkbox match `status` |
+| `broken_link` | `[[link]]` that resolves to no note | none; open the note |
+| `link_suggestion` | a user note mentions another note's exact title (rules below) and does not link it | wrap that one phrase as `[[Title]]` / `[[Title\|as written]]` |
+| `empty_note` | note with no text besides frontmatter/title | delete through the hub (undo-able like a swipe delete is not required; the hub's normal delete) |
+| `sync_conflict` | Syncthing conflict file or dashboard conflict copy | none; open both |
+
+Link suggestion rules: only titles that are 2+ words, or contain an uppercase letter or digit as written in the file name (so `SSS`, `CVNLP`, `Project Ideas` qualify; `assignment`, `Questions` do not); whole word; never inside code, URLs, existing links or frontmatter; not in `Assistant/` (the writer links those); never self.
+
+### Hub (module 2)
+
+- Runs nightly at 03:00 local time and on demand. Report stored in the hub data dir as JSON (not in the vault). Each item: `id` (stable hash of kind + path + detail), `kind`, `path`, `title`, `detail`, `fixable`.
+- Dismissed ids persist in the data dir and are left out of later reports.
+- Applying a fix re-reads the file and re-checks the item first; it writes through the existing safe path (`vaultio.atomic_write` with the hash check, `is_human_recent` grace, changelog line). A fix changes only the bytes it names. A stale item returns `stale` and changes nothing.
+- API (dashboard auth, same as `/app/v1`):
+  - `GET /app/v1/cleanup` -> `{generated_at, running, items: [...]}`
+  - `POST /app/v1/cleanup/run` -> starts a run, `202`
+  - `POST /app/v1/cleanup/apply` `{ids: [...]}` -> `{results: [{id, status: applied|stale|failed, detail}]}`
+  - `POST /app/v1/cleanup/dismiss` `{ids: [...]}` -> `204`
+- Data-safety code: Opus review before merge.
+
+### Web (module 3)
+
+- Replace the Cleanup placeholder tab. Items grouped by kind, a checkbox per fixable item, "Apply selected", "Dismiss", "Run now", last-run time. Tapping an item opens its note. Online only: offline it says so and shows the last loaded list read-only.
+- Applied items leave the list; stale ones show "changed since the check, run again".
+- Applied fixes reach open notes through normal sync. Do not touch `web/src/sync/` or the editor's save logic.
+- Styling per `AGENTS.md` Design section. Sonnet review.
+
+## Module 4 + 5: Push reminders (project 3)
+
+Reminders with a `remind: YYYY-MM-DDTHH:MM` (Asia/Kuala_Lumpur) send a Web Push notification to the user's iPhone home-screen app at that time.
+
+### Hub (module 4)
+
+- VAPID key pair: generated once by a script, stored in `/etc/v4ult-hub.env` by the user (sudo step); public key served to the web app. `pywebpush` is the one new dependency.
+- Subscriptions stored in the hub data dir; a 404/410 from the push service removes that subscription.
+- A scheduler thread checks open tasks once a minute; sends each `remind` at most once (sent ids persisted in the data dir), skips `status: done`, sends ones missed by up to 6 hours after a restart and drops older ones (PM call). Payload: title, due/remind time, note path.
+- API (dashboard auth): `GET /app/v1/push/key`, `POST /app/v1/push/subscribe` (subscription JSON), `DELETE /app/v1/push/subscribe` (endpoint), `POST /app/v1/push/test`.
+- Pushes go out from the laptop to Apple's push service over the internet; nothing new is exposed. Opus review (hub sends and stores state).
+
+### Web (module 5)
+
+- In the Assistant tab, a "Notifications" row: Enable (asks permission on the tap; iOS requires a user gesture and the home-screen app), state shown (on / off / blocked / not supported), "Send test".
+- Service worker: `push` shows the notification; `notificationclick` focuses the app and opens the reminder. The app update rules (reload only with no note open and nothing typed) stay as they are. Changing the service worker is update-path code: Opus review.
+- The reminder quick add and editor gain nothing new here; `remind` is already stored.
+
+## Merge order (PM)
+
+Module 1 any time. Then 2 before 3, 4 before 5 (web halves are tested against their hub half merged into a local branch). Each module on its own branch from `main`; the PM merges, runs `cd hub && uv run pytest -m "not slow"` and `cd web && npm run lint && npm test && npm run build` chained with `&&`, pushes, deploys.
