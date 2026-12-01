@@ -28,9 +28,14 @@ export function mapChanges(state: EditorState, changes: FormatChange[]): Hunk[] 
     const from = doc.line(s + 1).from
     const to = doc.line(e).to
     if (fm !== null && from <= fm) return null
-    if (doc.sliceString(from, to) !== before) return null
-    // In a CRLF note every break is CRLF; otherwise a stray \r belongs to its line and stays.
-    const insert = Text.of(after.split(state.lineBreak === '\r\n' ? /\r?\n/ : '\n'))
+    // A note with mixed line endings keeps a \r at the end of its CRLF lines, which the hub reads as part of
+    // the break: the new lines get it back. A range with both kinds is refused.
+    const old = doc.sliceString(from, to).split('\n')
+    const cr = old[0].endsWith('\r') ? '\r' : ''
+    if (old.some((line) => line.endsWith('\r') !== (cr !== ''))) return null
+    if (old.map((line) => line.slice(0, line.length - cr.length)).join('\n') !== before) return null
+    // The hub answers with LF. In a CRLF note the document's own break becomes CRLF.
+    const insert = Text.of(after.split('\n').map((line) => line + cr))
     hunks.push({ ...c, from, to, insert })
   }
   return hunks

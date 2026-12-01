@@ -60,7 +60,12 @@ describe('mapping hunks to positions', () => {
   it('leaves a stray \\r in an untouched line of a mixed note', () => {
     expect(cleaned('a\r\nb\nc\n', change(1, 2, 'b', '- b'))).toBe('a\r\n- b\nc\n')
   })
+  it('keeps the CRLF of the lines it changes in a mixed note', () => {
+    expect(cleaned('a b\r\nc\n', change(0, 1, 'a b', '- a\n- b'))).toBe('- a\r\n- b\r\nc\n')
+    expect(cleaned('a\r\nb\nc\n', change(0, 2, 'a\nb', '- a b'))).toBeNull()
+  })
   it('refuses what does not fit the sent text', () => {
+    expect(cleaned('a\nb\n', change(1, 1, '', '- x'))).toBeNull()
     expect(cleaned('a\nb\n', change(0, 1, 'x', '- x'))).toBeNull()
     expect(cleaned('a\nb\n', change(2, 4, '', ''))).toBeNull()
     expect(cleaned('a\nb\n', change(1, 0, '', ''))).toBeNull()
