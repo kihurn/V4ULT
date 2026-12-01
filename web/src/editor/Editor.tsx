@@ -20,6 +20,8 @@ type Props = {
   /** Where the formatting actions go while editing: a slot in the note's header. */
   toolbarHost?: HTMLElement | null
   onOpenLink: (target: string) => void
+  /** The live editor view, and null once it is gone. */
+  onView?: (view: EditorView | null) => void
   onError?: (e: unknown) => void
   store: Pick<Store, 'saveLocal'>
 }
@@ -39,7 +41,7 @@ type Session = {
   version: string
 }
 
-export function Editor({ path, text, version, readOnly = false, autoFocus = false, toolbarHost = null, onOpenLink, onError, store }: Props) {
+export function Editor({ path, text, version, readOnly = false, autoFocus = false, toolbarHost = null, onOpenLink, onView, onError, store }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const latest = useRef({ text, version, onOpenLink, onError, store })
   latest.current = { text, version, onOpenLink, onError, store }
@@ -95,6 +97,11 @@ export function Editor({ path, text, version, readOnly = false, autoFocus = fals
       setView(null)
     }
   }, [path, readOnly, generation])
+
+  useEffect(() => {
+    onView?.(view)
+    return () => onView?.(null)
+  }, [view, onView])
 
   // A newer stored copy (a sync pulled it) replaces the document unless the user has edits in flight.
   useEffect(() => {

@@ -1,11 +1,14 @@
-import { ChevronLeft, MoreHorizontal, PenLine, Trash2 } from 'lucide-react'
+import type { EditorView } from '@codemirror/view'
+import { ChevronLeft, MoreHorizontal, PenLine, Sparkles, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Dialog } from '../../components/Dialog'
 import { usePresence } from '../../lib/presence'
 import { Editor } from '../../editor/Editor'
+import { HistoryButtons } from '../../editor/history'
 import type { LocalDoc, Store } from '../../sync/db'
 import { stem } from '../reminders/reminders'
+import { CleanSheet } from './CleanSheet'
 import { displayTitle, finalizeNote, renameNote } from './notes'
 
 type Props = {
@@ -27,7 +30,8 @@ export function NoteView({ doc, store, onBack, backLabel, autoFocus, onOpenLink,
   const { path } = doc
   const [menu, setMenu] = useState(false)
   const menuShown = usePresence(menu, 160)
-  const [dialog, setDialog] = useState<'rename' | 'delete' | null>(null)
+  const [dialog, setDialog] = useState<'rename' | 'delete' | 'clean' | null>(null)
+  const [view, setView] = useState<EditorView | null>(null)
   const [error, setError] = useState('')
   const [deleting, setDeleting] = useState(false)
   const [tools, setTools] = useState<HTMLDivElement | null>(null)
@@ -58,6 +62,7 @@ export function NoteView({ doc, store, onBack, backLabel, autoFocus, onOpenLink,
           {backLabel}
         </button>
         <div className="note-bar-end">
+          {!doc.read_only && view && <HistoryButtons view={view} className="icon-button" />}
           {!doc.read_only && (
             <div className="menu-wrap">
               <button
@@ -72,7 +77,11 @@ export function NoteView({ doc, store, onBack, backLabel, autoFocus, onOpenLink,
               {menu && <div className="menu-scrim" aria-hidden="true" onClick={() => setMenu(false)} />}
               {menuShown.mounted && (
                 <div className="menu chrome" role="menu" data-leaving={menuShown.leaving || undefined} inert={menuShown.leaving} onKeyDown={(e) => e.key === 'Escape' && setMenu(false)}>
-                  <button type="button" role="menuitem" autoFocus onClick={() => (setMenu(false), setDialog('rename'))}>
+                  <button type="button" role="menuitem" autoFocus onClick={() => (setMenu(false), setDialog('clean'))}>
+                    <Sparkles size={18} aria-hidden="true" />
+                    Clean up
+                  </button>
+                  <button type="button" role="menuitem" onClick={() => (setMenu(false), setDialog('rename'))}>
                     <PenLine size={18} aria-hidden="true" />
                     Rename
                   </button>
@@ -103,11 +112,13 @@ export function NoteView({ doc, store, onBack, backLabel, autoFocus, onOpenLink,
           autoFocus={autoFocus}
           toolbarHost={tools}
           onOpenLink={onOpenLink}
+          onView={setView}
           onError={(e) => setError(e instanceof Error ? e.message : 'could not save the note')}
           store={store}
         />
         )}
       </div>
+      {dialog === 'clean' && view && <CleanSheet view={view} path={path} onClose={() => setDialog(null)} />}
       {dialog === 'rename' && (
         <RenameDialog
           path={path}

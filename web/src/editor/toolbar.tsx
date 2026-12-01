@@ -3,7 +3,9 @@ import { Bold, Heading, Link2, ListChecks, type LucideIcon } from 'lucide-react'
 import { useEffect, useState, type MouseEvent, type PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { CHECKBOX } from './checkbox'
+import { HistoryButtons } from './history'
 import { keyboard } from './keyboard'
+import { press } from './press'
 
 const LIST = /^(\s*)(?:[-*+]|\d+[.)])\s+/
 
@@ -88,21 +90,17 @@ export function Toolbar({ view, host }: { view: EditorView | null; host: HTMLEle
     }
   }, [view, touch])
   if (!touch || !view || !host) return null
-  // Acting on pointerdown, with its default prevented, keeps the focus (and the keyboard) in the editor.
-  const press = (run: () => void) => ({
-    onPointerDown: (e: PointerEvent) => (e.preventDefault(), run()),
-    onMouseDown: (e: MouseEvent) => e.preventDefault(),
-    // A keyboard or switch control press has no pointer.
-    onClick: (e: MouseEvent) => e.detail === 0 && run(),
-  })
+  // A tap on the bar itself (a gap, or a disabled button) must not take the focus either.
+  const hold = (e: MouseEvent | PointerEvent) => e.target === e.currentTarget && e.preventDefault()
   return createPortal(
-    <div role="toolbar" aria-label="Formatting" className="note-tools" data-on={editing || undefined} inert={!editing}>
+    <div role="toolbar" aria-label="Formatting" className="note-tools" data-on={editing || undefined} inert={!editing} onPointerDown={hold} onMouseDown={hold}>
       {BUTTONS.map(([label, Icon, run]) => (
         <button key={label} type="button" aria-label={label} {...press(() => run(view))}>
           <Icon size={22} strokeWidth={2.1} aria-hidden="true" />
         </button>
       ))}
       <span className="spacer" />
+      <HistoryButtons view={view} />
       {/* On click, not pointerdown: the bar is gone by the time the tap ends, and it would land on the menu. */}
       <button type="button" className="done" onMouseDown={(e) => e.preventDefault()} onClick={() => view.contentDOM.blur()}>
         Done
