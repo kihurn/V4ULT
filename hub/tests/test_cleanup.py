@@ -699,3 +699,35 @@ def test_deleting_a_note_drops_its_other_items(hub):
     hub.cleanup._save("report.json", stored)
     assert hub.apply(empty) == [(empty.id, "applied")]
     assert hub.cleanup.report().items == []
+
+
+@pytest.mark.parametrize(
+    ("rel", "text"),
+    [
+        ("Notes/A.md", "[x](My%20Idea.md)\n"),
+        ("Notes/A.md", "[x](../Notes/my%20idea.MD#part)\n"),
+        ("Notes/A.md", "[x](<Notes/My Idea.md>)\n"),
+        ("Notes/A.md", '[x](My%20Idea.md "title")\n'),
+        ("Notes/A.md", "![x](My Idea.md)\n"),
+        ("Notes/A.md", "[x]: My%20Idea.md\n"),
+        ("Map.canvas", '{"nodes": [{"type": "file", "file": "Notes/My Idea.md"}]}'),
+        ("Map.canvas", '{"nodes": [{"type": "text", "text": "see [[My Idea]]"}]}'),
+    ],
+)
+def test_a_markdown_or_canvas_link_keeps_an_empty_note(tmp_path, rel, text):
+    files = {"Notes/My Idea.md": "", rel: text}
+    _, names = vault_with(tmp_path, files)
+    assert check_note("Notes/My Idea.md", "", names) == []
+
+
+@pytest.mark.parametrize(
+    ("rel", "text"),
+    [
+        ("Notes/A.md", "[x](My%20Idea.pdf) [y](http://example.com) (My Idea.md)\n"),
+        ("Map.canvas", "not json"),
+        ("Map.canvas", '[{"file": 1}]'),
+    ],
+)
+def test_other_links_do_not(tmp_path, rel, text):
+    _, names = vault_with(tmp_path, {"Notes/My Idea.md": "", rel: text})
+    assert check_note("Notes/My Idea.md", "", names)

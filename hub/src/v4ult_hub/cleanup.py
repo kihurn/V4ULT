@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Literal
+from urllib.parse import unquote
 
 from fastapi import APIRouter
 from fastapi.routing import APIRoute
@@ -56,6 +57,11 @@ _CLOSED = re.compile(r"(?s)..+(?:-->|%%|\$\$|</\w+>)")  # a block with its end
 _BOX = re.compile(r"\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[[ xX]\](?![^\s\0])")
 # Frontmatter the hub and the import write: it says nothing the user typed.
 _BOOKKEEPING = frozenset({"type", "created", "updated", "sources", "source", "apple_notes_file"})
+# Where a Markdown link or reference definition points: in <>, or up to its ")".
+_MD_LINK = re.compile(
+    r"(?:\]\(|^[ \t]*\[[^\]\n]*\]:)[ \t]*(?:<([^<>\n]*)>|((?:[^()\n]|\([^()\n]*\))*))",
+    re.MULTILINE,
+)
 _BLANK_LINES = re.compile(r"\n[ \t\r\0]*(?=\n)")
 # Where a suggestion must not go, besides code: autolink's set, math, and what stands
 # in brackets, a link destination included.
@@ -119,6 +125,8 @@ def scan(vault: Path) -> tuple[list[str], Names]:
         if any(part.startswith(".") for part in rel.split("/")) or not path.is_file():
             continue
         names.files.add(fold_name(path.name))
+        if path.suffix.lower() == ".canvas":
+            _add_canvas_links(names, rel, path)
         # A symlink's target may be anywhere, and a write would replace the link.
         if path.is_symlink() or not path.resolve().is_relative_to(root):
             continue
@@ -271,7 +279,24 @@ def _linked(text: str) -> set[str]:
         link.lstrip("!").strip("[]").split("|")[0].split("#")[0].rstrip("\\").strip()
         for link in _LINKS.findall(text)
     )
-    return {fold_name(link_stem(target)) for target in targets}
+    found = {fold_name(link_stem(target)) for target in targets}
+    for angled, plain in _MD_LINK.findall(text):
+        target = unquote((angled or plain).split("#")[0])
+        target = re.sub(r"\s+[\"'].*", "", target).strip()  # a link title
+        if target.lower().endswith(".md"):
+            found.add(fold_name(link_stem(target)))
+    return found
+
+
+def _add_canvas_links(names: Names, rel: str, path: Path) -> None:
+    """An Obsidian canvas shows notes as file cards and links them in text cards."""
+    try:
+        for node in json.loads(path.read_bytes())["nodes"]:
+            names.add_links(rel, node.get("text", ""))
+            if file := node.get("file"):
+                names.linked.setdefault(fold_name(link_stem(file)), set()).add(rel)
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
+        log.warning("could not read the links of %s", rel)
 
 
 def _link_suggestions(rel: str, text: str, names: Names) -> list[Found]:
