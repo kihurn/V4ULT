@@ -41,18 +41,27 @@ export type DayItem = { time: string } & (
   | { task: Reminder; event?: undefined }
 )
 
-/** The one day a task shows on: where it reminds, else where it is due. A finished one only where it was due. */
-const taskDay = (r: Reminder) => (r.done ? r.due : /^\d{4}-\d\d-\d\d/.exec(r.remind)?.[0] || r.due)
+const remindDay = (r: Reminder) => /^\d{4}-\d\d-\d\d/.exec(r.remind)?.[0] ?? ''
+
+/**
+ * The one day a task shows on: where it reminds while that is still to come, else where it is due. A finished one
+ * only where it was due.
+ */
+const taskDay = (r: Reminder, today: string) => (!r.done && remindDay(r) >= today ? remindDay(r) : r.due)
+
+/** Open tasks with no due date whose reminder day has passed: overdue since that day. */
+export const lapsed = (groups: Groups, today: string): Reminder[] =>
+  groups.noDate.filter((r) => remindDay(r) && remindDay(r) < today).map((r) => ({ ...r, due: remindDay(r) }))
 
 /** A day's events and tasks by time; all-day and untimed ones lead. */
-export function dayItems(events: CalendarEvent[], groups: Groups, day: string): DayItem[] {
+export function dayItems(events: CalendarEvent[], groups: Groups, day: string, today: string): DayItem[] {
   const fromEvents: DayItem[] = eventsOn(events, day).map((event) => {
     const { first, start } = span(event)
     return { event, time: !event.all_day && first === day ? clock(start) : '' }
   })
   const fromTasks: DayItem[] = Object.values(groups)
     .flat()
-    .filter((r) => taskDay(r) === day)
+    .filter((r) => taskDay(r, today) === day)
     .map((task) => ({ task, time: task.remind.startsWith(day) ? task.remind.slice(11, 16) : '' }))
   const title = (i: DayItem) => (i.event ?? i.task).title
   return [...fromEvents, ...fromTasks].sort((a, b) => a.time.localeCompare(b.time) || title(a).localeCompare(title(b)))

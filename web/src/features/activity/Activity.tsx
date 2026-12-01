@@ -12,7 +12,7 @@ import { ReminderRow } from '../reminders/RemindersView'
 import { groupReminders, localDay, stem, useToday, type Reminder } from '../reminders/reminders'
 import { plain } from '../search/searchLocal'
 import { useLive } from '../../lib/presence'
-import { addDays, coverage, dayItems, mondayOf, rangeLabel, swipeStep, weekDays, type DayItem } from './week'
+import { addDays, coverage, dayItems, lapsed, mondayOf, rangeLabel, swipeStep, weekDays, type DayItem } from './week'
 
 type Props = {
   docs: LocalDoc[]
@@ -78,13 +78,13 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
     if (step) go(offset + step)
   }
   // On the current week, what is past and still open stays on top, and only there.
-  const lateTasks = current ? groups.overdue : []
+  const lateTasks = current ? [...groups.overdue, ...lapsed(groups, today)] : []
   const lateEvents = current ? deadlines(calendar.events).open.filter((e) => isOverdue(e)) : []
   const lateCount = lateTasks.length + lateEvents.length
   const days = weekDays(monday)
     .map((day) => ({
       day,
-      items: dayItems(calendar.events, groups, day).filter((i) =>
+      items: dayItems(calendar.events, groups, day, today).filter((i) =>
         i.event ? !lateEvents.some((late) => late.key === i.event.key) : !lateTasks.includes(i.task),
       ),
     }))

@@ -168,6 +168,14 @@ it('steps through weeks and jumps back to this one', async () => {
   expect(titles(day('2026-11-29'))).toEqual(['Fee'])
 })
 
+it('keeps a reminder with no due date overdue once its day has passed', async () => {
+  docs = [{ path: 'Tasks/Nudge.md', text: '---\nremind: 2026-11-30T08:00\n---\n' }]
+  await mount('activity')
+  expect(titles(section('Overdue'))).toEqual(['Fee', 'Nudge'])
+  expect(section('Overdue')!.textContent).toContain('Yesterday 08:00')
+  expect(titles(day('2026-11-30'))).toEqual([])
+})
+
 it('changes week on a sideways swipe, not on a scroll', async () => {
   await mount('activity')
   const swipe = (dx: number, dy: number) =>

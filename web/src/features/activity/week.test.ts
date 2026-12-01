@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import type { CalendarEvent } from '../../lib/api'
 import { upcomingByDay } from '../calendar/calendar'
 import { groupReminders, localDay } from '../reminders/reminders'
-import { addDays, coverage, dayItems, mondayOf, rangeLabel, swipeStep, weekDays } from './week'
+import { addDays, coverage, dayItems, lapsed, mondayOf, rangeLabel, swipeStep, weekDays } from './week'
 
 // The user's days. Set before any Date is made; the first test fails loudly if it did not take.
 process.env.TZ = 'Asia/Kuala_Lumpur'
@@ -22,8 +22,8 @@ const event = (title: string, start: string, end: string | null = null, more: Pa
   completed: false,
   ...more,
 })
-const names = (events: CalendarEvent[], docs: { path: string; text: string }[], day: string) =>
-  dayItems(events, groupReminders(docs, '2026-12-01'), day).map((i) => (i.event ? i.event.title : i.task.title))
+const names = (events: CalendarEvent[], docs: { path: string; text: string }[], day: string, today = '2026-12-01') =>
+  dayItems(events, groupReminders(docs, today), day, today).map((i) => (i.event ? i.event.title : i.task.title))
 const task = (name: string, fields: string) => ({ path: `Tasks/${name}.md`, text: `---\ntype: task\n${fields}\n---\n` })
 
 it('runs on Kuala Lumpur days', () => {
@@ -71,6 +71,22 @@ it('merges tasks and events by time, untimed first', () => {
   expect(names(events, docs, '2026-12-02')).toEqual(['Anytime', 'Done', 'Fair', 'Nudge', 'Lecture', 'Noon', 'Both'])
   // Once each: 'Both' reminds on the 2nd, so not again when due. A finished task stays on its due day.
   expect(names(events, docs, '2026-12-04')).toEqual(['Finished'])
+})
+
+it('moves a task to its due day once its reminder day has passed', () => {
+  const docs = [
+    task('Both', 'due: 2026-12-04\nremind: 2026-12-02T18:00'),
+    task('Nudge', 'remind: 2026-12-02T08:00'),
+    task('Gone', 'due: 2026-12-02\nremind: 2026-12-01'),
+  ]
+  const on = (day: string, today: string) => names([], docs, day, today)
+  expect(on('2026-12-02', '2026-12-02')).toEqual(['Gone', 'Nudge', 'Both']) // the reminder day is today
+  expect(on('2026-12-04', '2026-12-02')).toEqual([])
+  expect(on('2026-12-02', '2026-12-03')).toEqual(['Gone']) // due that day: the overdue block takes it
+  expect(on('2026-12-04', '2026-12-03')).toEqual(['Both'])
+  const late = (today: string) => lapsed(groupReminders(docs, today), today).map((r) => [r.title, r.due])
+  expect(late('2026-12-02')).toEqual([])
+  expect(late('2026-12-03')).toEqual([['Nudge', '2026-12-02']])
 })
 
 it('knows how much of a week the calendar sync covers', () => {
