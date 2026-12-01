@@ -46,6 +46,17 @@ _FIXED = (
     "Body must be a single JSON-RPC request",
     "Internal server error",
 )
+_EVENT_FIELDS = (
+    "title",
+    "start",
+    "end",
+    "all_day",
+    "location",
+    "calendar",
+    "category",
+    "completed",
+    "notify",
+)
 _EVENT_DATA = re.compile(rb"(?m)^data: ([^\r\n]+)")
 # DNS-rebinding protection: the names an agent reaches the hub by. No Origin is allowed,
 # so a browser page is refused while clients that send none are not.
@@ -208,6 +219,17 @@ def build_mcp(core: HubCore) -> MCPServer:
     def delete_document(path: str, source: str) -> dict[str, Any]:
         """Move a document to the vault's trash."""
         return documents.delete(path, source).model_dump(mode="json")
+
+    @mcp.tool()
+    def calendar_events(start: str, end: str, category: str | None = None) -> dict[str, Any]:
+        """The user's calendar between two ISO dates or times (a date as ``end`` is included).
+
+        ``category``: holiday, event, deadline or urgent. Only about 30 days back to 90 ahead
+        is known. ``error`` set means the events may be old or incomplete.
+        """
+        found = core.calendar.listing(start, end, category)
+        events = [{name: event[name] for name in _EVENT_FIELDS} for event in found["events"]]
+        return found | {"events": events}
 
     return mcp
 

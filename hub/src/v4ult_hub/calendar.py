@@ -16,12 +16,26 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlparse
 
+import caldav
 import icalendar
 import recurring_ical_events
+import requests
 from caldav.lib.error import AuthorizationError
 
+from v4ult_hub.config import HubSettings
+
 log = logging.getLogger(__name__)
+# Its own lines can quote the account's address, URLs and event data.
+logging.getLogger("caldav").setLevel(logging.CRITICAL + 1)
+
+_URL = "https://caldav.icloud.com/"
+# iCloud moves an account to a numbered host such as p01-caldav.icloud.com.
+_HOST = re.compile(r"([a-z0-9-]+\.)*icloud\.com")
+_READS = ("GET", "OPTIONS", "PROPFIND", "REPORT")
+_TIMEOUT_S = 30
+_EVERY_S = 15 * 60.0
 
 # Asia/Kuala_Lumpur has no daylight saving, and Windows has no zone database.
 _ZONE = timezone(timedelta(hours=8))
@@ -56,6 +70,57 @@ class Found:
 
 # The calendars of the account, with the events between two times.
 Fetch = Callable[[datetime, datetime], list[Found]]
+
+
+class _AppleReadOnly(requests.Session):
+    """The password goes with every request: reads only, to iCloud only, over https only."""
+
+    def request(self, method, url, *args, **kwargs):
+        parts = urlparse(str(url))
+        host = parts.hostname or ""
+        if not (
+            method.upper() in _READS
+            and parts.scheme == "https"
+            # Nothing but the name and the https port: no user, no backslash.
+            and parts.netloc.lower() in (host, f"{host}:443")
+            and _HOST.fullmatch(host)
+        ):
+            raise ValueError("not a read from iCloud")
+        kwargs["allow_redirects"] = False  # the library would follow without asking here
+        return super().request(method, url, *args, **kwargs)
+
+
+def icloud_fetch(user: str, password: str) -> Fetch:
+    """The account's event calendars over CalDAV."""
+
+    def fetch(start: datetime, end: datetime) -> list[Found]:
+        with caldav.DAVClient(
+            url=_URL,
+            username=user,
+            password=password,
+            auth_type="basic",
+            features="icloud",
+            enable_rfc6764=False,  # no looking the server up in DNS
+            timeout=_TIMEOUT_S,
+        ) as client:
+            client.session = _AppleReadOnly()
+            found = []
+            for calendar in client.principal().get_calendars():
+                source, name = str(calendar.url.path), ""
+                try:
+                    name = str(calendar.get_display_name() or "")
+                    if "VEVENT" not in calendar.get_supported_components():
+                        continue  # a list of iOS reminders
+                    # Unfiltered: the expansion and the range check are this module's.
+                    hits = calendar.search(start=start, end=end, event=True, post_filter=False)
+                    objects = [hit.data for hit in hits]
+                except Exception as error:  # noqa: BLE001 - the others still sync
+                    log.warning("calendar not read: %s", type(error).__name__)
+                    objects = None
+                found.append(Found(source, name, objects))
+            return found
+
+    return fetch
 
 
 @dataclass(frozen=True)
@@ -228,6 +293,7 @@ class ICloudCalendar:
         self._clock = clock
         self._lock = threading.RLock()  # the sync, the scheduler and the requests share it
         self._syncing = threading.Lock()
+        self._wake = threading.Event()
         self._db = None
         if fetch is None:
             return
@@ -235,6 +301,20 @@ class ICloudCalendar:
         self._db = sqlite3.connect(db_path, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
         self._db.executescript(_SCHEMA)
+
+    @classmethod
+    def from_settings(
+        cls, settings: HubSettings, clock: Callable[[], float] = time.time
+    ) -> "ICloudCalendar":
+        """Switched off, saying so if that looks like a mistake, without both credentials."""
+        user, password = (
+            secret.get_secret_value().strip() if secret else ""
+            for secret in (settings.icloud_user, settings.icloud_app_password)
+        )
+        fetch = icloud_fetch(user, password) if user and password else None
+        if fetch is None and (user or password):
+            log.error("the calendar is off: only one of the two iCloud settings is set")
+        return cls(settings.data_dir / "calendar.sqlite", fetch, clock)
 
     @property
     def enabled(self) -> bool:
@@ -263,6 +343,22 @@ class ICloudCalendar:
                 else:
                     text = f"sync failed ({type(error).__name__})"
                 self._failed(text)
+
+    def run(self, stop: threading.Event) -> None:
+        """Sync now, then every 15 minutes or when woken, until ``stop``."""
+        while True:
+            self._wake.clear()  # before the check, so no ``wake`` after it is lost
+            if stop.is_set():
+                break
+            try:
+                self.sync()
+            except Exception as error:  # noqa: BLE001 - such as a full disk: try again
+                log.error("could not store the calendar: %s", type(error).__name__)
+            self._wake.wait(_EVERY_S)
+
+    def wake(self) -> None:
+        """Have ``run`` sync now, or end if it was told to stop."""
+        self._wake.set()
 
     def _failed(self, text: str) -> None:
         with self._lock, self._db:

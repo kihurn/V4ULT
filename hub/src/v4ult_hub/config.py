@@ -26,6 +26,11 @@ class HubSettings(BaseSettings):
     vapid_private_key: SecretStr | None = None
     vapid_subject: str = "mailto:hub@example.com"  # push services require a contact
 
+    # iCloud Calendar, read only: the Apple ID and an app-specific password. Without both
+    # there is no calendar.
+    icloud_user: SecretStr | None = None
+    icloud_app_password: SecretStr | None = None
+
     @field_validator("dashboard_static", mode="before")
     @classmethod
     def _blank_is_unset(cls, value: object) -> object:

@@ -27,6 +27,7 @@ SPEC_ROUTES = {
     ("POST", "/vault/v1/documents/{path:path}/check"),
     ("DELETE", "/vault/v1/documents/{path:path}"),
     ("GET", "/vault/v1/related"),
+    ("GET", "/vault/v1/calendar"),
 }
 
 

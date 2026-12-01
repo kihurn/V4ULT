@@ -75,6 +75,7 @@ def main(argv: list[str] | None = None) -> None:
         )
     )
     push = Push.from_settings(settings)  # one for the routes and the scheduler
+    push.sources.append(core.calendar.due)
     dashboard = _dashboard_server(settings, core, push)
     stop, watching, failed = threading.Event(), threading.Event(), threading.Event()
 
@@ -110,6 +111,8 @@ def main(argv: list[str] | None = None) -> None:
     )
     # Daemon, like the listeners: a send stuck on the network must not block the exit.
     scheduler = threading.Thread(target=push.run, args=(stop,), name="push", daemon=True)
+    # Daemon for the same reason: iCloud may be slow to answer.
+    syncer = threading.Thread(target=core.calendar.run, args=(stop,), name="calendar", daemon=True)
     core.watcher_alive = watcher.is_alive
     # uvicorn shuts down on SIGTERM, then raises it again: without this handler that
     # would kill the process before the threads are joined.
@@ -127,12 +130,15 @@ def main(argv: list[str] | None = None) -> None:
             thread.start()
         if push.enabled:
             scheduler.start()
+        if core.calendar.enabled:
+            syncer.start()
         http.run()
     finally:
         stop.set()
+        core.calendar.wake()
         for server in others.values():
             server.should_exit = True
-        for thread in (*listeners, watcher, scheduler):
+        for thread in (*listeners, watcher, scheduler, syncer):
             if thread.ident:
                 thread.join(_JOIN_S)
         if retry.ident:

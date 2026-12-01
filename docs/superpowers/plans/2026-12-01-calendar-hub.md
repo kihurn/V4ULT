@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Read-only: only PROPFIND and REPORT reach iCloud, and only over https to `*.icloud.com`.
+- Read-only: only GET, OPTIONS, PROPFIND and REPORT reach iCloud, and only over https to `*.icloud.com`.
 - Credentials: `V4ULT_HUB_ICLOUD_USER`, `V4ULT_HUB_ICLOUD_APP_PASSWORD` (both `SecretStr`). Never logged or returned. Logs hold exception type names only; API errors are fixed strings.
 - Sync every 15 minutes, window 30 days back to 90 days ahead.
 - Zone Asia/Kuala_Lumpur (fixed +08:00, as in `push.py`).
