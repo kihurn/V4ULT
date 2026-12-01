@@ -3,7 +3,7 @@ import { Bold, Heading, Link2, ListChecks, type LucideIcon } from 'lucide-react'
 import { useEffect, useState, type MouseEvent, type PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { CHECKBOX } from './checkbox'
-import { HistoryButtons } from './history'
+import { HistoryButtons, type Depth } from './history'
 import { keyboard } from './keyboard'
 import { press } from './press'
 
@@ -71,7 +71,7 @@ const CLEAR = 44
  * bar or floats off it while the keyboard moves. Rendered into `host`, a slot in the header; touch screens only,
  * where a pointer and a keyboard do not already give these.
  */
-export function Toolbar({ view, host }: { view: EditorView | null; host: HTMLElement | null }) {
+export function Toolbar({ view, depth, host }: { view: EditorView | null; depth: Depth; host: HTMLElement | null }) {
   const [editing, setEditing] = useState(false)
   const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
   useEffect(() => {
@@ -90,8 +90,8 @@ export function Toolbar({ view, host }: { view: EditorView | null; host: HTMLEle
     }
   }, [view, touch])
   if (!touch || !view || !host) return null
-  // A tap on the bar itself (a gap, or a disabled button) must not take the focus either.
-  const hold = (e: MouseEvent | PointerEvent) => e.target === e.currentTarget && e.preventDefault()
+  // A tap beside the buttons (a gap, the spacer, a disabled button) must not take the focus either.
+  const hold = (e: MouseEvent | PointerEvent) => (e.target as Element).closest('button:enabled') || e.preventDefault()
   return createPortal(
     <div role="toolbar" aria-label="Formatting" className="note-tools" data-on={editing || undefined} inert={!editing} onPointerDown={hold} onMouseDown={hold}>
       {BUTTONS.map(([label, Icon, run]) => (
@@ -100,7 +100,7 @@ export function Toolbar({ view, host }: { view: EditorView | null; host: HTMLEle
         </button>
       ))}
       <span className="spacer" />
-      <HistoryButtons view={view} />
+      <HistoryButtons view={view} depth={depth} />
       {/* On click, not pointerdown: the bar is gone by the time the tap ends, and it would land on the menu. */}
       <button type="button" className="done" onMouseDown={(e) => e.preventDefault()} onClick={() => view.contentDOM.blur()}>
         Done

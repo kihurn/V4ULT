@@ -3,12 +3,12 @@ import type { EditorView } from '@codemirror/view'
 import { useEffect, useRef, useState } from 'react'
 import { Dialog } from '../../components/Dialog'
 import { ApiError, formatNote, TooLargeError } from '../../lib/api'
-import { applyHunks, mapChanges, sentText, type Hunk } from './cleanNote'
+import { applyHunks, hasLoneCr, mapChanges, sentText, type Hunk } from './cleanNote'
 
 type Result =
   | { state: 'loading' }
-  | { state: 'ready'; sent: Text; hunks: Hunk[] }
-  | { state: 'error'; message: string }
+  | { state: 'ready'; sent: Text; hunks: Hunk[]; skipped: number }
+  | { state: 'error'; message: string; final?: boolean }
 
 const MOVED = 'The note changed since this preview. Run Clean up again.'
 
@@ -30,23 +30,28 @@ export function CleanSheet({ view, path, onClose }: { view: EditorView; path: st
   latest.current = view
 
   useEffect(() => {
-    let stale = false
+    const request = new AbortController() // closing the sheet or running again drops the one in flight
     const { state } = latest.current
-    setResult({ state: 'loading' })
     setOff(new Set())
-    formatNote(path, sentText(state)).then(
+    if (hasLoneCr(state)) {
+      const message = 'This note has a stray carriage return, so it cannot be cleaned up.'
+      return setResult({ state: 'error', message, final: true })
+    }
+    setResult({ state: 'loading' })
+    formatNote(path, sentText(state), request.signal).then(
       (changes) => {
-        if (stale) return
-        const hunks = mapChanges(state, changes)
+        if (request.signal.aborted) return
+        const mapped = mapChanges(state, changes)
         setResult(
-          hunks
-            ? { state: 'ready', sent: state.doc, hunks }
+          // Nothing left to show, though the hub proposed changes, is not "already tidy".
+          mapped && (mapped.hunks.length || !mapped.skipped)
+            ? { state: 'ready', sent: state.doc, ...mapped }
             : { state: 'error', message: 'The suggested changes do not match this note. Run Clean up again.' },
         )
       },
-      (e) => !stale && setResult({ state: 'error', message: failure(e) }),
+      (e) => !request.signal.aborted && setResult({ state: 'error', message: failure(e) }),
     )
-    return () => void (stale = true)
+    return () => request.abort()
   }, [path, run])
 
   const hunks = result.state === 'ready' ? result.hunks : []
@@ -91,11 +96,16 @@ export function CleanSheet({ view, path, onClose }: { view: EditorView; path: st
             ))}
           </ul>
         ))}
+      {result.state === 'ready' && result.skipped > 0 && (
+        <p className="muted" role="status">
+          Left out, as their lines have mixed line endings: {result.skipped}
+        </p>
+      )}
       <div className="dialog-actions change-actions">
         <button type="button" className="ghost" onClick={onClose}>
-          Cancel
+          {result.state === 'ready' && hunks.length === 0 ? 'Done' : 'Cancel'}
         </button>
-        {result.state === 'error' && (
+        {result.state === 'error' && !result.final && (
           <button type="button" className="primary" onClick={() => setRun(run + 1)}>
             Run again
           </button>

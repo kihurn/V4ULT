@@ -4,7 +4,7 @@ import type { EditorView } from '@codemirror/view'
 import { describe, expect, it } from 'vitest'
 import { splitText } from '../../editor/text'
 import type { FormatChange } from '../../lib/api'
-import { applyHunks, mapChanges, sentText } from './cleanNote'
+import { applyHunks, hasLoneCr, mapChanges, sentText } from './cleanNote'
 
 /** The editor's state for a raw file, and a view stand-in: no DOM needed. */
 function open(raw: string) {
@@ -34,9 +34,9 @@ const change = (start_line: number, end_line: number, before: string, after: str
 /** Map and apply every change; the resulting raw text, or null when refused. */
 function cleaned(raw: string, ...changes: FormatChange[]) {
   const doc = open(raw)
-  const hunks = mapChanges(doc.view.state, changes)
-  if (!hunks) return null
-  expect(applyHunks(doc.view, doc.view.state.doc, hunks)).toBe(true)
+  const mapped = mapChanges(doc.view.state, changes)
+  if (!mapped) return null
+  expect(applyHunks(doc.view, doc.view.state.doc, mapped.hunks)).toBe(true)
   return doc.raw()
 }
 
@@ -62,7 +62,17 @@ describe('mapping hunks to positions', () => {
   })
   it('keeps the CRLF of the lines it changes in a mixed note', () => {
     expect(cleaned('a b\r\nc\n', change(0, 1, 'a b', '- a\n- b'))).toBe('- a\r\n- b\r\nc\n')
-    expect(cleaned('a\r\nb\nc\n', change(0, 2, 'a\nb', '- a b'))).toBeNull()
+  })
+  it('leaves out only the change that spans both kinds of ending', () => {
+    const raw = 'a\r\nb\nc\n'
+    const both = change(0, 2, 'a\nb', '- a b')
+    expect(cleaned(raw, both, change(2, 3, 'c', '- c'))).toBe('a\r\nb\n- c\n')
+    expect(mapChanges(open(raw).view.state, [both])).toEqual({ hunks: [], skipped: 1 })
+  })
+  it('finds a lone \\r, and not the \\r of a CRLF', () => {
+    const lone = (raw: string) => hasLoneCr(open(raw).view.state)
+    expect(['a\rb\n', 'a\r\nb\nc\r', 'a\r\r\nb\r\n'].map(lone)).toEqual([true, true, true])
+    expect(['a\r\nb\r\n', 'a\r\nb\nc', 'a\nb'].map(lone)).toEqual([false, false, false])
   })
   it('refuses what does not fit the sent text', () => {
     expect(cleaned('a\nb\n', change(1, 1, '', '- x'))).toBeNull()
@@ -88,14 +98,14 @@ describe('applying', () => {
 
   it('applies only the ticked changes', () => {
     const doc = open('a\nb\nc\n')
-    const hunks = mapChanges(doc.view.state, changes)!
+    const hunks = mapChanges(doc.view.state, changes)!.hunks
     applyHunks(doc.view, doc.view.state.doc, [hunks[0], hunks[2]])
     expect(doc.raw()).toBe('# a\nb\n- c\n')
   })
   it('does nothing when the note changed since it was sent', () => {
     const doc = open('a\nb\nc\n')
     const sent = doc.view.state.doc
-    const hunks = mapChanges(doc.view.state, changes)!
+    const hunks = mapChanges(doc.view.state, changes)!.hunks
     doc.type('d')
     expect(applyHunks(doc.view, sent, hunks)).toBe(false)
     expect(doc.raw()).toBe('a\nb\nc\nd')
@@ -103,7 +113,7 @@ describe('applying', () => {
   it('is undone in one step, apart from typing just before it', () => {
     const doc = open('a\nb\nc\n')
     doc.type('c') // touches the end of the last change, well within the history's grouping delay
-    const hunks = mapChanges(doc.view.state, [...changes, change(3, 4, 'c', '- c')])!
+    const hunks = mapChanges(doc.view.state, [...changes, change(3, 4, 'c', '- c')])!.hunks
     applyHunks(doc.view, doc.view.state.doc, hunks)
     expect(doc.raw()).toBe('# a\n- b\n- c\n- c')
     expect(undoDepth(doc.view.state)).toBe(2)

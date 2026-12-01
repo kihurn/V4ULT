@@ -43,14 +43,18 @@ const TIMEOUT_MS = 15_000
 const FORMAT_TIMEOUT_MS = 180_000 // a local model rewrites the whole note
 const SLOW_LINK_BYTES_PER_S = 50_000 // weak mobile signal: big notes get longer to upload
 
-async function request(path: string, method = 'GET', body?: unknown, timeout = TIMEOUT_MS): Promise<Response> {
+async function request(path: string, method = 'GET', body?: unknown, timeout = TIMEOUT_MS, cancel?: AbortSignal): Promise<Response> {
   const json = body === undefined ? undefined : JSON.stringify(body)
   const upload = json === undefined ? 0 : Math.ceil((json.length * 1000) / SLOW_LINK_BYTES_PER_S)
+  const limit = AbortSignal.timeout(timeout + upload)
+  // `AbortSignal.any` needs Safari 17.4.
+  const both = new AbortController()
+  if (cancel) for (const s of [limit, cancel]) s.addEventListener('abort', () => both.abort(s.reason))
   const response = await fetch(`/app/v1/${path}`, {
     method,
     credentials: 'same-origin',
     // A network that drops tailnet traffic would otherwise leave a request hanging for minutes.
-    signal: AbortSignal.timeout(timeout + upload),
+    signal: cancel ? both.signal : limit,
     headers: json === undefined ? undefined : { 'Content-Type': 'application/json' },
     body: json,
   })
@@ -74,7 +78,7 @@ export const tickDoc = (path: string, done: boolean, baseVersion: string) =>
 export async function deleteDoc(path: string, baseVersion: string): Promise<void> {
   await request(`${docUrl(path)}/delete`, 'POST', { base_version: baseVersion })
 }
-export const formatNote = async (path: string, text: string) =>
-  (await json<{ changes: FormatChange[] }>(request('format', 'POST', { path, text }, FORMAT_TIMEOUT_MS))).changes
+export const formatNote = async (path: string, text: string, cancel?: AbortSignal) =>
+  (await json<{ changes: FormatChange[] }>(request('format', 'POST', { path, text }, FORMAT_TIMEOUT_MS, cancel))).changes
 export const search = async (query: string, options: SearchOptions = {}) =>
   (await json<{ hits: SearchHit[] }>(request('search', 'POST', { query, ...options }))).hits

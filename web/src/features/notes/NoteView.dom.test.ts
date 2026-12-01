@@ -118,4 +118,55 @@ it('says a note with no changes is already tidy', async () => {
   reply(200, { changes: [] })
   await cleanUp()
   expect(host.querySelector('dialog')!.textContent).toContain('Already tidy')
+  expect([...host.querySelectorAll('.change-actions button')].map((b) => b.textContent)).toEqual(['Done'])
+})
+
+/** A hub that never answers. */
+const silent = () => {
+  const fetch = vi.fn((_url: string, _init: RequestInit) => new Promise<Response>(() => {}))
+  vi.stubGlobal('fetch', fetch)
+  return fetch
+}
+
+it('aborts the request in flight on Cancel and on closing the dialog', async () => {
+  let fetch = silent()
+  await cleanUp()
+  expect(fetch.mock.calls[0][1].signal!.aborted).toBe(false)
+  await click(button('Cancel'))
+  expect(fetch.mock.calls[0][1].signal!.aborted).toBe(true)
+  expect(host.querySelector('dialog')).toBeNull()
+  fetch = silent()
+  await cleanUp()
+  await click(button('Close dialog'))
+  await act(() => vi.advanceTimersByTimeAsync(200))
+  expect(fetch.mock.calls[0][1].signal!.aborted).toBe(true)
+})
+
+it('sends a new request on Run again, and Cancel aborts that one', async () => {
+  reply(500, {})
+  await cleanUp()
+  const fetch = silent()
+  await click(button('Run again'))
+  expect(fetch.mock.calls[0][1].signal!.aborted).toBe(false)
+  await click(button('Cancel'))
+  expect(fetch.mock.calls[0][1].signal!.aborted).toBe(true)
+})
+
+it('sends nothing for a note with a lone carriage return', async () => {
+  await render({ ...doc, text: 'a\rb\n', version: 'v2' })
+  const fetch = silent()
+  await cleanUp()
+  expect(host.querySelector('[role=alert]')!.textContent).toContain('stray carriage return')
+  expect(button('Run again')).toBeUndefined()
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('adds no update listener as it renders and edits', async () => {
+  const count = () => cm().state.facet(EditorView.updateListener).length
+  expect(count()).toBe(2) // autosave, and the undo and redo state
+  await render({ ...doc })
+  await act(async () => cm().dispatch({ changes: { from: 0, insert: 'x' } }))
+  await click(button('Note menu'))
+  expect(button('Undo').disabled).toBe(false)
+  expect(count()).toBe(2)
 })
