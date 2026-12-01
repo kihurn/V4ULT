@@ -1,6 +1,8 @@
 import base64
 import json
 import runpy
+import signal
+import socket
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -13,6 +15,7 @@ from py_vapid import Vapid
 from pywebpush import WebPushException
 
 from v4ult_hub import push as push_module
+from v4ult_hub import server
 from v4ult_hub.config import HubSettings
 from v4ult_hub.core import HubCore
 from v4ult_hub.dashboard_api import create_dashboard_app
@@ -487,3 +490,38 @@ def test_routes_need_the_owner(tmp_path, method, route):
     env = Env(tmp_path)
     client = dashboard(env, env.push, headers={})
     assert client.request(method, f"{BASE}/{route}", json=sub()).status_code == 403
+
+
+# -- the service
+
+
+@pytest.mark.parametrize("keys", [True, False])
+def test_main_runs_the_scheduler_only_with_keys(tmp_path, monkeypatch, keys):
+    ticked = threading.Event()
+    monkeypatch.setenv("V4ULT_HUB_TOKEN", "t")
+    monkeypatch.setattr("v4ult_hub.core.FastEmbedder", lambda name: HashEmbedder())
+    monkeypatch.setattr(Push, "tick", lambda self: ticked.set())
+    names = ("V4ULT_HUB_VAPID_PUBLIC_KEY", "V4ULT_HUB_VAPID_PRIVATE_KEY")
+    for name, value in zip(names, generate_keys() if keys else ("", ""), strict=True):
+        monkeypatch.setenv(name, value)
+    seen = []
+
+    def run(self):  # stands in for REST only
+        seen.append(ticked.wait(2 if keys else 0.2))
+        signal.raise_signal(signal.SIGTERM)
+
+    monkeypatch.setattr("uvicorn.Server.run", run)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    before = signal.getsignal(signal.SIGTERM)
+    try:
+        with pytest.raises(SystemExit):
+            server.main(
+                ["--vault", str(tmp_path / "v"), "--data-dir", str(tmp_path / "d")]
+                + ["--mcp-port", str(port)]
+            )
+    finally:
+        signal.signal(signal.SIGTERM, before)
+    assert seen == [keys]
+    assert "push" not in {thread.name for thread in threading.enumerate()}
