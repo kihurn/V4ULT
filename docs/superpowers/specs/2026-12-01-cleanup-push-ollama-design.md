@@ -100,3 +100,49 @@ The user wants a note's messy text turned into tidy point form without any word 
 - Note header gains "Clean up" (in the existing actions menu) plus Undo and Redo buttons wired to CodeMirror's history (`undo`/`redo` commands; disabled when there is nothing to undo/redo).
 - "Clean up" sends the editor's current text, shows a sheet listing each change (before/after, a tick each, all ticked by default), "Apply" dispatches the ticked changes as ONE editor transaction, so one Undo reverts the cleanup and autosave saves it the normal way. If the text changed while the sheet was open, Apply asks to re-run.
 - Touches the editor: Opus review. Never `web/src/sync/` or `web/src/editor/text.ts`.
+
+## Module 8 + 9: iCloud calendar (added 2026-12-01)
+
+The user tracks events and assignment deadlines in iCloud Calendar and wants everything in one place: agents can see what is going on, Today and Reminders show it, and important items notify.
+
+### User decisions
+
+- **Read-only.** The hub never writes to iCloud. Adding events is done in iCloud or by agents, out of scope here.
+- **Connection:** iCloud CalDAV with an app-specific password the user already created. The user puts it in `/etc/v4ult-hub.env` (sudo step); it is never typed into chat, logged or committed.
+- **Categories:** holidays, events, deadlines, urgent.
+- **Notifications per item, toggleable.** Not every event notifies. Deadlines notify, and can nag until marked complete.
+- **Mark complete** for deadlines, which stops the nagging.
+
+### PM calls
+
+- Sync every 15 minutes, window: 30 days back to 90 days ahead, all calendars the account can read (including shared ones). Recurring events expand into occurrences. Stored in the hub's SQLite (not as vault files), keyed by `uid` + occurrence start.
+- **Category rules** (deterministic, first match wins), and the user can change any item's category in the app (override stored by `uid`, applies to all occurrences):
+  - `holiday`: from a holiday/subscribed holiday calendar (name contains "holiday"), or all-day with a holiday-calendar source.
+  - `urgent`: title contains "urgent" or starts/ends with "!".
+  - `deadline`: title contains one of: due, deadline, submit, submission, assignment, quiz, test, exam, midterm, final, project, report (whole word, case-insensitive).
+  - `event`: everything else.
+- **Notification defaults by category** (each item can be switched on/off in the app; the choice is stored by `uid`):
+  - `deadline`: on, nagging. Notifies 1 day before, then every 2 hours from 12 hours before until marked complete, and every 2 hours after it is overdue, for up to 3 days. Quiet hours 23:00 to 08:00 (no pushes; one catch-up at 08:00).
+  - `urgent`: on, nagging like a deadline.
+  - `event`: off. When switched on: one push 30 minutes before (all-day: 08:00 that day).
+  - `holiday`: off. When switched on: 08:00 that day.
+- Completion is stored in the hub (by `uid` + occurrence), never in iCloud. Completing an occurrence stops its nagging; recurring deadlines nag per occurrence.
+- Pushes go through Module 4's push sender and dedupe store; a nag is a new send each time with the same notification tag so it replaces the last one on the phone.
+- Agents: an MCP tool `calendar_events(start, end, category?)` and a REST route return events with title, time, location, calendar name, category, completed, notify. Event text is also searchable from `search_notes`? No (PM call): kept separate so search ranking is not diluted; the MCP tool is the agents' way in.
+
+### API (fixed; dashboard auth)
+
+- `GET /app/v1/calendar?start=ISO&end=ISO` -> `{synced_at, error, events: [{key, uid, title, start, end, all_day, location, calendar, category, notify, nag, completed}]}` (`key` = uid + occurrence start; `error` set when the last sync failed, e.g. bad password).
+- `PATCH /app/v1/calendar/{key}` `{category?, notify?, completed?}` -> the updated event. `category` and `notify` apply to every occurrence of the `uid`; `completed` to that occurrence.
+- `POST /app/v1/calendar/sync` -> `202`.
+
+### Hub (module 8)
+
+- `calendar.py`: CalDAV client (the `caldav` package; one new dependency, pinned), sync thread, recurrence expansion, category rules, overrides, completion, the nag scheduler plugged into Module 4's sender, the routes and the MCP tool. No credentials: calendar disabled, routes return `error: "not configured"`, hub unaffected. Tests with a fake CalDAV server/fixtures; timezone is Asia/Kuala_Lumpur for quiet hours and all-day items. Opus review (stores state, sends pushes, handles a credential).
+
+### Web (module 9)
+
+- **Today:** today's events and deadlines (time, title, category chip) above the reminders.
+- **Reminders:** a "Deadlines" group with calendar deadlines and urgent items next to tasks; a tick marks complete (PATCH `completed`).
+- **Event sheet** (tap an event): title, time, location, calendar, a category picker, a notification switch, "Mark complete" for deadlines/urgent.
+- Shows the hub's sync error plainly ("Calendar not connected" / "Calendar sync failed"). Offline: last loaded list, read-only. Sonnet review. Never `web/src/sync/` or the editor.
