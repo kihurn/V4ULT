@@ -11,6 +11,7 @@ import { Dialog } from "./components/Dialog";
 import { Navigation, type Tab } from "./components/Navigation";
 import { PixelBackground } from "./components/PixelBackground";
 import { useAppUpdate } from "./lib/appUpdate";
+import { useOpenRequest } from "./lib/openRequest";
 
 const TAB_ORDER: Tab[] = ["today", "notes", "reminders", "assistant", "cleanup"];
 import type { Store } from "./sync/db";
@@ -70,6 +71,15 @@ export default function App() {
     });
     return () => (leave(), clearTimeout(timer));
   }, [store, syncNow]);
+  // A tapped reminder notification: opened like any link, so an open note closes and saves as usual.
+  useOpenRequest({
+    store,
+    docs,
+    syncing: sync.state === "syncing",
+    syncNow, // the reminder may be newer than this device's copy
+    open: openNote,
+    missing: (path) => setMissing(stem(path)),
+  });
   if (!store) return <PixelBackground />;
 
   function openNote(path: string) {
