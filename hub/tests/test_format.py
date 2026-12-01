@@ -404,7 +404,7 @@ def test_client_nothing_listening_is_unavailable():
 def test_settings_defaults(tmp_path):
     settings = HubSettings(vault_path=tmp_path, data_dir=tmp_path, token="t")
     assert settings.ollama_url == "http://10.10.10.1:11434"
-    assert settings.ollama_model == "gemma4-hybridagent:latest"
+    assert settings.ollama_model == "gemma4-12b-otto:latest"
     assert settings.ollama_timeout_s > 0
 
 

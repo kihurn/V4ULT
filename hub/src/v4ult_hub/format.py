@@ -398,7 +398,12 @@ class Ollama:
             "stream": False,
             "think": False,
             # Ollama's default context would cut a long chunk without saying so.
-            "options": {"temperature": 0, "num_ctx": 8192, "num_predict": 4096},
+            "options": {
+                "temperature": 0,
+                "repeat_penalty": 1.1,  # at 1.0 it bolds nearly everything
+                "num_ctx": 8192,
+                "num_predict": 4096,
+            },
             "messages": [
                 {"role": "system", "content": _PROMPT},
                 {"role": "user", "content": chunk},

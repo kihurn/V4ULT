@@ -319,7 +319,7 @@ Frontmatter, code blocks, math, comments and tables are never sent. If the deskt
 answer is 503.
 
 Settings: `V4ULT_HUB_OLLAMA_URL` (default `http://10.10.10.1:11434`),
-`V4ULT_HUB_OLLAMA_MODEL` (default `gemma4-hybridagent:latest`),
+`V4ULT_HUB_OLLAMA_MODEL` (default `gemma4-12b-otto:latest`),
 `V4ULT_HUB_OLLAMA_TIMEOUT_S` (default 180).
 
 To tidy the `Assistant/` notes that changed since the last run (on the laptop, in `hub/`):
