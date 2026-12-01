@@ -24,7 +24,7 @@ MODEL = "gemma4-hybridagent:latest"
 OPTIONS = {"temperature": 0, "num_ctx": 32768, "num_predict": 2048}
 MAX_ROUNDS = 6
 SEARCH_HITS = 5
-HIT_CHARS = 1500
+HIT_CHARS = 4000  # the hub's ordinary passage is about 3000
 SNIPPET_CHARS = 200
 NOTE_CHARS = 8000
 
@@ -111,6 +111,12 @@ def _text_arg(arguments: dict, name: str) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
+def _passage(text: str) -> str:
+    if len(text) <= HIT_CHARS:
+        return text
+    return text[:HIT_CHARS] + "\n[cut: call get_note for the whole note]"
+
+
 def call_tool(hub: httpx.Client, name: str, arguments: object) -> Result:
     """Run one tool call. A mistake by the model is told to it; a hub fault is raised."""
     if not isinstance(arguments, dict):
@@ -149,13 +155,14 @@ def call_tool(hub: httpx.Client, name: str, arguments: object) -> Result:
             {
                 "path": hit["note_path"],
                 "heading": hit["heading"],
-                "text": hit["text"][:HIT_CHARS],
+                "frontmatter": hit["frontmatter"],  # task dates and status live here
+                "text": _passage(hit["text"]),
                 "via_link": hit["via_link"],
             }
             for hit in data["hits"]
         ]
         paths = list(dict.fromkeys(hit["path"] for hit in hits))
-        return Result(json.dumps(hits, ensure_ascii=False), paths)
+        return Result(json.dumps(hits, ensure_ascii=False, default=str), paths)
     if name == "related_notes":
         for side in ("links", "backlinks"):
             for note in data[side]:

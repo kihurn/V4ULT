@@ -15,7 +15,13 @@ def fake_hub(seen):
         seen.append(request)
         path = request.url.path
         if path == "/vault/v1/search":
-            hit = {"note_path": "Notes/A.md", "heading": "A", "text": "x" * 5000, "via_link": False}
+            hit = {
+                "note_path": "Notes/A.md",
+                "heading": "A",
+                "text": "x" * 3000 + "needle" + "x" * 5000,
+                "frontmatter": {"due": "2026-11-25"},
+                "via_link": False,
+            }
             return httpx.Response(200, json={"hits": [hit, hit], "took_ms": 1.0})
         if path == "/vault/v1/related":
             note = {"path": "Notes/B.md", "title": "B", "type": "note", "snippet": "b"}
@@ -62,7 +68,10 @@ def test_search_maps_to_the_vault_search_endpoint():
         "folder": "Notes",
     }
     assert result.paths == ["Notes/A.md"] and result.ok
-    assert len(result.text) < 4000, "hit text is cut"
+    first = json.loads(result.text)[0]
+    assert first["frontmatter"] == {"due": "2026-11-25"}
+    assert "needle" in first["text"], "a whole ordinary passage is sent"
+    assert len(first["text"]) < 4200 and "get_note" in first["text"], "a huge one says it is cut"
 
 
 def test_get_note_quotes_the_path_and_pages_a_long_note():
