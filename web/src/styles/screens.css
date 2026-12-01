@@ -281,12 +281,13 @@ html:has(.note-tools[data-on]) .update-pill{display:none}
 .toast[data-leaving]{opacity:0;transform:translate(-50%,8px);pointer-events:none}
 
 /* Dialogs: a sheet from the bottom on phones, reaching the screen's edge; a small pop on wide screens. */
-.modal[data-closing]{animation:pop-out 160ms ease forwards}
-.modal[data-closing]::backdrop{animation:fade-out 200ms ease forwards}
+/* `dialog.modal`: index.css comes later in the bundle and would win over a bare `.modal`. */
+dialog.modal[data-closing]{animation:pop-out 160ms ease forwards}
+dialog.modal[data-closing]::backdrop{animation:fade-out 200ms ease forwards}
 @media(max-width:767px){
-.modal{position:fixed;inset:auto 0 calc(0px - var(--gap-bottom)) 0;margin:0;width:100%;max-width:none;border-radius:22px 22px 0 0;padding-bottom:calc(22px + var(--safe-bottom))}
-.modal[open]{animation:sheet-in 300ms var(--ease-drawer)}
-.modal[data-closing]{animation:sheet-out 200ms var(--ease-out) forwards}
+dialog.modal{position:fixed;inset:auto 0 calc(0px - var(--gap-bottom)) 0;margin:0;width:100%;max-width:none;border-radius:22px 22px 0 0;padding-bottom:calc(22px + var(--safe-bottom))}
+dialog.modal[open]{animation:sheet-in 300ms var(--ease-drawer)}
+dialog.modal[data-closing]{animation:sheet-out 200ms var(--ease-out) forwards}
 }
 @keyframes sheet-in{from{transform:translateY(100%)}}
 @keyframes sheet-out{to{transform:translateY(100%)}}
