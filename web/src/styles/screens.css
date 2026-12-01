@@ -346,9 +346,6 @@ dialog.modal[data-closing]{animation:sheet-out 200ms var(--ease-out) forwards}
 /* Calendar: category chips, a quiet status line, and the event sheet. */
 .chip[class*=cat-]{text-transform:capitalize}
 .chip.cat-deadline{color:var(--danger);box-shadow:inset 0 0 0 1px #f0a5a066}
-/* A deadline's accent: a red edge on its row, and a red ring while it is open. */
-.rows>li.is-deadline:after{content:'';position:absolute;z-index:1;left:0;top:10px;bottom:10px;width:3px;border-radius:0 3px 3px 0;background:var(--danger);pointer-events:none}
-.is-deadline>.tick:not(.on):before{border-color:var(--danger)}
 .calendar-note{font-size:14px;color:var(--text-dim);padding:0 6px}
 /* No dimming: a tick is disabled while it saves, and would flash. */
 .tick:disabled{cursor:default;opacity:1}
