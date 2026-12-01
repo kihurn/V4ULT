@@ -278,6 +278,12 @@ def test_cache_headers(env, tmp_path):
         web.get("/assets/index-abc123.js").headers["cache-control"]
         == "public, max-age=31536000, immutable"
     )
+    gone = web.get("/assets/gone.js")  # a build that replaced it: the shell, which must not be kept
+    assert (gone.status_code, gone.text, gone.headers["cache-control"]) == (
+        200,
+        "index.html",
+        "no-cache",
+    )
     assert "cache-control" not in web.get("/icon-192.png").headers
     assert "cache-control" not in web.get("/app/v1/nope").headers
 
