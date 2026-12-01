@@ -29,8 +29,10 @@ _CODE_LIKE = re.compile(
     r"|.*[{};]$)"
 )
 _SECTION = re.compile(
-    r"(?:lecture|topic|chapter|week|unit|module|mod|part|section|tutorial|tut) *\d+", re.IGNORECASE
+    r"(?:lecture|topic|chapter|week|unit|module|part|section|tutorial) *\d+", re.IGNORECASE
 )
+# Also words in sentences ("mod 26 arithmetic"): a section only alone, under a gap or heading.
+_SHORT_SECTION = re.compile(r"(?:mod|tut)\.? *\d+", re.IGNORECASE)
 # A note is a checklist by its name or title only when that is little but the list word.
 _LIST_NAME = re.compile(
     r"(?:to[ -]?dos?|checklist|groceries|(?:grocery|shopping|packing) list)", re.IGNORECASE
@@ -163,6 +165,9 @@ def _headings(lines: list[str], kinds: list[str]) -> dict[int, str]:
             continue
         if i and not (kinds[i - 1] in ("blank", "heading") or i - 1 in found):
             continue
+        if _SHORT_SECTION.fullmatch(text):
+            found[i], sections = "## ", True
+            continue
         below = lines[after].strip()
         sentence = len(below.split()) > _HEADING_WORDS or below.endswith(_END)
         if (
@@ -288,7 +293,12 @@ def _relayout(lines: list[str], kinds: list[str], name: str, judged: Judged) -> 
     headings = _headings(lines, kinds)
     for i in _possible(lines, kinds, headings):
         if lines[i].strip() in judged.headings:
-            under_section = any(j < i and _SECTION.match(lines[j].strip()) for j in headings)
+            under_section = any(
+                j < i
+                and marks != "# "  # the title starts no section
+                and (_SECTION.match(text := lines[j].strip()) or _SHORT_SECTION.fullmatch(text))
+                for j, marks in headings.items()
+            )
             headings[i] = "### " if under_section else "## "
     out = list(lines)
     title = next((lines[i] for i, kind in enumerate(kinds) if kind != "blank"), "")

@@ -21,7 +21,8 @@ from v4ult_hub.lexicon import replace_file
 log = logging.getLogger(__name__)
 
 BUDGET_S = 150.0  # the dashboard waits 180 s for the whole request
-_CALL_S = 60.0  # one request, a cold model's load included
+_COLD_S = 90.0  # a request's first call, which may have to load the model
+_CALL_S = 60.0  # each later one
 _CACHE_ENTRIES = 20_000
 
 
@@ -114,15 +115,28 @@ class Labeller:
 
     def answers(self, asked: list[tuple[Task, list[str]]], deadline: float) -> list[list[object]]:
         """For each ``(task, questions)``, an answer per question; None where there is none."""
-        with self._lock:  # a wait for another note counts against the deadline
-            cache = self._read()
-            new: dict[str, object] = {}
-            session = requests.Session()
+        # A wait for another note counts against the deadline.
+        if not self._lock.acquire(timeout=max(0.0, deadline - self._clock())):
+            log.warning("format model busy with another note, using the rules")
+            return [[None] * len(questions) for _, questions in asked]
+        try:
+            return self._answers(asked, deadline)
+        finally:
+            self._lock.release()
+
+    def _answers(self, asked: list[tuple[Task, list[str]]], deadline: float) -> list[list[object]]:
+        cache = self._read()
+        order = list(cache)
+        cap = _COLD_S
+        reachable = True
+        result = []
+        with requests.Session() as session:
             session.trust_env = False  # the model is local: no proxy
-            reachable = True
-            result = []
             for task, questions in asked:
                 keys = [self._key(task, question) for question in questions]
+                for key in keys:
+                    if key in cache:  # in use: last to be dropped
+                        cache[key] = cache.pop(key)
                 todo = {k: q for k, q in zip(keys, questions, strict=True) if k not in cache}
                 pending = list(todo.items())
                 for at in range(0, len(pending), task.batch):
@@ -130,8 +144,9 @@ class Labeller:
                     if not reachable or left <= 1:
                         break
                     chunk = pending[at : at + task.batch]
+                    timeout, cap = min(left, cap), _CALL_S
                     try:
-                        found = self._ask(session, task, [q for _, q in chunk], min(left, _CALL_S))
+                        found = self._ask(session, task, [q for _, q in chunk], timeout)
                     except requests.RequestException as error:
                         log.warning("format model unavailable, using the rules: %s", error)
                         reachable = False
@@ -140,12 +155,11 @@ class Labeller:
                         log.warning("format model gave an unusable answer")
                         continue
                     for (key, _), answer in zip(chunk, found, strict=True):
-                        cache[key] = new[key] = answer
+                        cache[key] = answer
                 result.append([cache.get(key) for key in keys])
-            session.close()
-            if new:
-                self._write(cache)
-            return result
+        if list(cache) != order:
+            self._write(cache)
+        return result
 
     def _ask(
         self, session: requests.Session, task: Task, questions: list[str], timeout: float

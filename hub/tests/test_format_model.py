@@ -210,6 +210,83 @@ def test_asking_stops_when_the_time_is_up(tmp_path, monkeypatch):
     assert len(model.bodies) == 2  # 150 s of budget, 100 s a call
 
 
+def test_a_busy_model_is_not_waited_for_past_the_deadline(tmp_path, monkeypatch):
+    model = Model(monkeypatch)
+    lab = labeller(tmp_path)
+    asked = [(labels._HEADING, ["LINE: a"])]
+    lab._lock.acquire()
+    assert lab.answers(asked, lab.deadline() - labels.BUDGET_S + 0.05) == [[None]]
+    assert lab.answers(asked, lab.deadline() - 2 * labels.BUDGET_S) == [[None]]
+    assert model.bodies == []
+    lab._lock.release()
+    assert lab.answers(asked, lab.deadline()) == [["entry"]]
+    assert not lab._lock.locked()
+
+
+def test_the_lock_is_freed_after_a_failure(tmp_path, monkeypatch):
+    lab = labeller(tmp_path)
+    monkeypatch.setattr(lab, "_read", lambda: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        lab.answers([], lab.deadline())
+    assert not lab._lock.locked()
+
+
+def test_only_the_first_call_waits_for_a_cold_model(tmp_path, monkeypatch):
+    Model(monkeypatch)
+    waits = []
+    post = requests.Session.post
+
+    def timed(session, url, json, timeout):
+        waits.append(timeout[1])
+        return post(session, url, json=json, timeout=timeout)
+
+    monkeypatch.setattr(requests.Session, "post", timed)
+    clean(note(), tmp_path)
+    assert waits[0] == 90 and len(waits) > 1 and set(waits[1:]) == {60}
+
+
+def test_answers_in_use_are_the_last_forgotten(tmp_path, monkeypatch):
+    monkeypatch.setattr(labels, "_CACHE_ENTRIES", 2)
+    model = Model(monkeypatch)
+    lab = labeller(tmp_path)
+
+    def ask(*lines):
+        lab.answers([(labels._HEADING, [f"LINE: {line}"]) for line in lines], lab.deadline())
+
+    ask("a")
+    ask("b")
+    ask("a")  # used again, in a request with nothing new
+    ask("c")  # "b" goes, not "a"
+    calls = len(model.bodies)
+    ask("a", "c")
+    assert len(model.bodies) == calls
+    ask("b")
+    assert len(model.bodies) == calls + 1
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["mod 26 arithmetic", "mod 26", "tut 2"],  # mid-list, whatever the number
+)
+def test_a_short_section_word_in_a_list_is_no_section(line):
+    text = ["Crypto notes", "Caesar shift", "- each letter moves", line, "- wraps around"]
+    assert f"- {line}" in rules(chr(10).join(text)).split(chr(10))
+
+
+@pytest.mark.parametrize("line", ["Mod 4", "tut. 5", "tut 2"])
+def test_a_short_section_line_alone_is_a_section(line):
+    text = ["Course", "", line, "", "Setup", "- y"]
+    out = rules(chr(10).join(text)).split(chr(10))
+    assert f"## {line}" in out and "### Setup" in out
+
+
+def test_the_title_starts_no_section(tmp_path, monkeypatch):
+    Model(monkeypatch, lambda body: json.dumps({"answers": ["heading"]}))
+    text = chr(10).join(["Lecture 3", "Intro", "- x", "Setup", "- y"])
+    out = clean(text, tmp_path)[1].split(chr(10))
+    assert out[0] == "# Lecture 3" and "## Intro" in out and "## Setup" in out
+
+
 def test_an_unreadable_memory_is_ignored(tmp_path, monkeypatch):
     (tmp_path / "format").mkdir()
     (tmp_path / "format" / "labels.json").write_bytes(b"\xff{")

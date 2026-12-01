@@ -425,8 +425,9 @@ A note with no `##` heading (or deeper) is treated as raw text:
 - The first line becomes the `#` title, if it is a short line (12 words, no ending punctuation,
   not `Q:`, `A:` or `Note:`).
 - A short line (10 words, no ending punctuation) that introduces a list or a sentence becomes
-  `##`. `Lecture 2`, `Topic 3`, `Chapter 1`, `Mod 4`, `tut 5` and the like are `##`, and later
-  headings `###`.
+  `##`. `Lecture 2`, `Topic 3`, `Chapter 1` and the like are `##`, and later headings `###`.
+  So are `Mod 4` and `tut 5`, if nothing follows the number and a blank line or heading is
+  above.
 - Plain lines under such a heading become `-` bullets. A short line alone between blank lines
   stays as it is.
 - The term a bullet opens by defining (up to 5 words before `is`, `are` or `:`, 2 before `,`)
