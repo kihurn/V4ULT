@@ -30,6 +30,7 @@ test('a new build waits for the open note, then loads; on a list screen it loads
 
   const openNotes = async () => {
     await nav('Notes').click()
+    await page.locator('.folder-switch').click() // the folder is picked from the Notes header
     await page.getByRole('navigation', { name: 'Folders' }).getByRole('button', { name: /^Notes/ }).click()
   }
   await openNotes()

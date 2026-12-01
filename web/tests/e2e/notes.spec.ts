@@ -9,6 +9,7 @@ const nav = (page: Page, name: string) =>
 
 async function openFolder(page: Page, folder = 'Notes') {
   await nav(page, 'Notes').click()
+  await page.locator('.folder-switch').click() // the folder is picked from the Notes header
   await page.getByRole('navigation', { name: 'Folders' }).getByRole('button', { name: new RegExp(`^${folder}`) }).click()
 }
 
@@ -134,4 +135,18 @@ test('two devices editing one note leave a conflict copy', async ({ browser, req
     await a.context.close()
     await b.context.close()
   }
+})
+
+test('the pen opens a new note ready to type, with no text put in', async ({ page, request }) => {
+  await page.goto('/')
+  await openFolder(page)
+  await page.getByRole('button', { name: 'New note' }).click()
+  // Focus in the same tap (iOS shows the keyboard only then), cursor on the first line.
+  await expect(page.locator('.cm-content')).toBeFocused()
+  await expect(page.locator('.cm-hint')).toHaveText(['Title', 'Start writing…'])
+  await page.keyboard.type('Ready')
+  await expect(page.locator('.cm-title')).toHaveText('Ready')
+  await page.getByRole('button', { name: 'Back' }).click()
+  await expect.poll(() => paths(request), { timeout: 30_000 }).toContain('Notes/Ready.md')
+  expect(await vaultText(request, 'Notes/Ready.md')).toBe('Ready')
 })

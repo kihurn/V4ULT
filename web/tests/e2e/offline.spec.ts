@@ -9,6 +9,7 @@ const nav = (page: Page, name: string) =>
   page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name })
 const openNotes = async (page: Page) => {
   await nav(page, 'Notes').click()
+  await page.locator('.folder-switch').click() // the folder is picked from the Notes header
   await page.getByRole('navigation', { name: 'Folders' }).getByRole('button', { name: /^Notes/ }).click()
 }
 
