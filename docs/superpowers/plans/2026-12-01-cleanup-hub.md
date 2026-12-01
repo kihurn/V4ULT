@@ -19,10 +19,13 @@ starts the nightly thread.
 
 - A one-word title qualifies with a digit, or a capital after the first letter (`Questions` no).
 - Suggestions skip headings, table rows, indented lines, code, comments, math, links, URLs,
-  frontmatter, and names shared by two notes. Case-insensitive; one item per note and target.
-- A reminder needs a `status` key; `done` means ticked, anything else open. First box outside code.
+  frontmatter, and names shared by two notes. Only titles of two words or more ignore case; one
+  item per note and target.
+- A reminder needs a `status` key; `done` means ticked, anything else open. Only tasks with
+  exactly one checkbox outside code and comments; none if a comment is left open.
 - Empty: no body, or only a `# <file name>` heading. Never tasks, `Assistant/` or conflict files.
-  Frontmatter that is not a mapping counts as text.
+  Frontmatter that is not a mapping counts as text. Only bookkeeping keys may stand in it, and
+  no other note may link to the note.
 - `generated_at`: ISO 8601 with offset, `null` before the first run.
 - Apply: unknown or dismissed id `stale`; unfixable `failed`; human edit within grace `stale`.
 - Report and dismissed ids: JSON in `<data_dir>/cleanup/`.

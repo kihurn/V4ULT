@@ -28,7 +28,7 @@ def check(root, files, rel, kind=None):
 
 
 def task(status, box, extra=""):
-    return f"---\ntype: task\nstatus: {status}\n---\n{extra}- [{box}] milk\n- [ ] eggs\n"
+    return f"---\ntype: task\nstatus: {status}\n---\n{extra}- [{box}] milk\neggs\n"
 
 
 # -- reminder_mismatch
@@ -38,7 +38,7 @@ def task(status, box, extra=""):
     ("status", "box", "wanted"),
     [("done", " ", "x"), ("todo", "x", " "), ("in_progress", "X", " "), ("Done", " ", "x")],
 )
-def test_mismatch_flips_only_the_first_box(tmp_path, status, box, wanted):
+def test_mismatch_flips_only_the_box(tmp_path, status, box, wanted):
     text = task(status, box)
     [hit] = check(tmp_path, {"Tasks/Milk.md": text}, "Tasks/Milk.md")
     assert (hit.item.kind, hit.item.fixable) == ("reminder_mismatch", True)
@@ -417,7 +417,7 @@ def changelog(hub):
 
 
 def test_apply_fixes_both_directions_and_logs(hub):
-    done = "﻿---\r\ntype: task\r\nstatus: done\r\n---\r\n- [ ] a\n- [ ] b\r\n"
+    done = "﻿---\r\ntype: task\r\nstatus: done\r\n---\r\n- [ ] a\nb\r\n"
     todo = task("todo", "x")
     hub.write("Tasks/A.md", done)
     hub.write("Tasks/B.md", todo)
@@ -572,3 +572,130 @@ def test_routes(hub):
 def test_routes_are_for_the_owner_only(hub, method, path):
     response = getattr(client(hub), method)(f"/app/v1/cleanup{path}")
     assert response.status_code == 403
+
+
+# -- review fixes
+
+
+@pytest.mark.parametrize(
+    ("title", "text"),
+    [("NEW", "a new phone\n"), ("TODO", "todo list\n"), ("iPhone", "my iphone\n")],
+)
+def test_a_one_word_title_matches_only_as_written(tmp_path, title, text):
+    assert suggest(tmp_path, text, title) == []
+    [hit] = suggest(tmp_path / "b", f"the {title} one\n", title)
+    assert hit.fixed == f"the [[{title}]] one\n"
+
+
+@pytest.mark.parametrize(
+    "head",
+    [
+        "remind: 2026-12-02T09:00",
+        "due: 2026-12-02",
+        "tags: [a]",
+        "aliases: [b]",
+        "type: note\nmood: good",
+        "# call mum",
+    ],
+)
+def test_user_frontmatter_is_not_empty(tmp_path, head):
+    text = f"---\n{head}\n---\n"
+    assert check(tmp_path, {"Notes/Idea.md": text}, "Notes/Idea.md", "empty_note") == []
+
+
+def test_bookkeeping_frontmatter_is_empty(tmp_path):
+    text = (
+        "---\ntype: note\ncreated: 2026-01-01\nupdated: 2026-01-02\nsources: []\n"
+        "source: x\napple_notes_file: Idea.md\n---\n"
+    )
+    assert check(tmp_path, {"Notes/Idea.md": text}, "Notes/Idea.md", "empty_note")
+
+
+@pytest.mark.parametrize(
+    ("rel", "text"),
+    [
+        ("Notes/A.md", "see [[Idea]]\n"),
+        ("Lists/A.md", "![[notes/idea.md#x|y]]\n"),
+        ("Assistant/Memory/People/Mum.md", "- likes [[Idea]]\n"),
+        ("Notes/A.md", "---\nrelated: '[[Idea]]'\n---\n"),
+    ],
+)
+def test_a_linked_empty_note_is_kept(tmp_path, rel, text):
+    files = {"Notes/Idea.md": "", rel: text}
+    assert check(tmp_path, files, "Notes/Idea.md", "empty_note") == []
+
+
+def test_a_note_linking_itself_is_still_empty(tmp_path):
+    files = {"Notes/Idea.md": "---\nsources: ['[[Idea]]']\n---\n"}
+    assert check(tmp_path, files, "Notes/Idea.md", "empty_note")
+
+
+@pytest.mark.parametrize(
+    "block", ["<!--\n- [x] old\n-->\n", "%%\n- [x] old\n%%\n", "`<!--`\n<!--\n- [x] old\n-->\n"]
+)
+def test_commented_boxes_are_not_touched(tmp_path, block):
+    head = "---\ntype: task\nstatus: {}\n---\n"
+    todo = head.format("todo") + block + "- [ ] real\n"
+    assert check(tmp_path, {"Tasks/A.md": todo}, "Tasks/A.md") == []
+    done = head.format("done") + block + "- [ ] real\n"
+    [hit] = check(tmp_path, {"Tasks/A.md": done}, "Tasks/A.md")
+    assert hit.fixed == done.replace("[ ] real", "[x] real")
+
+
+@pytest.mark.parametrize(
+    "second",
+    [
+        "- [ ] b",
+        "- [x] b",
+        "  - [ ] sub",
+        "1. [ ] b",
+        "> - [x] b",
+        "`<!--`\n- [ ] b",
+        "it`s `<!--`\n- [ ] b",
+    ],
+)
+@pytest.mark.parametrize(("status", "first"), [("done", " "), ("todo", "x")])
+def test_a_task_with_several_boxes_is_never_flagged(tmp_path, second, status, first):
+    text = f"---\nstatus: {status}\n---\n- [{first}] a\n{second}\n"
+    assert check(tmp_path, {"Tasks/A.md": text}, "Tasks/A.md", "reminder_mismatch") == []
+
+
+def test_apply_scans_the_vault_once(hub, monkeypatch):
+    for name in "ABC":
+        hub.write(f"Tasks/{name}.md", task("done", " "))
+    items = list(hub.run().values())
+    scans = []
+    real = cleanup.scan
+    monkeypatch.setattr(cleanup, "scan", lambda vault: scans.append(1) or real(vault))
+    assert [status for _, status in hub.apply(*items)] == ["applied"] * 3
+    assert len(scans) == 1
+
+
+def test_a_link_applied_first_keeps_its_empty_target(hub):
+    hub.write("Notes/SSS.md", "")
+    hub.write("Notes/Mine.md", "SSS\n")
+    items = hub.run()
+    link = items["link_suggestion", "Notes/Mine.md"]
+    empty = items["empty_note", "Notes/SSS.md"]
+    assert hub.apply(link, empty) == [(link.id, "applied"), (empty.id, "stale")]
+    assert (hub.vault / "Notes/SSS.md").exists()
+
+
+def test_a_link_to_a_note_deleted_just_before_is_stale(hub):
+    hub.write("Notes/SSS.md", "")
+    hub.write("Notes/Mine.md", "SSS\n")
+    items = hub.run()
+    link = items["link_suggestion", "Notes/Mine.md"]
+    empty = items["empty_note", "Notes/SSS.md"]
+    assert hub.apply(empty, link) == [(empty.id, "applied"), (link.id, "stale")]
+    assert hub.text("Notes/Mine.md") == "SSS\n"
+
+
+def test_deleting_a_note_drops_its_other_items(hub):
+    hub.write("Notes/Idea.md", "")
+    [empty] = hub.run().values()
+    other = empty.model_copy(update={"id": "other", "kind": "broken_link"})
+    stored = {"generated_at": None, "items": [empty.model_dump(), other.model_dump()]}
+    hub.cleanup._save("report.json", stored)
+    assert hub.apply(empty) == [(empty.id, "applied")]
+    assert hub.cleanup.report().items == []

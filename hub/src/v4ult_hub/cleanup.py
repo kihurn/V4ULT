@@ -13,7 +13,7 @@ import re
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Literal
@@ -51,6 +51,11 @@ _BLOCKS = re.compile(  # may span paragraphs; unclosed, it runs to the end
 )
 # An escaped character, or a code span.
 _CODE = re.compile(r"\\[^\n]|(`+).*?(?:(?<!`)\1(?!`)|$)", re.DOTALL)
+_CLOSED = re.compile(r"(?s)..+(?:-->|%%|\$\$|</\w+>)")  # a block with its end
+# Anything that looks like a checkbox, quoted and numbered ones included.
+_BOX = re.compile(r"\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[[ xX]\](?![^\s\0])")
+# Frontmatter the hub and the import write: it says nothing the user typed.
+_BOOKKEEPING = frozenset({"type", "created", "updated", "sources", "source", "apple_notes_file"})
 _BLANK_LINES = re.compile(r"\n[ \t\r\0]*(?=\n)")
 # Where a suggestion must not go, besides code: autolink's set, math, and what stands
 # in brackets, a link destination included.
@@ -89,6 +94,19 @@ class Names:
 
     stems: dict[str, list[str]]  # note name -> the notes called so
     files: set[str]  # every file name, hidden folders aside
+    # note name -> the notes that link or embed it
+    linked: dict[str, set[str]] = field(default_factory=dict)
+
+    def add_links(self, source: str, text: str) -> None:
+        for name in _linked(text):
+            self.linked.setdefault(name, set()).add(source)
+
+    def remove(self, rel: str) -> None:
+        """Forget a deleted note as something to link to."""
+        name = fold_name(PurePosixPath(rel).stem)
+        left = [path for path in self.stems.pop(name, []) if path != rel]
+        if left:
+            self.stems[name] = left
 
 
 def scan(vault: Path) -> tuple[list[str], Names]:
@@ -109,6 +127,11 @@ def scan(vault: Path) -> tuple[list[str], Names]:
         elif not is_ignored(rel):
             notes.append(rel)
             names.stems.setdefault(fold_name(path.stem), []).append(rel)
+    for rel in notes:
+        try:
+            names.add_links(rel, (vault / rel).read_text("utf-8", errors="replace"))
+        except OSError:
+            log.warning("could not read the links of %s", rel)
     return notes, names
 
 
@@ -211,7 +234,7 @@ def check_note(rel: str, text: str, names: Names) -> list[Found]:
         return found
     if rel.startswith("Tasks/") or meta.get("type") == "task":
         found += _reminder_mismatch(rel, text, meta)
-    elif "status" not in meta and _is_empty(rel, body):
+    elif _is_empty(rel, head, meta, body) and not _linked_elsewhere(rel, names):
         found.append(Found(_item("empty_note", rel, "no text", True)))
         return found
     return found + _link_suggestions(rel, text, names)
@@ -273,7 +296,10 @@ def _link_suggestions(rel: str, text: str, names: Names) -> list[Found]:
             and _suggestable(paths[0])
             and fold_name(stem) not in linked
         )
-        for match in re.finditer(_BEFORE + re.escape(stem) + _AFTER, prose, re.IGNORECASE):
+        # One word that qualifies by a capital or digit is also an ordinary word
+        # in another case (NEW, TODO): only two words or more ignore case.
+        case = re.IGNORECASE if len(stem.split()) > 1 else 0
+        for match in re.finditer(_BEFORE + re.escape(stem) + _AFTER, prose, case):
             start, end = match.span()
             if any(start < stop and begin < end for begin, stop in taken):
                 continue
@@ -298,10 +324,21 @@ def _reminder_mismatch(rel: str, text: str, meta: dict) -> list[Found]:
     lines = _lines(text)
     first = _body_line(lines)
     code = _fenced(lines, first)
-    shown = ["" if i < first or i in code else line for i, (_, line) in enumerate(lines)]
+    plain = ["" if i < first or i in code else line for i, (_, line) in enumerate(lines)]
+    joined = "\n".join(plain)
+    chars = list(joined)
+    for block in _BLOCKS.finditer(joined):
+        # Unclosed, it may be a stray marker hiding real boxes: leave the task.
+        if not _CLOSED.fullmatch(block[0].rstrip()):
+            return []
+        _blank(chars, *block.span())
+    shown = "".join(chars).split("\n")
     boxes = checkboxes(shown)
     done = status.lower() == "done"
-    if not boxes or boxes[0][2] == done:
+    # Only a task with one box: among several, the user may have ticked sub-steps.
+    if len(boxes) != 1 or sum(bool(_BOX.match(line)) for line in shown) != 1:
+        return []
+    if boxes[0][2] == done:
         return []
     number, marker, ticked, _ = boxes[0]
     at = lines[number][0] + len(marker) + 1  # the character between the brackets
@@ -310,8 +347,20 @@ def _reminder_mismatch(rel: str, text: str, meta: dict) -> list[Found]:
     return [Found(_item("reminder_mismatch", rel, detail, True), fixed)]
 
 
-def _is_empty(rel: str, body: str) -> bool:
-    """No text, or only the ``# Title`` heading that repeats the file name."""
+def _linked_elsewhere(rel: str, names: Names) -> bool:
+    """Deleting it would break another note's link."""
+    return bool(names.linked.get(fold_name(PurePosixPath(rel).stem), set()) - {rel})
+
+
+def _is_empty(rel: str, head: str | None, meta: dict, body: str) -> bool:
+    """No text, or only the ``# Title`` heading that repeats the file name.
+
+    Frontmatter may hold bookkeeping only: no reminder, tag, comment or other field.
+    """
+    if not set(meta) <= _BOOKKEEPING or any(
+        line.lstrip().startswith("#") for line in (head or "").split("\n")
+    ):
+        return False
     lines = [line.strip() for line in visible(body).split("\n") if line.strip()]
     if not lines:
         return True
@@ -446,9 +495,10 @@ class Cleanup:
     def apply(self, ids: list[str]) -> list[Result]:
         """One at a time, each on the note as it is by then."""
         with self._applying:
-            return [self._apply_one(id) for id in dict.fromkeys(ids)]
+            notes, names = scan(self._vault)  # once: it reads every note
+            return [self._apply_one(id, notes, names) for id in dict.fromkeys(ids)]
 
-    def _apply_one(self, id: str) -> Result:
+    def _apply_one(self, id: str, notes: list[str], names: Names) -> Result:
         def result(status: str, detail: str) -> Result:
             return Result(id=id, status=status, detail=detail)
 
@@ -458,23 +508,25 @@ class Cleanup:
                 return result("stale", "no longer in the report")
             if not item.fixable:
                 return result("failed", "nothing to apply")
-            status, detail = self._fix(item)
+            status, detail = self._fix(item, notes, names)
             if status == "applied":
-                self._forget(id)
+                self._forget(item, deleted=item.kind == "empty_note")
             return result(status, detail)
         except Exception:
             log.exception("could not apply cleanup item %r", id)
             return result("failed", "the hub could not apply this")
 
-    def _fix(self, item: Item) -> tuple[str, str]:
-        """Read, check again, and change only if the very same item comes out."""
+    def _fix(self, item: Item, notes: list[str], names: Names) -> tuple[str, str]:
+        """Read, check again, and change only if the very same item comes out.
+
+        ``names`` is kept up to date with what is changed here.
+        """
         changed = "stale", "changed since the check"
         rel = item.path
         self._writer.check_writable(rel)
-        notes, names = scan(self._vault)
-        if rel not in notes:
-            return changed
         path = self._vault / rel
+        if rel not in notes or path.is_symlink():
+            return changed
         text, digest = vaultio.read_file(path)
         if text is None:
             return changed
@@ -492,9 +544,11 @@ class Cleanup:
                 self._docs.delete(rel, DeleteBody(base_version=digest))
             except (VersionConflict, FileNotFoundError):
                 return changed
+            names.remove(rel)
             return "applied", "moved to the trash"
         if not vaultio.atomic_write(path, found.fixed, digest, self._indexer, vault=self._vault):
             return changed
+        names.add_links(rel, found.fixed)
         try:
             vaultio.append_changelog(
                 self._vault,
@@ -509,11 +563,18 @@ class Cleanup:
             log.exception("changed %s but could not log it", rel)
         return "applied", "note updated"
 
-    def _forget(self, id: str) -> None:
+    def _forget(self, applied: Item, *, deleted: bool) -> None:
+        """Drop the applied item, and with a deleted note every item about it."""
         with self._files:
-            self._applied.add(id)
             stored = self._load("report.json", {})
-            stored["items"] = [item for item in stored.get("items", []) if item["id"] != id]
+            kept = []
+            for item in stored.get("items", []):
+                if item["id"] == applied.id or deleted and item["path"] == applied.path:
+                    self._applied.add(item["id"])
+                else:
+                    kept.append(item)
+            self._applied.add(applied.id)
+            stored["items"] = kept
             self._save("report.json", stored)
 
     # -- the data directory
