@@ -411,7 +411,7 @@ export function livePreview(onOpenLink: (target: string) => void): Extension {
     hints,
     marks,
     theme,
-    // The note scrolls under its pinned bar, so a little room at the top; the formatting bar covers the bottom.
+    // The note scrolls under its pinned bar, so a little room at the top; while editing, room for iOS's form bar.
     EditorView.scrollMargins.of(() => ({ top: 16, bottom: keyboard.inset + 24 })),
     EditorView.domEventHandlers({
       mousedown(e, view) {

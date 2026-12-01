@@ -231,3 +231,42 @@ describe('focus', () => {
     expect(cm().hasFocus).toBe(false)
   })
 })
+
+describe('formatting in the note header', () => {
+  const coarse = () =>
+    vi.spyOn(window, 'matchMedia').mockImplementation(
+      (q: string) => ({ matches: q === '(pointer: coarse)', media: q, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList,
+    )
+  const press = (el: Element) => {
+    const down = new Event('pointerdown', { bubbles: true, cancelable: true })
+    act(() => void el.dispatchEvent(down))
+    return down
+  }
+  it('shows only while editing; its buttons keep the focus, Done lets it go', async () => {
+    if (!('matchMedia' in window)) Object.assign(window, { matchMedia: () => ({ matches: false }) })
+    coarse()
+    const slot = document.body.appendChild(document.createElement('div'))
+    await act(() =>
+      root.render(
+        createElement(Editor, { path: 'Notes/a.md', version: 'v1', onOpenLink, store: { saveLocal }, text: 'Plan\nbuy milk', toolbarHost: slot }),
+      ),
+    )
+    const tools = slot.querySelector('[role=toolbar]')!
+    expect(tools.hasAttribute('data-on')).toBe(false)
+    act(() => {
+      cm().focus()
+      cm().dispatch({ selection: { anchor: 5, head: 13 } })
+    })
+    expect(tools.hasAttribute('data-on')).toBe(true)
+    const down = press(slot.querySelector('[aria-label=Bold]')!)
+    expect(down.defaultPrevented).toBe(true) // the tap does not move the focus
+    expect(cm().hasFocus).toBe(true)
+    expect(doc()).toBe('Plan\n**buy milk**')
+    press(slot.querySelector('[aria-label=Checklist]')!)
+    expect(cm().hasFocus).toBe(true)
+    act(() => [...slot.querySelectorAll('button')].find((b) => b.textContent === 'Done')!.click())
+    expect(cm().hasFocus).toBe(false)
+    expect(tools.hasAttribute('data-on')).toBe(false)
+    slot.remove()
+  })
+})

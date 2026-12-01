@@ -84,7 +84,7 @@
 .note-view{display:flex;flex-direction:column;gap:4px;min-height:100%}
 .note-bar{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:52px;position:sticky;top:0;z-index:4;background:linear-gradient(var(--ink) 78%,#16171900);margin:0 -4px;padding:calc(var(--safe-top) + 4px) 4px 8px}
 .three .note-bar .back{display:none}
-.three .note-bar{position:static;background:none;margin:0;padding-top:4px}
+.three .note-bar{position:relative;background:none;margin:0;padding-top:4px}
 .note-title{font-size:15px;font-weight:600;color:var(--text-unit);text-align:center;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .note-bar-end{display:flex;justify-content:flex-end;min-width:44px}
 .note-body{max-width:68ch;width:100%;margin:0 auto;padding:0 4px}
@@ -132,13 +132,16 @@ details.group[open]>summary svg{transform:rotate(90deg)}
 .field{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--text-dim)}
 .field input{margin:0;background:#ffffff10;border:0;border-radius:12px;padding:0 12px;color:var(--text);font-size:16px}
 
-/* Formatting bar: rides on the keyboard, moved by a transform only. */
-/* On the keyboard: at the bottom of the visible viewport, flush on iOS's own form bar, so the two read as one. */
-.format-bar{position:fixed;left:0;right:0;top:calc(var(--vv-top,0px) + var(--vv-h,100dvh) - 44px);z-index:20;height:44px;display:flex;align-items:center;gap:4px;padding:0 calc(8px + var(--safe-right)) 0 calc(8px + var(--safe-left));background:#26272b;box-shadow:inset 0 1px 0 #ffffff1a}
-.format-bar button{width:48px;height:38px;min-height:38px;border-radius:11px;background:none;display:inline-flex;align-items:center;justify-content:center;color:var(--text);transition:transform 120ms var(--ease-out),background-color 120ms ease}
-.format-bar button:active{transform:scale(.9);background:#ffffff14}
-.format-bar .spacer{flex:1}
-.format-bar .done{width:auto;padding:0 12px;font-size:16px;font-weight:600}
+/* Editing: the formatting actions and Done crossfade in over back and the menu, in the pinned bar. */
+.note-tools-slot{display:contents}
+.note-tools{position:absolute;left:0;right:0;bottom:4px;height:44px;display:flex;align-items:center;gap:2px;opacity:0;transform:translateY(4px);pointer-events:none;transition:opacity 160ms ease,transform 160ms var(--ease-out)}
+.note-tools[data-on]{opacity:1;transform:none;pointer-events:auto}
+.note-bar:has(.note-tools[data-on])>:not(.note-tools-slot){opacity:0;pointer-events:none}
+.note-bar>.back,.note-bar>.note-bar-end{transition:opacity 160ms ease}
+.note-tools button{width:44px;height:44px;min-height:44px;border-radius:12px;background:none;display:inline-flex;align-items:center;justify-content:center;color:var(--text);transition:transform 120ms var(--ease-out),background-color 120ms ease}
+.note-tools button:active{transform:scale(.9);background:#ffffff14}
+.note-tools .spacer{flex:1}
+.note-tools .done{width:auto;padding:0 14px;font-size:17px;font-weight:600}
 
 @media(min-width:768px){
 .app{padding-left:calc(24px + var(--safe-left));padding-right:calc(24px + var(--safe-right))}
@@ -212,7 +215,7 @@ details.group[open]>summary svg{transform:rotate(90deg)}
 @media(max-width:767px){
 .app.note-open{padding-bottom:0}
 .app.note-open .note-view{position:fixed;z-index:3;left:0;right:0;top:var(--vv-top,0px);height:var(--vv-h,100dvh);min-height:0;gap:0;padding:0 calc(16px + var(--safe-right)) 0 calc(16px + var(--safe-left));background:var(--ink)}
-.app.note-open .note-bar{position:relative;flex:none;margin:0;padding:calc(var(--safe-top) + 4px) 0 6px;background:var(--ink)}
+.app.note-open .note-bar{flex:none;margin:0;padding:calc(var(--safe-top) + 4px) 0 6px;background:var(--ink)}
 .app.note-open .note-bar:after{content:'';position:absolute;z-index:1;left:0;right:0;top:100%;height:12px;background:linear-gradient(var(--ink),#16171900);pointer-events:none}
 .app.note-open .note-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;margin:0 -4px;width:auto;padding:6px 4px 72px}
 .app.note-open .note-body .cm-content{min-height:calc(var(--vv-h,100dvh) - var(--safe-top) - 140px)}
