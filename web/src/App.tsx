@@ -93,6 +93,7 @@ export default function App() {
   return (
     <>
       <PixelBackground />
+      <div className="status-band" aria-hidden="true" />
       <div className={`app ${noteOpen ? "note-open" : ""}`}>
         {/* A solid band under the status bar on every tab; search only where there is something to find. */}
         <header className="app-top">

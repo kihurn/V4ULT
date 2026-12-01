@@ -1,18 +1,16 @@
 /* App shell and screens: graphite cards on ink, a calm editor, iPhone safe areas first. */
 .pixel-background{position:fixed;inset:0;z-index:-1;pointer-events:none}
 .pixel-background canvas{display:block;width:100%;height:100%}
-.app{max-width:1180px;margin:auto;min-height:100svh;padding:0 calc(16px + var(--safe-right)) calc(var(--nav-bottom) + var(--nav-height) + 28px) calc(16px + var(--safe-left))}
+.app{max-width:1180px;margin:auto;min-height:calc(100svh + var(--gap-bottom));padding:0 calc(16px + var(--safe-right)) calc(var(--nav-base) + var(--nav-height) + 28px) calc(16px + var(--safe-left))}
 .app.note-open{padding-bottom:calc(24px + var(--safe-bottom))}
 .app.note-open .bottom-nav,.app.note-open .app-top{display:none}
 
-/* Pinned band on every tab: solid under the status bar and the search field, so nothing shows through them.
-   The fade lies below its edge, over scrolled content only. */
-.app-top{position:sticky;top:0;z-index:5;margin:0 -16px;padding:calc(var(--safe-top) + 12px) 16px 10px;background:var(--ink)}
+/* Pinned band on every tab: solid under the status bar and the search field, no fade. Content scrolls under it. */
+.app-top{position:sticky;top:0;z-index:5;margin:0 -16px;padding:calc(var(--safe-top) + 8px) 16px 10px;background:var(--ink)}
 .app-top:empty{padding-bottom:52px} /* the search row's height: titles sit at the same place on every tab */
-/* Content starts below the fade: at rest nothing is dimmed. */
+/* A little room between the pinned band and the first content. */
 .app-main{padding-top:10px}
 .app.note-open .app-main{padding-top:0}
-.app-top:after{content:'';position:absolute;left:0;right:0;top:100%;height:16px;background:linear-gradient(var(--ink),#16171900);pointer-events:none}
 .search{display:flex;align-items:center;gap:8px;padding:0 6px 0 14px;border-radius:14px;min-height:42px;background:#ffffff0f;box-shadow:inset 0 0 0 1px var(--hairline);color:var(--text-dim);transition:background-color 150ms ease}
 .search:focus-within{background:#ffffff16;color:var(--text);box-shadow:inset 0 0 0 1px #ffffff2e}
 .search input{flex:1;min-width:0;min-height:42px;margin:0;padding:0;background:none;border:0;box-shadow:none;color:var(--text);outline:none;font-size:16px}
@@ -82,7 +80,7 @@
 .col-note>.empty{margin:auto;text-align:center}
 .three .pane-title{font-size:22px}
 .note-view{display:flex;flex-direction:column;gap:4px;min-height:100%}
-.note-bar{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:52px;position:sticky;top:0;z-index:4;background:linear-gradient(var(--ink) 78%,#16171900);margin:0 -4px;padding:calc(var(--safe-top) + 4px) 4px 8px}
+.note-bar{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:52px;position:sticky;top:0;z-index:4;background:var(--ink);margin:0 -4px;padding:calc(var(--safe-top) + 8px) 4px 8px}
 .three .note-bar .back{display:none}
 .three .note-bar{position:relative;background:none;margin:0;padding-top:4px}
 .note-title{font-size:15px;font-weight:600;color:var(--text-unit);text-align:center;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -182,10 +180,10 @@ details.group[open]>summary svg{transform:rotate(90deg)}
 @keyframes under-in{to{transform:none}}
 @keyframes fade-out{to{opacity:0}}
 /* Starts under the note bar, so the back button keeps its whole target. */
-.edge-swipe{position:fixed;z-index:6;left:0;top:calc(var(--safe-top) + 60px);bottom:0;width:calc(18px + var(--safe-left));touch-action:none}
+.edge-swipe{position:fixed;z-index:6;left:0;top:calc(var(--safe-top) + 64px);bottom:0;width:calc(18px + var(--safe-left));touch-action:none}
 
 /* Phone note list: a compose button above the tab bar. */
-.compose{position:fixed;z-index:9;right:calc(20px + var(--safe-right));bottom:calc(var(--nav-bottom) + var(--nav-height) + 12px);width:56px;height:56px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:var(--text);transition:transform 140ms var(--ease-out)}
+.compose{position:fixed;z-index:9;right:calc(20px + var(--safe-right));bottom:calc(var(--nav-base) + var(--nav-height) + 12px);width:56px;height:56px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:var(--text);transition:transform 140ms var(--ease-out)}
 .compose:active{transform:scale(.92)}
 .notes.stack .compose{display:none}
 
@@ -198,14 +196,14 @@ details.group[open]>summary svg{transform:rotate(90deg)}
 /* Notes list sections by date, Apple Notes style, and the undo toast for a swiped delete. */
 .date-groups{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:20px}
 .date-label{font-size:15px;font-weight:700;color:var(--text);padding:0 14px}
-.toast{position:fixed;z-index:11;left:50%;bottom:calc(var(--nav-bottom) + var(--nav-height) + 12px);transform:translateX(-50%);display:flex;align-items:center;gap:16px;padding:6px 6px 6px 18px;border-radius:16px;font-size:15px;white-space:nowrap;animation:toast-in 200ms var(--ease-out)}
+.toast{position:fixed;z-index:11;left:50%;bottom:calc(var(--nav-base) + var(--nav-height) + 12px);transform:translateX(-50%);display:flex;align-items:center;gap:16px;padding:6px 6px 6px 18px;border-radius:16px;font-size:15px;white-space:nowrap;animation:toast-in 200ms var(--ease-out)}
 .toast button{min-height:40px;padding:0 14px;border-radius:11px;background:#ffffff14;font-weight:600;color:var(--text);transition:transform 120ms var(--ease-out)}
 .toast button:active{transform:scale(.95)}
 @keyframes toast-in{from{opacity:0;transform:translate(-50%,8px)}}
 @media(min-width:768px){.toast{bottom:calc(18px + var(--safe-bottom) + 72px)}}
 
 /* A new build is waiting while a note is open: tapping closes the note, then reloads. */
-.update-pill{position:fixed;z-index:12;left:50%;top:calc(var(--vv-top,0px) + var(--safe-top) + 70px);transform:translateX(-50%);min-height:36px;padding:0 16px;border-radius:999px;font-size:14px;font-weight:600;color:var(--text);white-space:nowrap;animation:pill-in 200ms var(--ease-out)}
+.update-pill{position:fixed;z-index:12;left:50%;top:calc(var(--vv-top,0px) + var(--safe-top) + 74px);transform:translateX(-50%);min-height:36px;padding:0 16px;border-radius:999px;font-size:14px;font-weight:600;color:var(--text);white-space:nowrap;animation:pill-in 200ms var(--ease-out)}
 .update-pill:active{transform:translateX(-50%) scale(.96)}
 @keyframes pill-in{from{opacity:0;transform:translate(-50%,-8px)}}
 @media(prefers-reduced-motion:reduce){.update-pill{animation:none}}
@@ -218,8 +216,7 @@ html:has(.note-tools[data-on]) .update-pill{display:none}
 @media(max-width:767px){
 .app.note-open{padding-bottom:0}
 .app.note-open .note-view{position:fixed;z-index:3;left:0;right:0;top:var(--vv-top,0px);height:var(--vv-h,100dvh);min-height:0;gap:0;padding:0 calc(16px + var(--safe-right)) 0 calc(16px + var(--safe-left));background:var(--ink)}
-.app.note-open .note-bar{flex:none;margin:0;padding:calc(var(--safe-top) + 4px) 0 6px;background:var(--ink)}
-.app.note-open .note-bar:after{content:'';position:absolute;z-index:1;left:0;right:0;top:100%;height:12px;background:linear-gradient(var(--ink),#16171900);pointer-events:none}
+.app.note-open .note-bar{flex:none;margin:0;padding:calc(var(--safe-top) + 8px) 0 6px;background:var(--ink)}
 .app.note-open .note-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;margin:0 -4px;width:auto;padding:6px 4px 72px}
 .app.note-open .note-body .cm-content{min-height:calc(var(--vv-h,100dvh) - var(--safe-top) - 140px)}
 .app.note-open .error-line{flex:none}
@@ -244,3 +241,13 @@ html:has(.note-tools[data-on]) .update-pill{display:none}
 .rows.glass{overflow:hidden;padding:0}
 .rows.glass:after{content:'';position:absolute;z-index:2;inset:0;border-radius:inherit;box-shadow:inset 0 1px 0 #ffffff12,inset 0 0 0 1px var(--edge);pointer-events:none}
 .rows.glass .row,.rows.glass .reminder-open{border-radius:0}
+
+/* The status bar's band: solid on every screen, so nothing that scrolls ever shows under the clock. */
+.status-band{position:fixed;z-index:30;top:0;left:0;right:0;height:var(--safe-top);background:var(--ink);pointer-events:none}
+
+/* Assistant > About this app: device facts for checking the layout on a phone. */
+.about{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.about dl{margin:0;padding:0 14px;display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--text-dim);font-variant-numeric:tabular-nums}
+.about dl div{display:flex;justify-content:space-between;gap:12px}
+.about dd{margin:0;color:var(--text-unit);text-align:right;overflow-wrap:anywhere}
+.safe-probe{position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}

@@ -13,6 +13,7 @@
 /* A variable so screenshots can stand in for a notch. */
 --safe-top:env(safe-area-inset-top);--safe-bottom:env(safe-area-inset-bottom);
 --safe-left:env(safe-area-inset-left);--safe-right:env(safe-area-inset-right);
-/* The tab bar sits just above the home indicator, not a second inset higher. */
---nav-bottom:max(calc(var(--safe-bottom) - 8px),12px);--nav-height:64px
+/* iOS 26 floating tab bar: its bottom edge 12px inside the home-indicator inset, never under 8px. Measured from
+   the screen's edge: --gap-bottom is how far the screen reaches below the layout viewport (src/lib/viewport.ts). */
+--gap-bottom:0px;--nav-bottom:max(calc(var(--safe-bottom) - 12px),8px);--nav-base:calc(var(--nav-bottom) - var(--gap-bottom));--nav-height:64px
 }
