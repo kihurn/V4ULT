@@ -397,7 +397,7 @@ const theme = EditorView.baseTheme({
   '.cm-props-list dd': { margin: '0', overflowWrap: 'anywhere' },
   '.cm-props-all': { minHeight: '36px', padding: '0 4px', marginTop: '4px', background: 'none', color: 'var(--text-dim)', fontSize: '13px', fontWeight: '600' },
   '.cm-hint': { color: 'var(--text-faint)', pointerEvents: 'none' },
-  '.cm-hint-block': { fontSize: '17px', fontWeight: '400', letterSpacing: 'normal', lineHeight: '1.6' },
+  '.cm-hint-block': { fontSize: '17px', fontWeight: '400', letterSpacing: 'normal', lineHeight: '1.6', padding: '0 2px 0 6px' },
   '.cm-quote': { color: 'var(--text-dim)', fontStyle: 'italic' },
   '.cm-codeblock': { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: '.88em', background: 'var(--card)', padding: '0 10px' },
   '.cm-fm-line': { color: 'var(--text-dim)', fontSize: '.85em' },

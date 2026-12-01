@@ -126,7 +126,7 @@ export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLin
       open={wide ? open : null}
       store={store}
       compose={!wide}
-      onOpen={(path) => (remember(), setLeaving(false), setOpen(path))}
+      onOpen={(path) => (remember(), setLeaving(false), (fresh.current = null), setOpen(path))}
       onNew={async () => {
         holdKeyboard()
         remember()

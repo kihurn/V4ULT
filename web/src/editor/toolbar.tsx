@@ -81,8 +81,10 @@ export function Toolbar({ view }: { view: EditorView | null }) {
       frame = requestAnimationFrame(() => {
         // Not less the viewport's offset: iOS pans a long note to the caret, and the keyboard is up all the same.
         const open = view.hasFocus && window.innerHeight - vv.height > KEYBOARD
-        // The note screen ends at the keyboard (`--vv-h`): only this bar lies over its text.
-        keyboard.inset = open ? BAR : 0
+        // On a phone the note screen ends at the keyboard (`--vv-h`): only this bar lies over its text. Wider
+        // touch screens keep the page layout, where the keyboard covers the note too.
+        const covered = matchMedia('(max-width: 767px)').matches ? 0 : Math.max(0, window.innerHeight - vv.height - vv.offsetTop)
+        keyboard.inset = open ? covered + BAR : 0
         setUp(open)
       })
     }
