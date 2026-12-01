@@ -244,6 +244,12 @@ html:has(.note-tools[data-on]) .update-pill{display:none}
 /* The status bar's band: solid on every screen, so nothing that scrolls ever shows under the clock. */
 .status-band{position:fixed;z-index:30;top:0;left:0;right:0;height:var(--safe-top);background:var(--ink);pointer-events:none}
 
+/* Assistant > Notifications */
+.push-row{display:flex;align-items:center;gap:8px;min-height:56px;padding:4px 6px 4px 14px}
+.push-row .row-title{flex:1;min-width:0}
+.push-row button:disabled{opacity:.5}
+.push-note{margin:0;padding:0 14px 10px;font-size:13px;color:var(--text-dim);line-height:1.45}
+
 /* Assistant > About this app: device facts for checking the layout on a phone. */
 .about{display:flex;flex-direction:column;gap:8px;margin-top:8px}
 .about dl{margin:0;padding:0 14px;display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--text-dim);font-variant-numeric:tabular-nums}

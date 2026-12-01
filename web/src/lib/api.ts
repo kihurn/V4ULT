@@ -73,3 +73,13 @@ export async function deleteDoc(path: string, baseVersion: string): Promise<void
 }
 export const search = async (query: string, options: SearchOptions = {}) =>
   (await json<{ hits: SearchHit[] }>(request('search', 'POST', { query, ...options }))).hits
+
+export const pushKey = () => json<{ key: string }>(request('push/key'))
+export async function subscribePush(subscription: PushSubscriptionJSON): Promise<void> {
+  await request('push/subscribe', 'POST', subscription)
+}
+export async function unsubscribePush(endpoint: string): Promise<void> {
+  await request('push/subscribe', 'DELETE', { endpoint })
+}
+/** How many devices the test reached. */
+export const testPush = () => json<{ sent: number; removed: number; failed: number }>(request('push/test', 'POST'))
