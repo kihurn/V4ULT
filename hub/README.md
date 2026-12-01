@@ -193,7 +193,8 @@ running and `V4ULT_HUB_TOKEN` set as under [The token](#the-token):
 uv run python scripts/vault_chat.py --show-tools
 ```
 
-An empty line ends the chat. `--model NAME` picks another tool-capable model and `--ask
+An empty line ends the chat. The default model is `gemma4-12b-otto:latest`; `--model NAME` picks
+another tool-capable model and `--ask
 "question"` answers once. `--eval questions.jsonl` takes the question file of the retrieval check
 and reports, per question, which expected notes the tool calls fetched, which were opened and
 which the answer cites (by path or `[[wiki link]]`). It does not judge the answer:
