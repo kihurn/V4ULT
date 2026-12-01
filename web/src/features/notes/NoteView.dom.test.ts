@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { undo } from '@codemirror/commands'
 import { EditorView } from '@codemirror/view'
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -22,6 +23,10 @@ const saveLocal = vi.fn(async (_p: string, _t: string, _v?: string) => {})
 const store = { saveLocal, docs: async () => [], paths: async () => [] } as unknown as Store
 const doc = { path: 'Notes/a.md', text: 'a\r\nb\r\n', version: 'v1', read_only: false } as LocalDoc
 const noop = () => {}
+const render = (d: LocalDoc) =>
+  act(async () =>
+    root.render(createElement(NoteView, { doc: d, store, onBack: noop, backLabel: 'Notes', onOpenLink: noop, onMoved: noop, onChanged: noop })),
+  )
 const reply = (status: number, body: unknown) =>
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body), { status })))
 const changes = [
@@ -44,9 +49,7 @@ beforeEach(async () => {
   saveLocal.mockClear()
   host = document.body.appendChild(document.createElement('div'))
   root = createRoot(host)
-  await act(async () =>
-    root.render(createElement(NoteView, { doc, store, onBack: noop, backLabel: 'Notes', onOpenLink: noop, onMoved: noop, onChanged: noop })),
-  )
+  await render(doc)
 })
 afterEach(() => {
   act(() => root.unmount())
@@ -71,6 +74,29 @@ it('applies the ticked changes, autosaves them, and Undo takes them back without
   expect(cm().hasFocus).toBe(false)
   expect(button('Undo').disabled).toBe(true)
   expect(button('Redo').disabled).toBe(false)
+})
+
+it('empties the history when newer text is adopted: Undo cannot write old text over it', async () => {
+  const at = (text: string, version: string) => render({ ...doc, text, version })
+  await at('hello world', 'v2')
+  await act(async () => cm().dispatch({ changes: { from: 5, to: 11 }, userEvent: 'delete' }))
+  await act(() => vi.advanceTimersByTimeAsync(1000))
+  expect(saveLocal).toHaveBeenLastCalledWith('Notes/a.md', 'hello', 'v2')
+  await at('hello', 'v3') // our own save, back from the store
+  expect(button('Undo').disabled).toBe(false)
+  await at('NEWER REMOTE TEXT', 'v4')
+  expect(cm().state.doc.toString()).toBe('NEWER REMOTE TEXT')
+  expect(button('Undo').disabled).toBe(true)
+  expect(button('Redo').disabled).toBe(true)
+  saveLocal.mockClear()
+  await act(async () => void expect(undo(cm())).toBe(false))
+  await act(() => vi.advanceTimersByTimeAsync(2000))
+  expect(cm().state.doc.toString()).toBe('NEWER REMOTE TEXT')
+  expect(saveLocal).not.toHaveBeenCalled()
+  // The new history works.
+  await act(async () => cm().dispatch({ changes: { from: 0, insert: '> ' } }))
+  await act(async () => void undo(cm()))
+  expect(cm().state.doc.toString()).toBe('NEWER REMOTE TEXT')
 })
 
 it('asks to run again when the note changed under the preview', async () => {

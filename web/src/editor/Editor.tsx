@@ -1,6 +1,6 @@
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { markdown } from '@codemirror/lang-markdown'
-import { Annotation, EditorState, Transaction } from '@codemirror/state'
+import { Annotation, Compartment, EditorState, Transaction } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
 import { useEffect, useRef, useState } from 'react'
 import type { Store } from '../sync/db'
@@ -28,6 +28,9 @@ type Props = {
 
 /** Marks a transaction that adopts new stored text: it is not an edit and must not be saved. */
 const adopted = Annotation.define<boolean>()
+
+/** Holds the undo history, so that it can be emptied. */
+const past = new Compartment()
 
 type Session = {
   view: EditorView
@@ -71,7 +74,7 @@ export function Editor({ path, text, version, readOnly = false, autoFocus = fals
           EditorState.readOnly.of(readOnly),
           EditorView.editable.of(!readOnly),
           EditorView.lineWrapping,
-          history(),
+          past.of(history()),
           keymap.of([...defaultKeymap, ...historyKeymap]),
           markdown(),
           livePreview((t) => latest.current.onOpenLink(t)),
@@ -130,6 +133,10 @@ export function Editor({ path, text, version, readOnly = false, autoFocus = fals
       changes: { from: 0, to: s.view.state.doc.length, insert: next.text },
       annotations: [adopted.of(true), Transaction.addToHistory.of(false)],
     })
+    // Older undo steps would write the replaced text over this newer one. Two dispatches: only removing the
+    // history and adding it again empties it.
+    s.view.dispatch({ effects: past.reconfigure([]) })
+    s.view.dispatch({ effects: past.reconfigure(history()) })
   }, [text, version])
 
   return (
