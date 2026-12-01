@@ -8,7 +8,7 @@ export function trackScrolling(doc: Document = document) {
     ({ target }) => {
       // The page itself reports the document as the target.
       const el = target === doc ? doc.documentElement : (target as Element)
-      el.setAttribute('data-scrolling', '')
+      el.toggleAttribute('data-scrolling', true) // no write once it is set
       clearTimeout(timers.get(el))
       timers.set(el, setTimeout(() => el.removeAttribute('data-scrolling'), IDLE_MS))
     },

@@ -1,6 +1,6 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import type { CalendarEvent } from '../../lib/api'
-import { applyChange, deadlines, eventsOn, fullWhen, isOverdue, mergeEvent, normalize, span, timeOn, windowOf } from './calendar'
+import { applyChange, deadlines, eventsOn, fullWhen, isOverdue, mergeEvent, normalize, savedCalendar, span, timeOn, windowOf } from './calendar'
 
 // Times without an offset are local, so the days hold in any timezone.
 const event = (title: string, start: string, end: string | null, more: Partial<CalendarEvent> = {}): CalendarEvent => ({
@@ -100,4 +100,11 @@ it('asks for 30 days back to 90 days ahead', () => {
   const [start, end] = windowOf('2026-12-01')
   expect(new Date(start)).toEqual(new Date(2026, 10, 1))
   expect(new Date(end)).toEqual(new Date(2027, 2, 2))
+})
+
+it('reads a copy cached from an older hub the same way', () => {
+  const events = [{ ...event('Fee', '2026-12-01', null), category: 'urgent' }]
+  vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({ synced_at: null, error: null, events }) })
+  expect(savedCalendar()!.events[0].category).toBe('deadline')
+  vi.unstubAllGlobals()
 })
