@@ -409,6 +409,26 @@ def test_nightly_runs_when_due(hub):
     assert [r.strftime("%H:%M") for r in runs] == ["03:00"]
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_nightly_starts_what_follows_after_each_check(hub, fails):
+    hub.now = datetime(2026, 12, 1, 2, 59).timestamp()
+    done = []
+
+    class Clock:
+        def wait(self, _):
+            hub.now += 3600 * 12
+            return len(done) == 4
+
+    def follow():
+        done.append("follow")
+        if fails:
+            raise RuntimeError("boom")
+
+    hub.cleanup.run = lambda: done.append("check")
+    cleanup.run_nightly(hub.cleanup, Clock(), lambda: hub.now, then=follow)
+    assert done == ["check", "follow", "check", "follow"]
+
+
 # -- apply
 
 
