@@ -17,18 +17,24 @@ export type Groups = Record<'overdue' | 'today' | 'upcoming' | 'noDate' | 'done'
 
 export const stem = (path: string) => (path.split('/').pop() ?? path).replace(/\.md$/i, '')
 
+/** A value without its quotes or a trailing ` # comment`. A `#` inside quotes, or inside a word, stays. */
+function scalar(raw: string): string {
+  const quoted = /^(["'])(.*?)\1(?:[ \t]+#.*)?$/.exec(raw)
+  return quoted ? quoted[2] : raw.replace(/(?:^|[ \t]+)#.*$/, '')
+}
+
 /** The `key: value` lines of the leading `---` block. */
 export function frontmatter(text: string): Record<string, string> {
   const out: Record<string, string> = {}
   for (const line of (FRONTMATTER.exec(text)?.[2] ?? '').split(/\r?\n/)) {
-    const pair = /^([A-Za-z_][\w-]*):[ \t]*(.*?)[ \t]*$/.exec(line)
-    if (pair) out[pair[1]] = pair[2].replace(/^(["'])(.*)\1$/, '$2')
+    const pair = /^([A-Za-z_][\w-]*)[ \t]*:[ \t]*(.*?)[ \t]*$/.exec(line)
+    if (pair) out[pair[1]] = scalar(pair[2])
   }
   return out
 }
 
-/** Anything that is not a deadline is an event. An older hub's or note's `urgent` was a kind of deadline. */
-export const categoryOf = (value = ''): Category => (/^(deadline|urgent)$/i.test(value) ? 'deadline' : 'event')
+/** Anything that is not a deadline is an event: the hub's rule for tasks. */
+export const categoryOf = (value = ''): Category => (/^deadline$/i.test(value) ? 'deadline' : 'event')
 
 const sortKey = (r: Reminder) => `${r.due}|${r.remind}`
 

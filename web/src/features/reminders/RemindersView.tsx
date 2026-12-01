@@ -29,7 +29,8 @@ export function ReminderRow({
   const label = whenLabel(item.due, item.remind, today)
   const when = time === undefined ? label : { text: time, overdue: label.overdue }
   return (
-    <li className={`reminder is-${item.category}`}>
+    // A finished one drops the deadline's red accent; its chip still says what it was.
+    <li className={item.done ? 'reminder' : `reminder is-${item.category}`}>
       <button
         type="button"
         className={`tick ${item.done ? 'on' : ''}`}
@@ -70,7 +71,7 @@ function finished(tasks: Reminder[], events: CalendarEvent[]): Finished[] {
       const { first, start } = span(event)
       return { event, when: event.all_day ? first : `${first}T${clock(start)}` }
     }),
-  ].sort((a, b) => b.when.localeCompare(a.when))
+  ].sort((a, b) => (a.when > b.when ? -1 : a.when < b.when ? 1 : 0))
 }
 
 export function Reminders({

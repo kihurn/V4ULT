@@ -208,11 +208,38 @@ it('adds a category to a task as one line, and undo takes it back', async () => 
 })
 
 it('rewrites only the category line, and leaves the selection alone', async () => {
-  const text = '---\ncategory: urgent\ndue: 2026-12-04\n---\n- [ ] a\n'
+  const text = '---\ncategory: deadline\ndue: 2026-12-04\n---\n- [ ] a\n'
   await open({ ...doc, path: 'Tasks/b.md', text })
   expect(chosen()).toBe('deadline')
   await click(categories()[0])
-  expect(await saved()).toBe(text.replace('urgent', 'event'))
+  expect(await saved()).toBe(text.replace('deadline', 'event'))
   expect(cm().state.selection.main.head).toBe(0)
   expect(host.querySelector('.cm-props-chip')).not.toBeNull()
+})
+
+it.each([
+  ['category : deadline  # exam', 'category : event  # exam'],
+  ['category:"deadline"', 'category: event'],
+])('changes only the value in "%s"', async (before, after) => {
+  const text = `---\n${before}\n---\n- [ ] a\n`
+  await open({ ...doc, path: 'Tasks/c.md', text })
+  await click(categories()[0])
+  expect(await saved()).toBe(text.replace(before, after))
+})
+
+it.each([
+  ['category:', 'category: deadline'],
+  ['category: # later', 'category: deadline # later'],
+])('fills an empty "%s"', async (before, after) => {
+  const text = `---\n${before}\n---\n- [ ] a\n`
+  await open({ ...doc, path: 'Tasks/d.md', text })
+  await click(categories()[1])
+  expect(await saved()).toBe(text.replace(before, after))
+})
+
+it('follows a newer stored copy', async () => {
+  const task = { ...doc, path: 'Tasks/e.md', text: '---\ncategory: event\n---\n' }
+  await open(task)
+  await render({ ...task, text: '---\ncategory: deadline\n---\n', version: 'v2' })
+  expect(chosen()).toBe('deadline')
 })

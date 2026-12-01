@@ -447,11 +447,13 @@ it('keeps done tasks and completed deadlines in one Done group, newest first', a
   expect(fold()!.open).toBe(false)
   expect(titles(fold())).toEqual(['New', 'Report', 'Old', 'Undated'])
   expect([...fold()!.querySelectorAll('li')].map((li) => li.className)).toEqual([
-    'reminder is-deadline',
-    'reminder is-deadline',
-    'reminder is-event',
-    'reminder is-event',
+    'reminder',
+    'reminder',
+    'reminder',
+    'reminder',
   ])
+  // Finished: no red edge or ring, the chip still names it.
+  expect(fold()!.querySelectorAll('.chip.cat-deadline')).toHaveLength(2)
 })
 
 it('puts each calendar list in a box that scrolls', async () => {

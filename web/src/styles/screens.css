@@ -391,10 +391,14 @@ dialog.modal[data-closing]{animation:sheet-out 200ms var(--ease-out) forwards}
 .day-label{margin:6px 0 0;padding:0 14px;font-size:12px;font-weight:600;color:var(--text-faint)}
 .day-label.today{color:var(--text)}
 
-/* Long calendar lists scroll inside their own box, so the page stays short: at most 60% of the screen, and
-   never more than what is left between the status bar and the tab bar. Day headings stick to its top. */
-.scroll-list{max-height:min(60svh,calc(100svh - var(--safe-top) - var(--nav-bottom) - var(--nav-height) - 120px));overflow-y:auto}
+/* Long calendar lists scroll inside their own box, so the page stays short: at most 60% of the screen, and no
+   taller than what is left between the status bar, the tab bar and what stands above the box (--above). The side
+   and bottom room, taken back by the margin, keeps focus rings and card shadows from being clipped. Day headings
+   stick to its top. */
+.scroll-list{--above:120px;--screen:var(--screen-h,100svh);max-height:min(calc(var(--screen) * .6),max(200px,calc(var(--screen) - var(--safe-top) - var(--nav-bottom) - var(--nav-height) - var(--above))));overflow-y:auto;margin:0 -6px -6px;padding:0 6px 6px}
+/* Activity's box starts under the search band, the title and the week bar. */
+.week-days.scroll-list{--above:270px}
 .scroll-list>*{flex-shrink:0}
-/* Over the card's edge overlay (z-index 2). */
-.scroll-list .group-label,.scroll-list .day-label{position:sticky;top:0;z-index:3;margin:0;padding-top:4px;padding-bottom:4px;background:var(--ink)}
+/* Over the card's edge overlay (z-index 2). Translucent and blurred, so it sits on the backdrop, not in a band. */
+.scroll-list .group-label,.scroll-list .day-label{position:sticky;top:0;z-index:3;margin:0;padding-top:4px;padding-bottom:4px;border-radius:8px;background:color-mix(in srgb,var(--ink) 55%,transparent);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
 .calendar-days{display:flex;flex-direction:column;gap:8px}

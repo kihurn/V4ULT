@@ -92,7 +92,7 @@ export function EventRow({
 }) {
   const overdue = isOverdue(event)
   return (
-    <li className={`is-${event.category}`}>
+    <li className={event.completed ? undefined : `is-${event.category}`}>
       <button type="button" className="row" onClick={() => onShow(event.key)}>
         <span className="row-main">
           <span className={`row-title ${event.completed ? 'struck' : ''}`}>{event.title}</span>
@@ -121,7 +121,7 @@ export function DeadlineRow({
   onShow: (key: string) => void
 }) {
   return (
-    <li className={`reminder is-${event.category}`}>
+    <li className={event.completed ? 'reminder' : `reminder is-${event.category}`}>
       <button
         type="button"
         className={`tick ${event.completed ? 'on' : ''}`}
