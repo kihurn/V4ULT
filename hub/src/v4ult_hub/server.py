@@ -16,6 +16,7 @@ from v4ult_hub.config import HubSettings
 from v4ult_hub.core import HubCore
 from v4ult_hub.dashboard_api import create_dashboard_app
 from v4ult_hub.mcp_server import create_mcp_app
+from v4ult_hub.push import Push
 from v4ult_hub.retry import run_retry_loop
 from v4ult_hub.watcher import run_watcher
 
@@ -37,11 +38,13 @@ def _settings(argv: list[str] | None) -> HubSettings:
     return HubSettings(**{key: value for key, value in given.items() if value is not None})
 
 
-def _dashboard_server(settings: HubSettings, core: HubCore) -> uvicorn.Server | None:
+def _dashboard_server(
+    settings: HubSettings, core: HubCore, push: Push | None = None
+) -> uvicorn.Server | None:
     """The dashboard's listener, or None while no owner is set."""
     if not settings.dashboard_owner:
         return None
-    app = create_dashboard_app(core, settings.dashboard_owner, settings.dashboard_static)
+    app = create_dashboard_app(core, settings.dashboard_owner, settings.dashboard_static, push)
     config = uvicorn.Config(
         app,
         host=settings.dashboard_host,
@@ -71,7 +74,8 @@ def main(argv: list[str] | None = None) -> None:
             timeout_graceful_shutdown=_DRAIN_S,
         )
     )
-    dashboard = _dashboard_server(settings, core)
+    push = Push.from_settings(settings)  # one for the routes and the scheduler
+    dashboard = _dashboard_server(settings, core, push)
     stop, watching, failed = threading.Event(), threading.Event(), threading.Event()
 
     def essential(name: str, work: Callable[[], None]) -> threading.Thread:
@@ -104,6 +108,8 @@ def main(argv: list[str] | None = None) -> None:
     retry = threading.Thread(
         target=run_retry_loop, args=(core,), kwargs={"stop": stop}, name="retry"
     )
+    # Daemon, like the listeners: a send stuck on the network must not block the exit.
+    scheduler = threading.Thread(target=push.run, args=(stop,), name="push", daemon=True)
     core.watcher_alive = watcher.is_alive
     # uvicorn shuts down on SIGTERM, then raises it again: without this handler that
     # would kill the process before the threads are joined.
@@ -119,12 +125,14 @@ def main(argv: list[str] | None = None) -> None:
         core.indexer.sync()  # whatever changed between the first sync and the watcher
         for thread in listeners:
             thread.start()
+        if push.enabled:
+            scheduler.start()
         http.run()
     finally:
         stop.set()
         for server in others.values():
             server.should_exit = True
-        for thread in (*listeners, watcher):
+        for thread in (*listeners, watcher, scheduler):
             if thread.ident:
                 thread.join(_JOIN_S)
         if retry.ident:

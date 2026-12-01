@@ -8,11 +8,15 @@ from pathlib import Path
 import pytest
 import requests
 from cryptography.hazmat.primitives import serialization
+from fastapi.testclient import TestClient
 from py_vapid import Vapid
 from pywebpush import WebPushException
 
 from v4ult_hub import push as push_module
 from v4ult_hub.config import HubSettings
+from v4ult_hub.core import HubCore
+from v4ult_hub.dashboard_api import create_dashboard_app
+from v4ult_hub.embed import HashEmbedder
 from v4ult_hub.push import MAX_TRIES, Gone, Push, generate_keys, web_push_sender
 
 SCRIPT = Path(__file__).parents[1] / "scripts" / "gen_vapid_keys.py"
@@ -400,3 +404,86 @@ def test_disabled_without_a_working_pair(tmp_path, case, caplog):
     }[case]
     assert not Push.from_settings(settings(tmp_path, *given)).enabled
     assert private not in caplog.text
+
+
+# -- routes
+
+OWNER = "owner@example.com"
+BASE = "/app/v1/push"
+ROUTES = [("GET", "key"), ("POST", "subscribe"), ("DELETE", "subscribe"), ("POST", "test")]
+
+
+def dashboard(env, push, headers=None):
+    core = HubCore.build(settings(env.vault.parent), HashEmbedder())
+    app = create_dashboard_app(core, OWNER, None, push)
+    headers = {"Tailscale-User-Login": OWNER} if headers is None else headers
+    return TestClient(app, client=("127.0.0.1", 50000), headers=headers)
+
+
+@pytest.fixture
+def api(tmp_path):
+    env = Env(tmp_path)
+    return env, dashboard(env, env.push)
+
+
+def test_key_route(api):
+    _, client = api
+    res = client.get(f"{BASE}/key")
+    assert (res.status_code, res.json()) == (200, {"key": "public"})
+
+
+def test_subscribe_and_unsubscribe(api):
+    env, client = api
+    from_browser = sub() | {"expirationTime": None}
+    res = client.post(f"{BASE}/subscribe", json=from_browser)
+    assert (res.status_code, res.content) == (204, b"")
+    assert env.push.subscriptions() == [sub()]
+    for _ in range(2):  # unknown the second time: still fine
+        res = client.request("DELETE", f"{BASE}/subscribe", json=from_browser)
+        assert (res.status_code, res.content) == (204, b"")
+    assert env.push.subscriptions() == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        sub() | {"endpoint": "http://push.example.com/x"},
+        sub() | {"endpoint": "https://" + "x" * 3000},
+        sub() | {"keys": {"p256dh": "p"}},
+        sub() | {"keys": {"p256dh": "", "auth": "a"}},
+    ],
+)
+def test_bad_subscription_is_422(api, body):
+    env, client = api
+    assert client.post(f"{BASE}/subscribe", json=body).status_code == 422
+    assert env.push.subscriptions() == []
+
+
+def test_test_route(api):
+    env, client = api
+    none = {"sent": 0, "removed": 0, "failed": 0}
+    assert client.post(f"{BASE}/test").json() == none
+    for name in ("phone", "old", "down"):
+        client.post(f"{BASE}/subscribe", json=sub(name))
+    env.errors = {"old": Gone(), "down": RuntimeError()}
+    res = client.post(f"{BASE}/test")
+    assert res.json() == {"sent": 1, "removed": 1, "failed": 1}
+    assert env.sent == [
+        ("phone", {"title": "Test notification", "path": "", "remind": "", "due": ""})
+    ]
+
+
+@pytest.mark.parametrize("method, route", ROUTES)
+def test_503_without_keys(tmp_path, method, route):
+    client = dashboard(Env(tmp_path), None)  # built from settings that have no keys
+    res = client.request(method, f"{BASE}/{route}", json=sub())
+    assert (res.status_code, res.json()) == (503, {"detail": "push is not configured"})
+    assert client.get("/app/v1/health").status_code == 200
+
+
+@pytest.mark.parametrize("method, route", ROUTES)
+def test_routes_need_the_owner(tmp_path, method, route):
+    env = Env(tmp_path)
+    client = dashboard(env, env.push, headers={})
+    assert client.request(method, f"{BASE}/{route}", json=sub()).status_code == 403

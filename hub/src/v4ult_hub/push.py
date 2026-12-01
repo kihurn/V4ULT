@@ -11,14 +11,18 @@ import time
 from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Annotated
 
 from cryptography.hazmat.primitives import serialization
+from fastapi import APIRouter, Depends, HTTPException
 from py_vapid import Vapid
+from pydantic import BaseModel, StringConstraints
 from pywebpush import WebPushException, webpush
 
 from v4ult_hub import vaultio
 from v4ult_hub.config import HubSettings
 from v4ult_hub.indexer import is_ignored
+from v4ult_hub.vault_api import GuardedRoute
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +40,26 @@ Sender = Callable[[dict, str], None]
 
 class Gone(Exception):
     """The push service no longer knows the subscription."""
+
+
+_Key = Annotated[str, StringConstraints(min_length=1, max_length=256)]
+
+
+class _Keys(BaseModel):
+    p256dh: _Key
+    auth: _Key
+
+
+class _Subscription(BaseModel):
+    """``PushSubscription.toJSON()``; what else it carries is ignored."""
+
+    # The hub posts to this address.
+    endpoint: Annotated[str, StringConstraints(pattern=r"^https://", max_length=2048)]
+    keys: _Keys
+
+
+class _Endpoint(BaseModel):
+    endpoint: str
 
 
 def _b64(data: bytes) -> str:
@@ -253,3 +277,31 @@ class Push:
             except Exception:
                 log.exception("could not check the reminders")
             stop.wait(_EVERY_S)
+
+
+def router(push: Push) -> APIRouter:
+    def configured() -> None:
+        if not push.enabled:
+            raise HTTPException(503, "push is not configured")
+
+    api = APIRouter(
+        prefix="/app/v1/push", route_class=GuardedRoute, dependencies=[Depends(configured)]
+    )
+
+    @api.get("/key")
+    def key() -> dict[str, str]:
+        return {"key": push.public_key}
+
+    @api.post("/subscribe", status_code=204)
+    def subscribe(body: _Subscription) -> None:
+        push.subscribe(body.model_dump())
+
+    @api.delete("/subscribe", status_code=204)
+    def unsubscribe(body: _Endpoint) -> None:
+        push.unsubscribe(body.endpoint)
+
+    @api.post("/test")
+    def test() -> dict[str, int]:
+        return push.deliver({"title": "Test notification", "path": "", "remind": "", "due": ""})
+
+    return api
