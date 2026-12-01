@@ -221,9 +221,9 @@ def test_dashboard_lists_and_changes(hub):
     (event,) = body["events"]
     assert body["error"] is None and body["synced_at"] and event["category"] == "deadline"
     url = f"/app/v1/calendar/{event['key']}"
-    changed = client.patch(url, json={"completed": True, "category": "urgent"})
+    changed = client.patch(url, json={"completed": True, "category": "event"})
     assert changed.status_code == 200
-    assert (changed.json()["completed"], changed.json()["category"]) == (True, "urgent")
+    assert (changed.json()["completed"], changed.json()["category"]) == (True, "event")
     assert client.get("/app/v1/calendar").json()["events"] == [changed.json()]
 
 

@@ -1,4 +1,4 @@
-"""iCloud Calendar, read only: the sync, what the user chose per event, the nags and the routes.
+"""iCloud Calendar, read only: the sync, what the user chose per event and its pushes.
 
 State is ``<data_dir>/calendar.sqlite``. The events come back with the next sync; the
 categories, switches and completions cannot be rebuilt. Log lines and the ``error`` the API
@@ -14,7 +14,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -25,6 +25,8 @@ import requests
 from caldav.lib.error import AuthorizationError
 
 from v4ult_hub.config import HubSettings
+from v4ult_hub.schedule import CATEGORIES, push_due
+from v4ult_hub.schedule import ZONE as _ZONE
 
 log = logging.getLogger(__name__)
 # Its own lines can quote the account's address, URLs and event data.
@@ -35,27 +37,16 @@ _URL = "https://caldav.icloud.com/"
 _HOST = re.compile(r"([a-z0-9-]+\.)*icloud\.com")
 _READS = ("GET", "OPTIONS", "PROPFIND", "REPORT")
 _TIMEOUT_S = 30
+_DAY = 24 * 3600.0
 _EVERY_S = 15 * 60.0
 # After a refused sign-in the wait doubles up to this: repeats can lock the Apple ID.
 _SLOWEST_S = 6 * 3600.0
 _AGAIN_S = 60.0  # a sync asked for sooner after the last try is ignored
 
-# Asia/Kuala_Lumpur has no daylight saving, and Windows has no zone database.
-_ZONE = timezone(timedelta(hours=8))
 _PAST = timedelta(days=30)
 _AHEAD = timedelta(days=90)
 _MOST = 3000  # occurrences of one calendar object in the window; past that it is nonsense
 
-_HOUR = 3600.0
-# A deadline's nags: a day before it is due, then every two hours from twelve hours before
-# until three days after it is overdue.
-_FIRST_NAG, _STEADY, _EVERY_NAG = -24 * _HOUR, -12 * _HOUR, 2 * _HOUR
-_LAST_NAG = 72 * _HOUR
-_QUIET_FROM, _QUIET_TO = 23, 8  # Kuala Lumpur hours without nags
-_EARLY = 30 * 60  # how long before an event its push goes
-
-CATEGORIES = ("holiday", "event", "deadline", "urgent")
-_NAGGING = ("deadline", "urgent")
 _DEADLINE = re.compile(
     r"\b(due|deadline|submit|submission|assignment|quiz|test|exam|midterm|final|project|report)\b",
     re.IGNORECASE,
@@ -142,10 +133,10 @@ class Occurrence:
 def category_of(title: str, calendar: str) -> str:
     """The first rule that matches."""
     if "holiday" in calendar.casefold():
-        return "holiday"
+        return "event"  # whatever its title says
     text = title.strip()
     if "urgent" in text.casefold() or text.startswith("!") or text.endswith("!"):
-        return "urgent"
+        return "deadline"
     return "deadline" if _DEADLINE.search(text) else "event"
 
 
@@ -230,6 +221,12 @@ CREATE TABLE IF NOT EXISTS completed(key TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 """
 
+# Choices stored when there were four categories. Changes nothing once done.
+_MIGRATION = """
+UPDATE overrides SET category = CASE category WHEN 'urgent' THEN 'deadline' ELSE 'event' END
+WHERE category IN ('urgent', 'holiday')
+"""
+
 _SELECT = """
 SELECT e.key, e.uid, e.title, e.start, e."end", e.all_day, e.location, e.calendar,
        e.starts, e.ends, o.category, o.notify, c.key IS NOT NULL AS completed
@@ -244,72 +241,14 @@ _SHOWN = ("key", "uid", "title", "start", "end", "all_day", "location", "calenda
 def _event(row: sqlite3.Row) -> dict:
     """A stored row as the API shows it, with the rules and the user's choices applied."""
     category = row["category"] or category_of(row["title"], row["calendar"])
-    nagging = category in _NAGGING
-    notify = nagging if row["notify"] is None else bool(row["notify"])
+    notify = True if row["notify"] is None else bool(row["notify"])
     return {name: row[name] for name in _SHOWN} | {
         "all_day": bool(row["all_day"]),
         "category": category,
         "notify": notify,
-        "nag": nagging and notify,
+        "nag": category == "deadline" and notify,
         "completed": bool(row["completed"]),
     }
-
-
-def _quiet(at: datetime) -> bool:
-    return at.hour >= _QUIET_FROM or at.hour < _QUIET_TO
-
-
-def _after_quiet(stamp: float) -> float:
-    """``stamp``, or the 08:00 that ends the quiet hours it falls in."""
-    at = datetime.fromtimestamp(stamp, _ZONE)
-    if not _quiet(at):
-        return stamp
-    morning = at.replace(hour=_QUIET_TO, minute=0, second=0, microsecond=0)
-    if at.hour >= _QUIET_FROM:
-        morning += timedelta(days=1)
-    return morning.timestamp()
-
-
-def _nag(due: float, overdue: float, now: float) -> float | None:
-    """When the latest nag due by now was to go. Earlier ones are never made up for."""
-    if _quiet(datetime.fromtimestamp(now, _ZONE)):
-        return None
-    last = overdue + _LAST_NAG
-    slots = [due + _FIRST_NAG]
-    slot = due + _STEADY
-    while slot <= last:
-        slots.append(slot)
-        slot += _EVERY_NAG
-    times = (_after_quiet(slot) for slot in slots)
-    return max((at for at in times if at <= min(now, last)), default=None)
-
-
-def _overdue_from(row: sqlite3.Row) -> float:
-    """An all-day item is overdue when its last day ends, a timed one when it starts."""
-    return row["ends"] if row["all_day"] else row["starts"]
-
-
-def _reminder(
-    row: sqlite3.Row, event: dict, now: float, known_since: float
-) -> tuple[float, str] | None:
-    """``(time, title)`` of the push this event has due, if any."""
-    if event["nag"]:
-        overdue = _overdue_from(row)
-        if overdue < known_since:  # over before the first sync: not news
-            return None
-        # An all-day item's nags count from the start of its last day.
-        at = _nag(overdue - 24 * _HOUR if event["all_day"] else overdue, overdue, now)
-        if at is None:
-            return None
-        return at, f"Overdue: {event['title']}" if at > overdue else event["title"]
-    if event["all_day"] or event["category"] == "holiday":
-        day = date.fromisoformat(event["start"][:10])
-        at = (_instant(day) + timedelta(hours=_QUIET_TO)).timestamp()
-    elif now > row["starts"]:
-        return None  # it has begun
-    else:
-        at = row["starts"] - _EARLY
-    return (at, event["title"]) if at <= now else None
 
 
 class ICloudCalendar:
@@ -333,6 +272,8 @@ class ICloudCalendar:
         self._db = sqlite3.connect(db_path, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
         self._db.executescript(_SCHEMA)
+        with self._db:
+            self._db.execute(_MIGRATION)
 
     @classmethod
     def from_settings(
@@ -535,7 +476,7 @@ class ICloudCalendar:
                     self._db.execute("DELETE FROM completed WHERE key = ?", (key,))
             return _event(self._rows(_SELECT + " WHERE e.key = ?", (key,))[0])
 
-    # -- nags
+    # -- pushes
 
     def due(self, now: float) -> Iterator[tuple[float, str, dict]]:
         """``(time, name, payload)`` of the pushes due, for ``Push.sources``.
@@ -544,8 +485,8 @@ class ICloudCalendar:
         """
         if not self.enabled:
             return
-        # Nothing further out has anything due yet, and nothing older is still nagged.
-        span = (now - 5 * 24 * _HOUR, now + 2 * 24 * _HOUR)
+        # A deadline is pushed from 7 days before it to 3 days after.
+        span = (now - 5 * _DAY, now + 9 * _DAY)
         first = self._rows("SELECT value FROM meta WHERE key = 'first_synced_at'")
         if not first:
             return  # never synced: there is nothing stored
@@ -554,11 +495,14 @@ class ICloudCalendar:
             event = _event(row)
             if not event["notify"] or event["completed"]:
                 continue
-            found = _reminder(row, event, now, known_since)
+            all_day = event["all_day"]
+            read = date.fromisoformat if all_day else datetime.fromisoformat
+            start, end = read(event["start"]), read(event["end"])
+            found = push_due(event["category"], start, end, now, known_since)
             if found is None:
                 continue
-            at, title = found
-            all_day = event["all_day"]
+            at, overdue = found
+            title = f"Overdue: {event['title']}" if overdue else event["title"]
             payload = {
                 "title": title,
                 "path": "",  # no note to open
