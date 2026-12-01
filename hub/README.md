@@ -141,8 +141,9 @@ rm ~/.local/share/v4ult-hub/index.sqlite*
 sudo systemctl start v4ult-hub
 ```
 
-Do not delete the rest of that directory. Session transcripts (`transcripts/`) and writes still
-waiting to be applied (`deferred.jsonl`, `lexicon_pending.jsonl`) cannot be rebuilt.
+Do not delete the rest of that directory. Session transcripts (`transcripts/`), writes still
+waiting to be applied (`deferred.jsonl`, `lexicon_pending.jsonl`) and push state (`push/`:
+subscribed devices and sent reminders) cannot be rebuilt.
 
 ## Links
 
@@ -268,6 +269,35 @@ tailscale serve --bg --https=443 http://127.0.0.1:8767
 Install on the iPhone: open `https://kihurn-hp.tailec5cbe.ts.net` in Safari with Tailscale on,
 then Share, Add to Home Screen. After an update, rebuild `web/` and reload the app: the service
 worker picks up the new files, and no hub restart is needed unless `hub/` changed.
+
+## Push reminders
+
+An open note in `Tasks/` (`status` not `done`) with `remind: YYYY-MM-DDTHH:MM`
+(Asia/Kuala_Lumpur) sends a Web Push notification to every subscribed dashboard at that time.
+
+- Checked once a minute. Each time is sent once; changing `remind` makes a new reminder.
+  Renaming a note within six hours of its reminder sends it again.
+- After downtime, reminders up to 6 hours old still go out. Older ones are dropped.
+- A failed send is retried each minute, 30 times at most. A subscription the push service
+  reports as gone (404/410) is removed.
+- The laptop needs internet access: pushes go to the phone's push service (Apple's for an
+  iPhone). Nothing new listens for connections.
+
+Enable (once, on the laptop, as `kihurn`, after updating). This appends a new key pair to the
+env file without showing it, and does nothing if one is there:
+
+```sh
+cd ~/v4ult/hub
+f=/etc/v4ult-hub.env; grep -q '^V4ULT_HUB_VAPID_' "$f" || { echo; .venv/bin/python scripts/gen_vapid_keys.py; } >> "$f"
+sudo systemctl restart v4ult-hub
+```
+
+Then subscribe from the installed app on the phone and send a test notification. Without a
+working pair the push routes answer 503 and the rest of the hub runs as before; the reason is
+in `journalctl -u v4ult-hub`. A new pair ends every subscription, so subscribe again.
+
+Push services ask for a contact address, by default `mailto:hub@example.com`. If sends fail
+with 403 in the log, set `V4ULT_HUB_VAPID_SUBJECT=mailto:<your address>` and restart.
 
 ## Known contract gap
 
