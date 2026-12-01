@@ -164,6 +164,26 @@ export function Reminders({
         ) : null,
       )}
       {!SECTIONS.some(([key]) => groups[key].length) && !due.open.length && <p className="empty">Nothing to do. Add one above.</p>}
+      {upcoming.length > 0 && (
+        <section className="group" aria-label="Calendar">
+          <h2 className="group-label">
+            Calendar
+            <span className="count">{upcoming.reduce((n, [, list]) => n + list.length, 0)}</span>
+          </h2>
+          {upcoming.map(([day, list]) => (
+            <div key={day} className="day">
+              <h3 className={`day-label ${day === today ? 'today' : ''}`}>
+                {day === today ? `Today · ${dayName(day)}` : dayName(day)}
+              </h3>
+              <ul className="rows glass card" data-live={live}>
+                {list.map((event) => (
+                  <EventRow key={event.key} event={event} today={today} day={day} onShow={show} />
+                ))}
+              </ul>
+            </div>
+          ))}
+        </section>
+      )}
       {groups.done.length > 0 && (
         <details className="group">
           <summary className="group-label">
@@ -195,26 +215,6 @@ export function Reminders({
             ))}
           </ul>
         </details>
-      )}
-      {upcoming.length > 0 && (
-        <section className="group" aria-label="Calendar">
-          <h2 className="group-label">
-            Calendar
-            <span className="count">{upcoming.reduce((n, [, list]) => n + list.length, 0)}</span>
-          </h2>
-          {upcoming.map(([day, list]) => (
-            <div key={day} className="day">
-              <h3 className={`day-label ${day === today ? 'today' : ''}`}>
-                {day === today ? `Today · ${dayName(day)}` : dayName(day)}
-              </h3>
-              <ul className="rows glass card" data-live={live}>
-                {list.map((event) => (
-                  <EventRow key={event.key} event={event} today={today} day={day} onShow={show} />
-                ))}
-              </ul>
-            </div>
-          ))}
-        </section>
       )}
       {sheet}
     </div>
