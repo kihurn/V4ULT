@@ -282,13 +282,15 @@ An open note in `Tasks/` (`status` not `done`) with `remind: YYYY-MM-DDTHH:MM`
   reports as gone (404/410) is removed.
 - The laptop needs internet access: pushes go to the phone's push service (Apple's for an
   iPhone). Nothing new listens for connections.
+- Only subscriptions on the push services of Apple, Google, Mozilla and Windows are accepted,
+  and redirects are not followed.
 
 Enable (once, on the laptop, as `kihurn`, after updating). This appends a new key pair to the
 env file without showing it, and does nothing if one is there:
 
 ```sh
 cd ~/v4ult/hub
-f=/etc/v4ult-hub.env; grep -q '^V4ULT_HUB_VAPID_PRIVATE_KEY=' "$f" || { echo; .venv/bin/python scripts/gen_vapid_keys.py; } >> "$f"
+f=/etc/v4ult-hub.env; sudo grep -q '^V4ULT_HUB_VAPID_PRIVATE_KEY=' "$f" || { echo; .venv/bin/python scripts/gen_vapid_keys.py; } | sudo tee -a "$f" >/dev/null
 ```
 
 Push services ask for a contact address. Put yours in the same file (without this line the hub

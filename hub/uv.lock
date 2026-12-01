@@ -1183,13 +1183,16 @@ name = "v4ult-hub"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "cryptography" },
     { name = "fastapi" },
     { name = "fastembed" },
     { name = "mcp" },
+    { name = "py-vapid" },
     { name = "pydantic-settings" },
     { name = "python-frontmatter" },
     { name = "pywebpush" },
     { name = "pyyaml" },
+    { name = "requests" },
     { name = "sqlite-vec" },
     { name = "uvicorn" },
     { name = "va-contracts" },
@@ -1205,13 +1208,16 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cryptography" },
     { name = "fastapi" },
     { name = "fastembed" },
     { name = "mcp", specifier = ">=2,<3" },
+    { name = "py-vapid", specifier = ">=1.9,<2" },
     { name = "pydantic-settings" },
     { name = "python-frontmatter" },
-    { name = "pywebpush" },
+    { name = "pywebpush", specifier = ">=2.5,<3" },
     { name = "pyyaml" },
+    { name = "requests" },
     { name = "sqlite-vec" },
     { name = "uvicorn" },
     { name = "va-contracts", git = "https://github.com/kihurn/Kira?subdirectory=contracts&rev=f4aa1450d043baabc9a6c53f0879dd6af97e6857" },

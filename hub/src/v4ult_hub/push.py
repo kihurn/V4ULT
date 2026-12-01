@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import tempfile
 import threading
 import time
@@ -12,11 +13,13 @@ from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import urlparse
 
+import requests
 from cryptography.hazmat.primitives import serialization
 from fastapi import APIRouter, Depends, HTTPException
 from py_vapid import Vapid
-from pydantic import BaseModel, StringConstraints
+from pydantic import AfterValidator, BaseModel, StringConstraints
 from pywebpush import WebPushException, webpush
 
 from v4ult_hub import vaultio
@@ -42,6 +45,33 @@ class Gone(Exception):
     """The push service no longer knows the subscription."""
 
 
+_PUSH_HOSTS = {"web.push.apple.com", "fcm.googleapis.com", "updates.push.services.mozilla.com"}
+_PUSH_DOMAINS = (".push.services.mozilla.com", ".notify.windows.com")
+
+
+class _NoRedirects(requests.Session):
+    """A redirect would take the hub's POST to a host the allowlist never saw."""
+
+    def post(self, url: str, **given):
+        return super().post(url, allow_redirects=False, **given)
+
+
+def _push_service(endpoint: str) -> str:
+    """``endpoint`` if the hub may post to it: https, on a browser's push service."""
+    url = urlparse(endpoint)  # ``ValueError``, so a 422, if it cannot be parsed
+    host = url.hostname or ""
+    if not (
+        url.scheme == "https"
+        # Nothing but the name (and the https port): the HTTP library reads a backslash
+        # or a user name differently, and could connect somewhere else.
+        and url.netloc.lower() in (host, f"{host}:443")
+        and re.fullmatch(r"[a-z0-9.-]+", host)
+        and (host in _PUSH_HOSTS or host.endswith(_PUSH_DOMAINS))
+    ):
+        raise ValueError("not a push service")
+    return endpoint
+
+
 _Key = Annotated[str, StringConstraints(min_length=1, max_length=256)]
 
 
@@ -54,7 +84,7 @@ class _Subscription(BaseModel):
     """``PushSubscription.toJSON()``; what else it carries is ignored."""
 
     # The hub posts to this address.
-    endpoint: Annotated[str, StringConstraints(pattern=r"^https://", max_length=2048)]
+    endpoint: Annotated[str, StringConstraints(max_length=2048), AfterValidator(_push_service)]
     keys: _Keys
 
 
@@ -86,15 +116,17 @@ def generate_keys() -> tuple[str, str]:
 def web_push_sender(vapid: Vapid, subject: str) -> Sender:
     def send(subscription: dict, data: str) -> None:
         try:
-            webpush(
-                subscription,
-                data,
-                vapid_private_key=vapid,
-                vapid_claims={"sub": subject},  # new each time: the library writes into it
-                ttl=_LATE_S,  # the default, 0, drops it if the phone is unreachable right now
-                timeout=_TIMEOUT_S,
-                headers={"Urgency": "high"},
-            )
+            with _NoRedirects() as session:
+                webpush(
+                    subscription,
+                    data,
+                    vapid_private_key=vapid,
+                    vapid_claims={"sub": subject},  # new each time: the library writes into it
+                    ttl=_LATE_S,  # the default, 0, drops it if the phone is unreachable now
+                    timeout=_TIMEOUT_S,
+                    headers={"Urgency": "high"},
+                    requests_session=session,
+                )
         except WebPushException as error:
             if error.status_code in (404, 410):
                 raise Gone from None

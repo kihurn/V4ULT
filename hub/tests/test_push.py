@@ -62,7 +62,7 @@ HOUR = 3600.0
 
 
 def sub(name="phone"):
-    return {"endpoint": f"https://push.example.com/{name}", "keys": {"p256dh": "p", "auth": "a"}}
+    return {"endpoint": f"https://web.push.apple.com/{name}", "keys": {"p256dh": "p", "auth": "a"}}
 
 
 class Env:
@@ -292,11 +292,11 @@ def test_subscribing_again_replaces(env):
 
 
 def test_failures_are_logged_without_the_endpoint_or_the_error_text(env, caplog):
-    env.errors["phone"] = RuntimeError("https://push.example.com/phone secret")
+    env.errors["phone"] = RuntimeError("https://web.push.apple.com/phone secret")
     env.task()
     env.tick()
     assert "RuntimeError" in caplog.text
-    assert "push.example.com" not in caplog.text and "secret" not in caplog.text
+    assert "web.push.apple.com" not in caplog.text and "secret" not in caplog.text
 
 
 def test_run_survives_a_failing_tick_and_stops(env, monkeypatch):
@@ -365,16 +365,17 @@ def test_real_library_builds_a_request(monkeypatch):
         posted.append((url, given))
         return Response(201)
 
-    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests.Session, "post", lambda self, url, **given: post(url, **given))
     browser = Vapid()
     browser.generate_keys()
     keys = {"p256dh": public_of_key(browser), "auth": base64.urlsafe_b64encode(bytes(16)).decode()}
     public, private = generate_keys()
     send = web_push_sender(Vapid.from_string(private), "mailto:hub@example.com")
-    send({"endpoint": "https://push.example.com/x", "keys": keys}, "hello")
+    send({"endpoint": "https://push.invalid/x", "keys": keys}, "hello")
     url, given = posted[0]
     headers = {name.lower(): value for name, value in given["headers"].items()}
-    assert url == "https://push.example.com/x" and headers["ttl"] == "21600"
+    assert url == "https://push.invalid/x" and headers["ttl"] == "21600"
+    assert given["allow_redirects"] is False
     assert public in headers["authorization"]
 
 
@@ -451,7 +452,7 @@ def test_subscribe_and_unsubscribe(api):
     "body",
     [
         {},
-        sub() | {"endpoint": "http://push.example.com/x"},
+        sub() | {"endpoint": "http://web.push.apple.com/x"},
         sub() | {"endpoint": "https://" + "x" * 3000},
         sub() | {"keys": {"p256dh": "p"}},
         sub() | {"keys": {"p256dh": "", "auth": "a"}},
@@ -459,6 +460,51 @@ def test_subscribe_and_unsubscribe(api):
 )
 def test_bad_subscription_is_422(api, body):
     env, client = api
+    assert client.post(f"{BASE}/subscribe", json=body).status_code == 422
+    assert env.push.subscriptions() == []
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "web.push.apple.com",
+        "WEB.PUSH.APPLE.COM",
+        "web.push.apple.com:443",
+        "fcm.googleapis.com",
+        "updates.push.services.mozilla.com",
+        "eu.push.services.mozilla.com",
+        "wns2-am3p.notify.windows.com",
+    ],
+)
+def test_push_service_hosts_are_accepted(api, host):
+    _, client = api
+    body = sub() | {"endpoint": f"https://{host}/x"}
+    assert client.post(f"{BASE}/subscribe", json=body).status_code == 204
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "https://example.com/x",
+        "https://127.0.0.1/x",
+        "https://localhost:8765/x",
+        "https://web.push.apple.com.evil.example/x",
+        "https://evilpush.services.mozilla.com/x",
+        "https://notify.windows.com/x",
+        "https://evil.example/web.push.apple.com",
+        "https://web.push.apple.com@evil.example/x",
+        "https://evil.example@web.push.apple.com/x",
+        # urlparse and the HTTP library disagree about where this host ends.
+        "https://evil.example\\@web.push.apple.com/x",
+        "https://evil.example\\.notify.windows.com/x",
+        "https://evil.example%2f.notify.windows.com/x",
+        "https://web.push.apple.com:8765/x",
+        "https://[web.push.apple.com/x",
+    ],
+)
+def test_other_hosts_are_422(api, endpoint):
+    env, client = api
+    body = sub() | {"endpoint": endpoint}
     assert client.post(f"{BASE}/subscribe", json=body).status_code == 422
     assert env.push.subscriptions() == []
 
