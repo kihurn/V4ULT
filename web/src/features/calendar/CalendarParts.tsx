@@ -49,14 +49,16 @@ function dueLabel(event: CalendarEvent, today: string): string {
   return whenLabel(first, event.all_day ? '' : `${first}T${clock(start)}`, today).text
 }
 
-/** One of today's events, or an open deadline that is past. */
+/** An event on `day` (today unless said), or an open deadline that is past. */
 export function EventRow({
   event,
   today,
+  day = today,
   onShow,
 }: {
   event: CalendarEvent
   today: string
+  day?: string
   onShow: (key: string) => void
 }) {
   const overdue = isOverdue(event)
@@ -67,7 +69,7 @@ export function EventRow({
           <span className={`row-title ${event.completed ? 'struck' : ''}`}>{event.title}</span>
           <span className="row-meta">
             <span className={overdue ? 'when-overdue' : ''}>
-              {overdue ? `Overdue · ${dueLabel(event, today)}` : timeOn(event, today)}
+              {overdue ? `Overdue · ${dueLabel(event, today)}` : timeOn(event, day)}
             </span>
             <CategoryChip category={event.category} />
           </span>

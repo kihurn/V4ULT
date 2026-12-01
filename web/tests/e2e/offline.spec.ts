@@ -30,7 +30,7 @@ test('opens offline from the cache and sends a note made offline', async ({ page
   await page.reload()
   await openNotes(page)
   await expect(notes).toContainText('Seeded')
-  await nav(page, 'Today').click()
+  await nav(page, 'Activity').click()
   await expect(page.getByRole('status')).toContainText('offline')
 
   await nav(page, 'Notes').click() // the folder stays picked
@@ -39,7 +39,7 @@ test('opens offline from the cache and sends a note made offline', async ({ page
   await page.keyboard.type('Made offline')
   await page.getByRole('button', { name: 'Back' }).click()
   await expect(notes).toContainText('Made offline')
-  await nav(page, 'Today').click()
+  await nav(page, 'Activity').click()
   await expect(page.getByRole('status')).toContainText('1 waiting')
 
   await context.setOffline(false)

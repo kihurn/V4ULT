@@ -7,7 +7,7 @@ import { finalizeNote, folderOf, isAssistant, useDocs } from "./features/notes/n
 import { Reminders } from "./features/reminders/RemindersView";
 import { stem, type Reminder } from "./features/reminders/reminders";
 import { SearchBox, SearchResults } from "./features/search/SearchBox";
-import { Today } from "./features/today/Today";
+import { Activity } from "./features/activity/Activity";
 import { Dialog } from "./components/Dialog";
 import { Navigation, type Tab } from "./components/Navigation";
 import { PixelBackground } from "./components/PixelBackground";
@@ -119,7 +119,7 @@ export default function App() {
           {query.trim() ? (
             <SearchResults query={query} docs={docs} onOpen={openNote} />
           ) : tab === "today" ? (
-            <Today docs={docs} sync={sync} calendar={calendar} onTick={tick} onOpen={openNote} />
+            <Activity docs={docs} sync={sync} calendar={calendar} onTick={tick} onOpen={openNote} />
           ) : tab === "notes" ? (
             <Notes
               docs={docs}

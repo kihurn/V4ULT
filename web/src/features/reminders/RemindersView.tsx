@@ -1,8 +1,8 @@
 import { Check, ChevronRight, Plus } from 'lucide-react'
 import { useMemo, useState, type FormEvent } from 'react'
 import { DotText } from '../../components/DotText'
-import { deadlines, isOverdue } from '../calendar/calendar'
-import { CalendarNotice, DeadlineRow } from '../calendar/CalendarParts'
+import { dayName, deadlines, isOverdue, upcomingByDay } from '../calendar/calendar'
+import { CalendarNotice, DeadlineRow, EventRow } from '../calendar/CalendarParts'
 import { useEventSheet } from '../calendar/EventSheet'
 import type { Calendar } from '../calendar/useCalendar'
 import { whenLabel } from '../../lib/when'
@@ -14,15 +14,19 @@ import { useLive } from '../../lib/presence'
 export function ReminderRow({
   item,
   today,
+  time,
   onTick,
   onOpen,
 }: {
   item: Reminder
   today: string
+  /** Under a day heading the date is said already: this replaces it. */
+  time?: string
   onTick: (item: Reminder) => void
   onOpen: (path: string) => void
 }) {
-  const when = whenLabel(item.due, item.remind, today)
+  const label = whenLabel(item.due, item.remind, today)
+  const when = time === undefined ? label : { text: time, overdue: label.overdue }
   return (
     <li className="reminder">
       <button
@@ -78,6 +82,7 @@ export function Reminders({
   const [time, setTime] = useState('')
   const [error, setError] = useState('')
   const due = deadlines(calendar.events)
+  const upcoming = upcomingByDay(calendar.events, today)
   const { show, sheet } = useEventSheet(calendar)
 
   async function add(event: FormEvent) {
@@ -190,6 +195,26 @@ export function Reminders({
             ))}
           </ul>
         </details>
+      )}
+      {upcoming.length > 0 && (
+        <section className="group" aria-label="Calendar">
+          <h2 className="group-label">
+            Calendar
+            <span className="count">{upcoming.reduce((n, [, list]) => n + list.length, 0)}</span>
+          </h2>
+          {upcoming.map(([day, list]) => (
+            <div key={day} className="day">
+              <h3 className={`day-label ${day === today ? 'today' : ''}`}>
+                {day === today ? `Today · ${dayName(day)}` : dayName(day)}
+              </h3>
+              <ul className="rows glass card" data-live={live}>
+                {list.map((event) => (
+                  <EventRow key={event.key} event={event} today={today} day={day} onShow={show} />
+                ))}
+              </ul>
+            </div>
+          ))}
+        </section>
       )}
       {sheet}
     </div>

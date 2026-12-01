@@ -1,0 +1,53 @@
+// The Activity tab's week: Monday to Sunday in the device's local days, as `YYYY-MM-DD` strings.
+import type { CalendarEvent } from '../../lib/api'
+import { clock, eventsOn, span } from '../calendar/calendar'
+import type { Groups, Reminder } from '../reminders/reminders'
+
+/** Date maths in UTC, where every day is 24 hours: only the written date goes in and comes out. */
+export function addDays(day: string, n: number): string {
+  const d = new Date(`${day}T00:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + n)
+  return d.toISOString().slice(0, 10)
+}
+
+export const mondayOf = (day: string) => addDays(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7))
+
+export const weekDays = (monday: string) => Array.from({ length: 7 }, (_, i) => addDays(monday, i))
+
+export function rangeLabel(monday: string): string {
+  const sunday = addDays(monday, 6)
+  const years = monday.slice(0, 4) !== sunday.slice(0, 4)
+  return new Intl.DateTimeFormat(undefined, {
+    day: 'numeric',
+    month: 'short',
+    timeZone: 'UTC',
+    ...(years && { year: 'numeric' }),
+  }).formatRange(new Date(`${monday}T00:00:00Z`), new Date(`${sunday}T00:00:00Z`))
+}
+
+/** Whether the whole week lies in what the hub syncs: 30 days back to 90 ahead. */
+export const inSyncedRange = (monday: string, today: string) =>
+  monday >= addDays(today, -30) && addDays(monday, 6) <= addDays(today, 90)
+
+/** +1 for a swipe to the next week, -1 for the previous, 0 for a tap or a scroll. */
+export const swipeStep = (dx: number, dy: number) =>
+  Math.abs(dx) < 60 || Math.abs(dx) < 2 * Math.abs(dy) ? 0 : dx < 0 ? 1 : -1
+
+export type DayItem = { time: string } & (
+  | { event: CalendarEvent; task?: undefined }
+  | { task: Reminder; event?: undefined }
+)
+
+/** A day's events and tasks (due or reminding that day) by time; all-day and untimed ones lead. */
+export function dayItems(events: CalendarEvent[], groups: Groups, day: string): DayItem[] {
+  const fromEvents: DayItem[] = eventsOn(events, day).map((event) => {
+    const { first, start } = span(event)
+    return { event, time: !event.all_day && first === day ? clock(start) : '' }
+  })
+  const fromTasks: DayItem[] = Object.values(groups)
+    .flat()
+    .filter((r) => r.due === day || r.remind.startsWith(day))
+    .map((task) => ({ task, time: task.remind.startsWith(day) ? task.remind.slice(11, 16) : '' }))
+  const title = (i: DayItem) => (i.event ?? i.task).title
+  return [...fromEvents, ...fromTasks].sort((a, b) => a.time.localeCompare(b.time) || title(a).localeCompare(title(b)))
+}

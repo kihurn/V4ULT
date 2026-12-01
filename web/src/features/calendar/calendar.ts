@@ -27,6 +27,17 @@ export function eventsOn(events: CalendarEvent[], day: string): CalendarEvent[] 
   return events.filter((e) => span(e).first <= day && day <= span(e).last).sort(byStart)
 }
 
+/** Events not yet over, under the day they start; one already running sits under today. */
+export function upcomingByDay(events: CalendarEvent[], today: string): [string, CalendarEvent[]][] {
+  const days = new Map<string, CalendarEvent[]>()
+  for (const event of events.filter((e) => span(e).last >= today).sort(byStart)) {
+    const { first } = span(event)
+    const day = first < today ? today : first
+    days.set(day, [...(days.get(day) ?? []), event])
+  }
+  return [...days]
+}
+
 export const needsDone = (event: CalendarEvent) => event.category === 'deadline' || event.category === 'urgent'
 
 /** A timed deadline is overdue once its start has passed; an all-day one once its last day has. */
@@ -53,7 +64,7 @@ export function timeOn(event: CalendarEvent, day: string): string {
   return clock(start)
 }
 
-const dayName = (day: string) =>
+export const dayName = (day: string) =>
   new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })
 
 /** The full date and time, for the event sheet. */
