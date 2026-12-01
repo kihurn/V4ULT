@@ -14,7 +14,7 @@ import {
 
 const RETRY_MS = 15_000
 
-/** One copy of the calendar for Today and Reminders. Changes need the hub: nothing is queued for later. */
+/** One copy of the calendar for Activity and Reminders. Changes need the hub: nothing is queued for later. */
 export function useCalendar() {
   const today = useToday()
   const [data, setData] = useState(savedCalendar)
@@ -115,6 +115,7 @@ export function useCalendar() {
     events: data?.events ?? [],
     loaded: data !== null,
     syncError: data?.error ?? '',
+    syncedAt: data?.synced_at ?? null,
     offline,
     loadError,
     saveError,

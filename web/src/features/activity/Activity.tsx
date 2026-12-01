@@ -1,0 +1,241 @@
+import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { useMemo, useRef, useState, type ReactNode, type TouchEvent } from 'react'
+import { DotText } from '../../components/DotText'
+import { dayName, deadlines, isOverdue } from '../calendar/calendar'
+import { CalendarNotice, EventRow } from '../calendar/CalendarParts'
+import { useEventSheet } from '../calendar/EventSheet'
+import type { Calendar } from '../calendar/useCalendar'
+import type { LocalDoc } from '../../sync/db'
+import type { SyncStatus } from '../../sync/useSync'
+import { blankDraft, displayTitle, isAssistant, preview } from '../notes/notes'
+import { ReminderRow } from '../reminders/RemindersView'
+import { groupReminders, localDay, stem, useToday, type Reminder } from '../reminders/reminders'
+import { plain } from '../search/searchLocal'
+import { useLive } from '../../lib/presence'
+import { addDays, coverage, dayItems, lapsed, mondayOf, rangeLabel, swipeStep, weekDays, type DayItem } from './week'
+
+type Props = {
+  docs: LocalDoc[]
+  sync: SyncStatus
+  calendar: Calendar
+  onTick: (item: Reminder) => void
+  onOpen: (path: string) => void
+}
+
+/** Its own `useLive`: rows already there when a week appears do not move, ones added later do. */
+function Rows({ children }: { children: ReactNode }) {
+  return (
+    <ul className="rows glass card" data-live={useLive()}>
+      {children}
+    </ul>
+  )
+}
+
+/** The sync state in a few words; the time alone when the last sync was today. */
+export function syncLine(sync: SyncStatus): string {
+  const base = [sync.state === 'pending' ? '' : sync.state, sync.pending ? `${sync.pending} waiting` : ''].filter(Boolean).join(' · ')
+  const at = sync.lastSynced
+  const last = at
+    ? `last synced ${
+        at.toDateString() === new Date().toDateString()
+          ? at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          : at.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+      }`
+    : 'not synced yet'
+  return `${base} · ${last}`
+}
+
+export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
+  const live = useLive()
+  const today = useToday()
+  const groups = useMemo(() => groupReminders(docs, today), [docs, today])
+  const { show, sheet } = useEventSheet(calendar)
+  // Counted from the current week, so midnight on Sunday moves "this week" along.
+  const [offset, setOffset] = useState(0)
+  const [dir, setDir] = useState<'next' | 'prev'>()
+  const monday = addDays(mondayOf(today), offset * 7)
+  const current = offset === 0
+  // From when the shown list was synced, which an offline copy may be well behind.
+  const { syncedAt } = calendar
+  const covered = coverage(monday, typeof syncedAt === 'string' ? localDay(new Date(syncedAt)) : today)
+  // A calendar that was never set up has not failed: its notice says so, and nothing will sync.
+  const unconnected = calendar.syncError === 'not configured'
+  const failed = (!unconnected && calendar.syncError) || calendar.loadError
+  const that = current ? 'this week' : 'that week'
+  function go(to: number) {
+    setDir(to > offset ? 'next' : 'prev')
+    setOffset(to)
+  }
+  const touch = useRef<{ x: number; y: number } | null>(null)
+  const swipeStart = (e: TouchEvent) => {
+    touch.current = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null
+  }
+  const swipeEnd = (e: TouchEvent) => {
+    const from = touch.current
+    touch.current = null
+    if (!from) return
+    const step = swipeStep(e.changedTouches[0].clientX - from.x, e.changedTouches[0].clientY - from.y)
+    if (step) go(offset + step)
+  }
+  // On the current week, what is past and still open stays on top, and only there.
+  const lateTasks = current ? [...groups.overdue, ...lapsed(groups, today)] : []
+  const lateEvents = current ? deadlines(calendar.events).open.filter((e) => isOverdue(e)) : []
+  const lateCount = lateTasks.length + lateEvents.length
+  const days = weekDays(monday)
+    .map((day) => ({
+      day,
+      items: dayItems(calendar.events, groups, day, today).filter((i) =>
+        i.event ? !lateEvents.some((late) => late.key === i.event.key) : !lateTasks.includes(i.task),
+      ),
+    }))
+    .filter((d) => d.items.length > 0)
+  const recent = useMemo(
+    () =>
+      docs
+        .filter((d) => !isAssistant(d.path) && !blankDraft(d))
+        .sort((a, b) => b.modified - a.modified)
+        .slice(0, 5),
+    [docs],
+  )
+  const dotState = sync.denied ? 'denied' : sync.state
+  const row = (item: DayItem, day: string) =>
+    item.event ? (
+      <EventRow key={item.event.key} event={item.event} today={today} day={day} onShow={show} />
+    ) : (
+      <ReminderRow
+        key={item.task.path}
+        item={item.task}
+        today={today}
+        time={item.time || (item.task.due === day ? 'Due' : 'Reminder')}
+        onTick={onTick}
+        onOpen={onOpen}
+      />
+    )
+  return (
+    <div className="screen">
+      <header className="screen-head">
+        <h1 className="screen-title">
+          <DotText text="Activity" />
+        </h1>
+        <p className="screen-sub">
+          <span className={`sync-dot ${dotState}`} aria-hidden="true" />
+          <span role="status">{sync.denied ? 'signed out' : syncLine(sync)}</span>
+        </p>
+      </header>
+      {(sync.denied || sync.tooLarge.length > 0) && (
+        <div className="glass card banner">
+          <div className="notice">
+            {sync.denied && <p>The hub refused this device. Sign in to Tailscale and reload.</p>}
+            {sync.tooLarge.length > 0 && <p>Too large to sync: {sync.tooLarge.map(stem).join(', ')}</p>}
+          </div>
+        </div>
+      )}
+      {sync.conflicts.length > 0 && (
+        <section className="group" aria-label="Conflicts">
+          <h2 className="group-label">Kept both copies</h2>
+          <div className="glass card banner">
+            <p className="notice">An edit clashed with a change made elsewhere. Open the copy to compare:</p>
+            <ul className="rows" data-live={live}>
+              {sync.conflicts.map((path) => (
+                <li key={path}>
+                  <button type="button" className="row" onClick={() => onOpen(path)}>
+                    <span className="row-main row-title">{stem(path)}</span>
+                    <ChevronRight size={18} className="row-end" aria-hidden="true" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      )}
+      <div className="week" onTouchStart={swipeStart} onTouchEnd={swipeEnd} onTouchCancel={() => (touch.current = null)}>
+        <div className="week-bar glass card">
+          <button type="button" className="week-step" aria-label="Previous week" onClick={() => go(offset - 1)}>
+            <ChevronLeft size={20} aria-hidden="true" />
+          </button>
+          <div className="week-range">
+            <h2 aria-live="polite">{rangeLabel(monday)}</h2>
+            {current ? (
+              <span>This week</span>
+            ) : (
+              <button type="button" onClick={() => go(0)}>
+                This week
+              </button>
+            )}
+          </div>
+          <button type="button" className="week-step" aria-label="Next week" onClick={() => go(offset + 1)}>
+            <ChevronRight size={20} aria-hidden="true" />
+          </button>
+        </div>
+        <CalendarNotice calendar={calendar} sheetOpen={sheet !== null} />
+        {calendar.loaded && covered !== 'all' && (
+          <p className="calendar-note">The calendar syncs 30 days back and 90 ahead. Events outside that are not shown.</p>
+        )}
+        {/* Keyed by week: each one slides in from the side it was asked for. */}
+        <div key={monday} className="week-days" data-dir={dir}>
+          {lateCount > 0 && (
+            <section className="group" aria-label="Overdue">
+              <h2 className="group-label danger">
+                Overdue
+                <span className="count">{lateCount}</span>
+              </h2>
+              <Rows>
+                {lateEvents.map((event) => (
+                  <EventRow key={event.key} event={event} today={today} onShow={show} />
+                ))}
+                {lateTasks.map((item) => (
+                  <ReminderRow key={item.path} item={item} today={today} onTick={onTick} onOpen={onOpen} />
+                ))}
+              </Rows>
+            </section>
+          )}
+          {days.map(({ day, items }) => (
+            <section key={day} className={`group ${day === today ? 'is-today' : ''}`} aria-label={dayName(day)}>
+              <h2 className="group-label">
+                {day === today ? `Today · ${dayName(day)}` : dayName(day)}
+                <span className="count">{items.length}</span>
+              </h2>
+              <Rows>{items.map((item) => row(item, day))}</Rows>
+            </section>
+          ))}
+          {/* "Nothing" would be wrong while the calendar fails, before it is in, or outside what it synced. */}
+          {!days.length && !lateCount && (
+            <>
+              {failed ? (
+                <p className="empty">No items to show for {that}. Events may be missing until the calendar syncs.</p>
+              ) : unconnected ? (
+                <p className="empty">No tasks {that}.</p>
+              ) : calendar.loaded && covered === 'all' ? (
+                <p className="empty">Nothing {that}.</p>
+              ) : calendar.loaded && covered === 'part' ? (
+                <p className="empty">Nothing in the synced part of {that}.</p>
+              ) : null}
+            </>
+          )}
+        </div>
+      </div>
+      <section className="group" aria-label="Recent notes">
+        <h2 className="group-label">Recent</h2>
+        {recent.length ? (
+          <ul className="rows glass card" data-live={live}>
+            {recent.map((doc) => (
+              <li key={doc.path}>
+                <button type="button" className="row" onClick={() => onOpen(doc.path)}>
+                  <span className="row-main">
+                    <span className="row-title">{displayTitle(doc)}</span>
+                    <span className="row-meta">
+                      <span className="preview">{plain(preview(doc))}</span>
+                    </span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="empty">No notes yet.</p>
+        )}
+      </section>
+      {sheet}
+    </div>
+  )
+}

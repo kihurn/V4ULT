@@ -2,13 +2,13 @@ import type { CSSProperties } from "react";
 import {
   Bell,
   Bot,
-  CalendarDays,
+  CalendarRange,
   NotebookPen,
   Sparkles,
 } from "lucide-react";
 
 const tabs = [
-  { id: "today", label: "Today", Icon: CalendarDays },
+  { id: "today", label: "Activity", Icon: CalendarRange },
   { id: "notes", label: "Notes", Icon: NotebookPen },
   { id: "reminders", label: "Reminders", Icon: Bell },
   { id: "assistant", label: "Assistant", Icon: Bot },

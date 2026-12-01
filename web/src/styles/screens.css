@@ -365,3 +365,22 @@ dialog.modal[data-closing]{animation:sheet-out 200ms var(--ease-out) forwards}
 .switch:before{content:'';position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:var(--text);transition:transform 180ms var(--ease-out),background-color 150ms ease}
 [aria-checked=true]>.switch{background:var(--accent)}
 [aria-checked=true]>.switch:before{transform:translateX(18px);background:var(--ink)}
+
+/* Activity: the week's bar and days. Reminders' calendar: its day headings. */
+.week{display:flex;flex-direction:column;gap:14px;touch-action:pan-y pinch-zoom}
+.week-bar{display:flex;align-items:center;gap:4px;padding:6px}
+.week-step{flex:0 0 44px;height:44px;border-radius:14px;background:none;display:inline-flex;align-items:center;justify-content:center;color:var(--text-unit);transition:transform 120ms var(--ease-out),background-color 120ms ease}
+.week-step:active{transform:scale(.94);background:#ffffff0f}
+.week-range{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:2px}
+.week-range h2{margin:0;font-size:16px;font-weight:600;font-variant-numeric:tabular-nums}
+.week-range span,.week-range button{font-size:13px;line-height:28px;color:var(--text-faint)}
+.week-range button{min-height:28px;padding:0 12px;border-radius:999px;background:#ffffff14;color:var(--text);font-weight:600;transition:transform 120ms var(--ease-out)}
+.week-range button:active{transform:scale(.96)}
+.week-days{display:flex;flex-direction:column;gap:22px}
+.week-days[data-dir=next]{animation:tab-next 200ms var(--ease-out)}
+.week-days[data-dir=prev]{animation:tab-prev 200ms var(--ease-out)}
+.group.is-today>.group-label{color:var(--text)}
+.group.is-today>.rows.glass:after{box-shadow:inset 0 0 0 1px #f2f1ee66}
+.day{display:flex;flex-direction:column;gap:6px}
+.day-label{margin:6px 0 0;padding:0 14px;font-size:12px;font-weight:600;color:var(--text-faint)}
+.day-label.today{color:var(--text)}

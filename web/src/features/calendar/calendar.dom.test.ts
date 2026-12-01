@@ -5,7 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { CalendarEvent } from '../../lib/api'
 import type { Store } from '../../sync/db'
 import { Reminders } from '../reminders/RemindersView'
-import { Today } from '../today/Today'
+import { Activity } from '../activity/Activity'
+import { dayName } from './calendar'
 import { useCalendar } from './useCalendar'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -29,6 +30,7 @@ const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body)
 
 // A hub in miniature: it keeps what it is told.
 let events: CalendarEvent[]
+let syncedAt: string
 let hubError: string | null
 let calls: { url: string; method: string; body: unknown }[]
 let route: ((method: string) => Response | undefined) | undefined
@@ -43,6 +45,7 @@ beforeEach(() => {
     this.open = true
   }
   localStorage.clear()
+  docs = []
   events = [
     event('Lecture', '2026-12-01T14:00:00', { location: 'Hall 2' }),
     event('Essay', '2026-12-01T23:59:00', { category: 'deadline', notify: true, nag: true }),
@@ -51,6 +54,7 @@ beforeEach(() => {
     event('Seminar', '2026-12-08T10:00:00', { uid: 'Lecture', title: 'Seminar' }),
   ]
   hubError = null
+  syncedAt = '2026-12-01T11:45:00+08:00'
   calls = []
   route = undefined
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
@@ -59,7 +63,7 @@ beforeEach(() => {
     calls.push({ url, method, body })
     const forced = route?.(method)
     if (forced) return forced
-    if (method === 'GET') return reply({ synced_at: '2026-12-01T11:45:00+08:00', error: hubError, events })
+    if (method === 'GET') return reply({ synced_at: syncedAt, error: hubError, events })
     const key = decodeURIComponent(url.slice('/app/v1/calendar/'.length))
     const target = events.find((e) => e.key === key)!
     const { completed, ...shared } = body as Partial<CalendarEvent>
@@ -81,10 +85,11 @@ afterEach(() => {
 
 const sync = { state: 'synced', pending: 0, conflicts: [], tooLarge: [], denied: false, lastSynced: null } as never
 const none = () => {}
-function Screen({ view }: { view: 'today' | 'reminders' }) {
+let docs: { path: string; text: string }[] = []
+function Screen({ view }: { view: 'activity' | 'reminders' }) {
   const calendar = useCalendar()
-  return view === 'today'
-    ? createElement(Today, { docs: [], sync, calendar, onTick: none, onOpen: none })
+  return view === 'activity'
+    ? createElement(Activity, { docs: docs as never, sync, calendar, onTick: none, onOpen: none })
     : createElement(Reminders, {
         docs: [],
         store: {} as Store,
@@ -95,7 +100,7 @@ function Screen({ view }: { view: 'today' | 'reminders' }) {
       })
 }
 
-const mount = (view: 'today' | 'reminders') => act(async () => root.render(createElement(Screen, { view })))
+const mount = (view: 'activity' | 'reminders') => act(async () => root.render(createElement(Screen, { view })))
 const section = (name: string) => host.querySelector(`section[aria-label="${name}"]`)
 const titles = (el: Element | null) => [...(el?.querySelectorAll('.row-title') ?? [])].map((t) => t.textContent)
 const button = (name: string, within: ParentNode = host) =>
@@ -106,14 +111,19 @@ const click = (name: string, within?: ParentNode) => act(async () => button(name
 const patches = () => calls.filter((c) => c.method === 'PATCH')
 const dialog = () => host.querySelector('dialog')!
 const fold = () => host.querySelector('details')
+const week = () => host.querySelector('.week')!
+const day = (iso: string) => section(dayName(iso))
+const days = () => [...week().querySelectorAll('section')].map((s) => s.getAttribute('aria-label'))
 
-it("shows today's events on Today, with time, category and the event sheet", async () => {
-  await mount('today')
-  const list = section('Calendar')!
-  expect(titles(list)).toEqual(['Fee', 'Lecture', 'Essay'])
+it('shows the week by day, with time, category and the event sheet', async () => {
+  await mount('activity')
+  expect(days()).toEqual(['Overdue', dayName('2026-12-01'), dayName('2026-12-05')]) // empty days are hidden
+  const list = day('2026-12-01')!
+  expect(list.textContent).toContain('Today')
+  expect(titles(list)).toEqual(['Lecture', 'Essay'])
   expect(list.textContent).toContain('14:00')
-  expect([...list.querySelectorAll('.chip')].map((c) => c.textContent)).toEqual(['urgent', 'event', 'deadline'])
-  expect(section('Due')!.textContent).toContain('No reminders due today.')
+  expect([...list.querySelectorAll('.chip')].map((c) => c.textContent)).toEqual(['event', 'deadline'])
+  expect(day('2026-12-05')!.textContent).toContain('All day')
   await click('Lecture', list)
   expect(dialog().textContent).toContain('Hall 2')
   expect(dialog().textContent).toContain('Uni')
@@ -139,9 +149,106 @@ it('marks a deadline complete from Reminders, and undoes it', async () => {
   expect(fold()).toBeNull()
 })
 
+it('steps through weeks and jumps back to this one', async () => {
+  docs = [{ path: 'Tasks/Late.md', text: '---\ndue: 2026-11-28\n---\n' }]
+  await mount('activity')
+  expect(titles(section('Overdue'))).toEqual(['Fee', 'Late'])
+  expect(button('This week')).toBeUndefined()
+  await click('Next week')
+  expect(days()).toEqual([dayName('2026-12-08')])
+  expect(titles(day('2026-12-08'))).toEqual(['Seminar'])
+  await click('Next week')
+  expect(week().textContent).toContain('Nothing that week.')
+  await click('This week')
+  expect(days()[0]).toBe('Overdue')
+  // A past week has no overdue block: what is late shows on its own day.
+  await click('Previous week')
+  expect(section('Overdue')).toBeNull()
+  expect(titles(day('2026-11-28'))).toEqual(['Late'])
+  expect(titles(day('2026-11-29'))).toEqual(['Fee'])
+})
+
+it('keeps a reminder with no due date overdue once its day has passed', async () => {
+  docs = [{ path: 'Tasks/Nudge.md', text: '---\nremind: 2026-11-30T08:00\n---\n' }]
+  await mount('activity')
+  expect(titles(section('Overdue'))).toEqual(['Fee', 'Nudge'])
+  expect(section('Overdue')!.textContent).toContain('Yesterday 08:00')
+  expect(titles(day('2026-11-30'))).toEqual([])
+})
+
+it('changes week on a sideways swipe, not on a scroll', async () => {
+  await mount('activity')
+  const swipe = (dx: number, dy: number) =>
+    act(async () => {
+      for (const [type, x, y] of [['touchstart', 200, 300], ['touchend', 200 + dx, 300 + dy]] as const) {
+        const touches = [{ clientX: x, clientY: y }]
+        const e = Object.assign(new Event(type, { bubbles: true }), { touches, changedTouches: touches })
+        week().dispatchEvent(e)
+      }
+    })
+  await swipe(-30, -200)
+  expect(button('This week')).toBeUndefined()
+  await swipe(-120, 10)
+  expect(titles(day('2026-12-08'))).toEqual(['Seminar'])
+  await swipe(120, 10)
+  expect(button('This week')).toBeUndefined()
+})
+
+it('says when a week is outside what the calendar syncs', async () => {
+  await mount('activity')
+  for (let i = 0; i < 5; i++) await click('Previous week')
+  expect(week().textContent).toContain('syncs 30 days back')
+  expect(week().textContent).toContain('Nothing in the synced part of that week.')
+  await click('Previous week')
+  expect(week().textContent).not.toContain('Nothing')
+})
+
+it('judges the synced range by when the list was synced, not by today', async () => {
+  syncedAt = '2026-09-01T08:00:00+08:00' // an old copy: it reaches to 30 November
+  events = []
+  await mount('activity')
+  expect(week().textContent).toContain('syncs 30 days back')
+  expect(week().textContent).toContain('Nothing in the synced part of this week.')
+  for (let i = 0; i < 10; i++) await click('Previous week')
+  expect(week().textContent).not.toContain('syncs 30 days back')
+  expect(week().textContent).toContain('Nothing that week.')
+})
+
+it('lists every upcoming event in Reminders, by day, and opens its sheet', async () => {
+  await mount('reminders')
+  const list = section('Calendar')!
+  expect([...list.querySelectorAll('h3')].map((h) => h.textContent)).toEqual([
+    `Today · ${dayName('2026-12-01')}`,
+    dayName('2026-12-05'),
+    dayName('2026-12-08'),
+  ])
+  expect(titles(list)).toEqual(['Lecture', 'Trip', 'Seminar']) // Essay is under Deadlines only
+  await click('Trip', list)
+  await click('deadline', dialog())
+  expect(patches()[0].body).toEqual({ category: 'deadline' })
+  expect(titles(section('Deadlines'))).toEqual(['Fee', 'Essay', 'Trip'])
+  expect(titles(section('Calendar'))).toEqual(['Lecture', 'Seminar'])
+})
+
+it('shows two weeks of the calendar in Reminders, then the rest on request', async () => {
+  events.push(event('Edge', '2026-12-14'), event('Far', '2026-12-15'))
+  await mount('reminders')
+  expect(titles(section('Calendar'))).toEqual(['Lecture', 'Trip', 'Seminar', 'Edge'])
+  await click('Show more', section('Calendar')!)
+  expect(titles(section('Calendar'))).toEqual(['Lecture', 'Trip', 'Seminar', 'Edge', 'Far'])
+  expect(button('Show more')).toBeUndefined()
+})
+
+it('says why there is no calendar in Reminders when none is loaded', async () => {
+  route = () => reply({}, 500)
+  await mount('reminders')
+  expect(section('Calendar')!.textContent).toContain('Calendar could not be loaded.')
+  expect(host.querySelectorAll('[role=alert]')).toHaveLength(1)
+})
+
 it('sends a category override and the notification switch from the sheet', async () => {
-  await mount('today')
-  await click('Lecture', section('Calendar')!)
+  await mount('activity')
+  await click('Lecture', day('2026-12-01')!)
   await click('deadline', dialog())
   expect(patches()[0].body).toEqual({ category: 'deadline' })
   expect(button('deadline', dialog()).getAttribute('aria-pressed')).toBe('true')
@@ -162,22 +269,23 @@ it('puts a change back when the hub refuses it, and says so', async () => {
   expect(host.querySelector('[role=alert]')!.textContent).toBe('Not saved. Try again.')
 })
 
-it('keeps open overdue deadlines on top of Today, once each, until completed', async () => {
+it('keeps open overdue deadlines on top of Activity, once each, until completed', async () => {
   events.push(
     event('Quiz', '2026-12-01T09:00:00', { category: 'deadline' }),
     event('Old', '2026-11-20', { category: 'deadline', completed: true }),
-    event('Talk', '2026-11-30T09:00:00'),
+    event('Talk', '2026-11-27T09:00:00'),
   )
-  await mount('today')
-  const list = () => section('Calendar')!
-  expect(titles(list())).toEqual(['Fee', 'Quiz', 'Lecture', 'Essay'])
-  expect([...list().querySelectorAll('.when-overdue')].map((e) => e.textContent)).toEqual([
+  await mount('activity')
+  const late = () => section('Overdue')!
+  expect(titles(late())).toEqual(['Fee', 'Quiz'])
+  expect(titles(day('2026-12-01'))).toEqual(['Lecture', 'Essay'])
+  expect([...late().querySelectorAll('.when-overdue')].map((e) => e.textContent)).toEqual([
     'Overdue · 2 days ago',
     'Overdue · Today 09:00',
   ])
-  await click('Fee', list())
+  await click('Fee', late())
   await click('Mark complete', dialog())
-  expect(titles(list())).toEqual(['Quiz', 'Lecture', 'Essay'])
+  expect(titles(late())).toEqual(['Quiz'])
 })
 
 it.each([502, 503, 504])('treats a %i on saving as not saved, not as offline', async (status) => {
@@ -250,9 +358,11 @@ it.each([
 ])('says plainly when the hub reports "%s"', async (error, said) => {
   hubError = error
   events = []
-  await mount('today')
-  expect(section('Calendar')!.textContent).toContain(said)
-  expect(section('Calendar')!.textContent).not.toContain('Nothing in the calendar')
+  await mount('activity')
+  expect(week().textContent).toContain(said)
+  const empty = error === 'not configured' ? 'No tasks this week.' : 'Events may be missing'
+  expect(week().textContent).toContain(empty)
+  expect(week().textContent).not.toContain('Nothing')
 })
 
 it.each([
@@ -261,6 +371,6 @@ it.each([
   [500, 'Calendar could not be loaded.'],
 ])('explains an HTTP %i from the hub', async (status, said) => {
   route = () => reply({}, status)
-  await mount('today')
-  expect(section('Calendar')!.textContent).toContain(said)
+  await mount('activity')
+  expect(week().textContent).toContain(said)
 })
