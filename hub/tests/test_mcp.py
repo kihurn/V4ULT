@@ -38,6 +38,7 @@ TOOLS = {
     "check_item",
     "delete_document",
     "related_notes",
+    "calendar_events",
 }
 FACT = {"op": "upsert", "type": "person", "entity": "Mom", "fact": "Likes ramen", "source": "t"}
 LIST = {"folder": "Lists", "title": "Groceries", "source": "t"}

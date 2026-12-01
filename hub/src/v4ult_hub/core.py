@@ -21,6 +21,7 @@ from va_contracts.session import SessionIngest, SessionIngestResponse
 
 from v4ult_hub import vaultio
 from v4ult_hub.cleanup import Cleanup
+from v4ult_hub.calendar import ICloudCalendar
 from v4ult_hub.config import HubSettings
 from v4ult_hub.documents import DocumentWriter
 from v4ult_hub.embed import Embedder, FastEmbedder
@@ -58,6 +59,7 @@ class HubCore:
         self.lexicon_writer = lexicon_writer
         self._clock = clock
         self.cleanup = Cleanup(settings, indexer, documents, clock)
+        self.calendar = ICloudCalendar.from_settings(settings, clock)
         # The server points this at its watcher thread.
         self.watcher_alive: Callable[[], bool] = lambda: True
 

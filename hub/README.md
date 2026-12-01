@@ -143,7 +143,8 @@ sudo systemctl start v4ult-hub
 
 Do not delete the rest of that directory. Session transcripts (`transcripts/`), writes still
 waiting to be applied (`deferred.jsonl`, `lexicon_pending.jsonl`) and push state (`push/`:
-subscribed devices and sent reminders) cannot be rebuilt.
+subscribed devices and sent reminders) and `calendar.sqlite` (per-event categories,
+notification switches and completions) cannot be rebuilt.
 
 ## Links
 
@@ -339,6 +340,61 @@ goes to `.trash/`. A run missed while the hub was off is not made up.
 The report and the dismissed ids are in `cleanup/` in the data directory; delete
 `dismissed.json` there to see dismissed items again. The routes are under `/app/v1/cleanup` on
 the dashboard listener only.
+
+## iCloud Calendar
+
+The hub reads iCloud Calendar over CalDAV and never writes to it. Every calendar the account
+can read is synced every 15 minutes, 30 days back to 90 days ahead.
+
+- Categories, first match wins: `holiday` (the calendar's name contains "holiday"), `urgent`
+  (the title contains "urgent", or starts or ends with "!"), `deadline` (a word of the title
+  is due, deadline, submit, submission, assignment, quiz, test, exam, midterm, final, project
+  or report), else `event`.
+- `deadline` and `urgent` notify by default and nag: 1 day before, every 2 hours from 12
+  hours before, and every 2 hours for 3 days after, until marked complete. No nags from 23:00
+  to 08:00 (Asia/Kuala_Lumpur); what fell in the night goes once at 08:00. A timed item is
+  due, and then overdue, when it starts. An all-day one counts from the start of its last day
+  (the first nag is at 08:00 the day before) and is overdue when that day ends. What was
+  already overdue at the first sync is not nagged.
+- `event` and `holiday` are silent until switched on: an event 30 minutes before (all-day:
+  08:00 that day), a holiday at 08:00 that day.
+- Category and notification choices hold for every occurrence, completion for one. A moved
+  occurrence counts as new.
+- Agents read it with the MCP tool `calendar_events` or `GET /vault/v1/calendar`; the
+  dashboard uses `/app/v1/calendar`. It is not part of note search.
+- Notifications need [Push reminders](#push-reminders) set up.
+- A failed sync keeps the last events and says so in the `error` field. After a refused
+  sign-in the wait doubles, from 15 minutes to at most 6 hours, until a sync works.
+- An event that repeats hourly or more often is skipped, and `error` says so.
+
+### Calendar API
+
+On the dashboard listener, with its owner check:
+
+| Route | Body or query | Answer |
+| --- | --- | --- |
+| `GET /app/v1/calendar` | `start`, `end` (ISO, optional) | `{synced_at, error, events}` |
+| `PATCH /app/v1/calendar/{key}` | `category`, `notify`, `completed`, each optional | the event |
+| `POST /app/v1/calendar/sync` | none | 202; ignored within 60 s of the last try |
+
+`category` is `holiday`, `event`, `deadline`, `urgent` or `auto`; `notify` is `true`, `false`
+or `"auto"`. `auto` removes your choice, so the rules decide again.
+
+Enable (once, on the laptop, as `kihurn`), with an app-specific password made at
+[account.apple.com](https://account.apple.com). This asks for both values and appends them to
+the env file; the password is not shown and stays out of the shell history:
+
+```sh
+read -r -p 'Apple ID: ' u && read -r -s -p 'App-specific password: ' p && echo && printf '\nV4ULT_HUB_ICLOUD_USER=%s\nV4ULT_HUB_ICLOUD_APP_PASSWORD=%s\n' "$u" "$p" | sudo tee -a /etc/v4ult-hub.env >/dev/null; unset u p
+```
+
+```sh
+sudo systemctl restart v4ult-hub
+```
+
+Then `journalctl -u v4ult-hub -n 50 | grep -E 'calendar.*(failed|off|not )'` shows nothing if
+all is well. Running the first command again replaces the values (the last line for a name wins). Without both, the
+calendar is off and the routes answer `not configured`.
 
 ## Known contract gap
 

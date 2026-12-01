@@ -18,6 +18,9 @@ dependencies = [
     "py-vapid>=1.9,<2",
     "cryptography",
     "requests",
+    "caldav==3.7.0",
+    "icalendar>=7.3,<8",
+    "recurring-ical-events>=3.8,<4",
 ]
 
 [project.scripts]
@@ -32,6 +35,11 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/v4ult_hub"]
+
+[tool.uv]
+# caldav prefers niquests, whose fork of urllib3 replaces urllib3 for every package here
+# (push, model download). Without it caldav uses requests, which it supports.
+override-dependencies = ["niquests; python_version < '3'"]
 
 [tool.uv.sources]
 va-contracts = { git = "https://github.com/kihurn/Kira", subdirectory = "contracts", rev = "f4aa1450d043baabc9a6c53f0879dd6af97e6857" }

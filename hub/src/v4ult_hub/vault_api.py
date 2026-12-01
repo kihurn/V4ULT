@@ -125,6 +125,12 @@ def router(core: HubCore) -> APIRouter:
     def related(path: str) -> RelatedResponse:
         return related_notes(core.store, path)
 
+    @api.get("/calendar")
+    def calendar(
+        start: str | None = None, end: str | None = None, category: str | None = None
+    ) -> dict:
+        return core.calendar.listing(start, end, category)
+
     @api.get("/documents")
     def list_documents(
         folder: str | None = None,
