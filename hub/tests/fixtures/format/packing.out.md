@@ -8,7 +8,7 @@
 ## Plan
 - [ ] book flights
 - [ ] renew visa
-- [ ] buy sim card
+- buy sim card
 
 ## Ideas
 - **Fushimi Inari** is best early in the morning.

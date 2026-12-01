@@ -407,18 +407,23 @@ refused (413).
 
 A note with no `##` heading (or deeper) is treated as raw text:
 
-- The first line becomes the `#` title, if it is a short line (12 words, no ending punctuation).
+- The first line becomes the `#` title, if it is a short line (12 words, no ending punctuation,
+  not `Q:`, `A:` or `Note:`).
 - A short line (10 words, no ending punctuation) that introduces a list or a sentence becomes
   `##`. `Lecture 2`, `Topic 3`, `Chapter 1` and the like are `##`, and later headings `###`.
 - Plain lines under such a heading become `-` bullets. A short line alone between blank lines
   stays as it is.
-- The term a bullet opens by defining (up to 5 words before `is`, `are`, `:` or `,`) is bolded.
-- In a note or under a heading named like to-do, checklist, grocery or packing, short lines
-  become `- [ ]`; so do plain lines in a block that already has a checkbox.
+- The term a bullet opens by defining (up to 5 words before `is`, `are` or `:`, 2 before `,`)
+  is bolded.
+- Short lines become `- [ ]` in a note whose name or title is just a list word (to-do,
+  checklist, groceries, or grocery, shopping or packing list), and under a heading of up to
+  4 words that starts with to-do, checklist, grocery, packing or shopping list. So do plain
+  lines in a block that already has a checkbox.
 - Blank lines between sibling bullets go.
 
 Every note, raw or already Markdown, also gets a blank line before each heading, and bullets
-written right under a numbered item are indented under it.
+written right under a numbered item are indented under it, unless that run of bullets has
+continuation lines or deeper bullets.
 
 Never changed: frontmatter, code (fenced, indented, or lines that read as code), math, tables,
 quotes and callouts, `%%` and HTML comments, and lines that open with a link, embed, URL, HTML,

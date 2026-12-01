@@ -25,7 +25,15 @@ _CODE_LIKE = re.compile(
 _SECTION = re.compile(
     r"(?:lecture|topic|chapter|week|unit|module|part|section|tutorial) *\d+", re.IGNORECASE
 )
-_TODO = re.compile(r"\b(?:to[ -]?dos?|checklist|grocery|groceries|packing)\b", re.IGNORECASE)
+# A note is a checklist by its name or title only when that is little but the list word.
+_LIST_NAME = re.compile(
+    r"(?:to[ -]?dos?|checklist|groceries|(?:grocery|shopping|packing) list)", re.IGNORECASE
+)
+# A heading starts one when it is a short label opening with the list word.
+_LIST_LABEL = re.compile(
+    r"(?:to[ -]?dos?|checklist|grocery|groceries|shopping list|packing)\b", re.IGNORECASE
+)
+_LABEL_WORDS = 4
 _NOT_A_HEADING = re.compile(r"(?:q|a|note)\s*:", re.IGNORECASE)
 _TERM_END = re.compile(r" is | are |: |, ")
 _NOT_A_TERM = frozenset(
@@ -93,6 +101,16 @@ def _short(text: str, words: int) -> bool:
     return len(text.split()) <= words and not text.endswith(_END) and any(map(str.isalpha, text))
 
 
+def _label(line: str) -> str:
+    """``line`` without its heading marks."""
+    return line.strip().lstrip("#").strip()
+
+
+def _starts_list(line: str) -> bool:
+    text = _label(line)
+    return len(text.split()) <= _LABEL_WORDS and bool(_LIST_LABEL.match(text))
+
+
 def _alone(lines: list[str], kinds: list[str], i: int) -> bool:
     """Whether line ``i`` is a short line with a blank on each side: a label, not a point."""
     return (
@@ -109,7 +127,9 @@ def _headings(lines: list[str], kinds: list[str]) -> dict[int, str]:
     if len(content) < 2:
         return found
     first = content[0]
-    if kinds[first] == "plain" and _short(lines[first].strip(), _TITLE_WORDS):
+    title = lines[first].strip()
+    titled = kinds[first] == "plain" and _short(title, _TITLE_WORDS)
+    if titled and not _NOT_A_HEADING.match(title):
         found[first] = "# "
     sections = False
     for i, after in zip(content, [*content[1:], None], strict=True):
@@ -128,7 +148,7 @@ def _headings(lines: list[str], kinds: list[str]) -> dict[int, str]:
         if (
             kinds[after] == "item"
             or (kinds[after] == "plain" and after == i + 1 and sentence)
-            or _TODO.search(text)
+            or _starts_list(text)
         ):
             found[i] = "### " if sections else "## "
     return found
@@ -147,7 +167,7 @@ def _bold(line: str) -> str:
     words = term.split()
     if (
         not words
-        or len(words) > 5
+        or len(words) > (2 if end[0] == ", " else 5)  # a comma more often ends a clause
         or any(mark in term for mark in '()=|<>"\\~#$')
         or ". " in term
         or not (term[0].isalnum() and term[-1].isalnum())
@@ -163,7 +183,7 @@ def _relayout(lines: list[str], kinds: list[str], name: str) -> list[str]:
     headings = _headings(lines, kinds)
     out = list(lines)
     title = next((lines[i] for i, kind in enumerate(kinds) if kind != "blank"), "")
-    all_todo = bool(_TODO.search(name) or _TODO.search(title))
+    all_todo = any(_LIST_NAME.fullmatch(_label(each)) for each in (name, title))
     # Runs of lines that already hold a checkbox.
     boxed: set[int] = set()
     start = 0
@@ -178,10 +198,10 @@ def _relayout(lines: list[str], kinds: list[str], name: str) -> list[str]:
         if i in headings:
             out[i] = headings[i] + line
             under = under or headings[i] != "# "
-            todo = all_todo or bool(_TODO.search(line))
+            todo = all_todo or _starts_list(line)
             continue
         if kind == "heading":
-            todo = all_todo or bool(_TODO.search(line))
+            todo = all_todo or _starts_list(line)
         if kind not in ("plain", "item"):
             continue
         short = len(line.split()) <= _TODO_WORDS and not line.rstrip().endswith((".", ":"))
@@ -202,27 +222,41 @@ def _relayout(lines: list[str], kinds: list[str], name: str) -> list[str]:
 
 
 def _indent_subpoints(lines: list[str], kinds: list[str]) -> list[str]:
-    """Bullets written right under a numbered item, moved in under its words."""
+    """Bullets written right under a numbered item, moved in under its words.
+
+    A run of them moves only as a whole and only if flat: with a continuation line or deeper
+    bullets in it, moving would split siblings or go past two levels.
+    """
     out = list(lines)
     width = None  # of the numbered item at the margin that the lines are under
-    base = shift = None  # while moving a bullet and what hangs under it
-    for i, line in enumerate(lines):
-        item = _ITEM.match(line)
-        indent = len(line) - len(line.lstrip(" "))
-        if kinds[i] not in ("item", "plain") or line[indent:].startswith("\t"):
-            width = base = None
-            continue
-        if item and item[2][0].isdigit() and not indent:
-            width, base = len(item[0]) if item[0][-1] == " " else len(item[0]) + 1, None
-        elif base is not None and indent >= base:
-            out[i] = " " * shift + line
-        elif item and not item[2][0].isdigit() and width and indent < width:
-            base, shift = indent, width - indent
-            out[i] = " " * shift + line
-        else:
-            base = None
-            if not indent:
+    i = 0
+    while i < len(lines):
+        item = _ITEM.match(lines[i])
+        if kinds[i] != "item" or not item:
+            if kinds[i] not in ("item", "plain") or not lines[i].startswith(" "):
                 width = None
+            i += 1
+        elif item[2][0].isdigit():
+            if not item[1]:
+                width = len(item[0]) if item[0][-1] == " " else len(item[0]) + 1
+            i += 1
+        elif width and not item[1].strip(" ") and len(item[1]) < width:
+            end = i + 1
+            while end < len(lines) and kinds[end] not in ("blank", "heading"):
+                other = _ITEM.match(lines[end])
+                if other and not other[1] and other[2][0].isdigit():
+                    break
+                end += 1
+            after = next((line for line in lines[end:] if line.strip()), "")
+            if len(after) - len(after.lstrip()) <= len(item[1]) and all(
+                (each := _ITEM.match(line)) and each[1] == item[1] and not each[2][0].isdigit()
+                for line in lines[i:end]
+            ):
+                for j in range(i, end):
+                    out[j] = " " * (width - len(item[1])) + lines[j]
+            i = end
+        else:
+            i += 1
     return out
 
 

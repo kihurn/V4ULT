@@ -474,6 +474,54 @@ def test_no_term_is_bolded_here(line):
     assert format_all(f"Title\n{line}") == f"# Title\n{line}"
 
 
+# One per review finding: the exact result, and that it stays so.
+@pytest.mark.parametrize(
+    "name, text, expected",
+    [
+        # a comma ends a term of one or two words only
+        (
+            "",
+            "Diary\n- Yesterday I went shopping, then home.\n- Mum called today, she is fine.",
+            "# Diary\n- Yesterday I went shopping, then home.\n- Mum called today, she is fine.",
+        ),
+        (
+            "",
+            "Types\n- Anomaly detection, finds odd points",
+            "# Types\n- **Anomaly detection**, finds odd points",
+        ),
+        # a name only mentioning a list word makes no checklist
+        (
+            "Bin packing",
+            "Bin packing\n- First fit is greedy",
+            "# Bin packing\n- First fit is greedy",
+        ),
+        ("To do", "Today\n\nrent\nbins", "# Today\n\n- [ ] rent\n- [ ] bins"),
+        # nor does a sentence mentioning one make a heading
+        (
+            "",
+            "Meeting\n\nWe discussed the todo list for next week\n- John is lead",
+            "# Meeting\n\n## We discussed the todo list for next week\n- **John** is lead",
+        ),
+        (
+            "",
+            "Meeting\n\nWe discussed the todo list for next week\nJohn is lead",
+            "# Meeting\n\nWe discussed the todo list for next week\nJohn is lead",
+        ),
+        # a continuation line never splits sibling bullets
+        ("", "## T\n1. a\n- b\n    more b\n- c", "## T\n1. a\n- b\n    more b\n- c"),
+        ("", "## T\n1. a\n- b\nmore b\n- c", "## T\n1. a\n- b\nmore b\n- c"),
+        ("", "## T\n1. a\n- b\n\n  more b", "## T\n1. a\n- b\n\n  more b"),
+        # nothing is pushed past two levels
+        ("", "## T\n1. a\n- b\n  - c\n    - d", "## T\n1. a\n- b\n  - c\n    - d"),
+        # a question is no title
+        ("", "Q: what is it\n- a thing", "Q: what is it\n- a thing"),
+    ],
+)
+def test_review_findings_in_the_rules(name, text, expected):
+    assert format_all(text, name) == expected
+    assert fmt.format_text(expected, name=name).changes == []
+
+
 def test_a_long_note_is_quick():
     text = (
         "Title\n\n" + "Topic words\n- Term is here\n\n" * 500

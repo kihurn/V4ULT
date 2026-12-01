@@ -7,8 +7,8 @@ tags: [x]
 ## Lecture 3  
   
 ### 3 Stage Feature Hierarchy   
-- **Low Level Feature**, where it extracts edges  
-- **High Level Feature**, where it combines shapes  
+- Low Level Feature, where it extracts edges  
+- High Level Feature, where it combines shapes  
 - kernel = filter = feature detector  
   
 ### Network in Networks   
