@@ -1,7 +1,7 @@
 import { ChevronRight } from 'lucide-react'
 import { useMemo } from 'react'
 import { DotText } from '../../components/DotText'
-import { eventsOn, needsDone } from '../calendar/calendar'
+import { deadlines, eventsOn, isOverdue, needsDone } from '../calendar/calendar'
 import { CalendarNotice, EventRow } from '../calendar/CalendarParts'
 import { useEventSheet } from '../calendar/EventSheet'
 import type { Calendar } from '../calendar/useCalendar'
@@ -40,7 +40,9 @@ export function Today({ docs, sync, calendar, onTick, onOpen }: Props) {
   const today = useToday()
   const groups = useMemo(() => groupReminders(docs, today), [docs, today])
   const due = [...groups.overdue, ...groups.today]
-  const events = eventsOn(calendar.events, today)
+  // Open deadlines that are past keep nagging, so they stay on top until completed.
+  const overdue = deadlines(calendar.events).open.filter((e) => isOverdue(e))
+  const events = [...overdue, ...eventsOn(calendar.events, today).filter((e) => !overdue.includes(e))]
   // "Nothing due" would be wrong under a deadline that is still open.
   const deadlineToday = events.some((e) => needsDone(e) && !e.completed)
   const { show, sheet } = useEventSheet(calendar)
@@ -97,7 +99,7 @@ export function Today({ docs, sync, calendar, onTick, onOpen }: Props) {
           Calendar
           {events.length > 0 && <span className="count">{events.length}</span>}
         </h2>
-        <CalendarNotice calendar={calendar} />
+        <CalendarNotice calendar={calendar} sheetOpen={sheet !== null} />
         {events.length > 0 && (
           <ul className="rows glass card" data-live={live}>
             {events.map((event) => (

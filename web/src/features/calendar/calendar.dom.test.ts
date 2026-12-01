@@ -110,9 +110,9 @@ const fold = () => host.querySelector('details')
 it("shows today's events on Today, with time, category and the event sheet", async () => {
   await mount('today')
   const list = section('Calendar')!
-  expect(titles(list)).toEqual(['Lecture', 'Essay'])
+  expect(titles(list)).toEqual(['Fee', 'Lecture', 'Essay'])
   expect(list.textContent).toContain('14:00')
-  expect([...list.querySelectorAll('.chip')].map((c) => c.textContent)).toEqual(['event', 'deadline'])
+  expect([...list.querySelectorAll('.chip')].map((c) => c.textContent)).toEqual(['urgent', 'event', 'deadline'])
   expect(section('Due')!.textContent).toContain('No reminders due today.')
   await click('Lecture', list)
   expect(dialog().textContent).toContain('Hall 2')
@@ -160,6 +160,57 @@ it('puts a change back when the hub refuses it, and says so', async () => {
   await click('Tick Fee')
   expect(titles(section('Deadlines'))).toEqual(['Fee', 'Essay'])
   expect(host.querySelector('[role=alert]')!.textContent).toBe('Not saved. Try again.')
+})
+
+it('keeps open overdue deadlines on top of Today, once each, until completed', async () => {
+  events.push(
+    event('Quiz', '2026-12-01T09:00:00', { category: 'deadline' }),
+    event('Old', '2026-11-20', { category: 'deadline', completed: true }),
+    event('Talk', '2026-11-30T09:00:00'),
+  )
+  await mount('today')
+  const list = () => section('Calendar')!
+  expect(titles(list())).toEqual(['Fee', 'Quiz', 'Lecture', 'Essay'])
+  expect([...list().querySelectorAll('.when-overdue')].map((e) => e.textContent)).toEqual([
+    'Overdue · 2 days ago',
+    'Overdue · Today 09:00',
+  ])
+  await click('Fee', list())
+  await click('Mark complete', dialog())
+  expect(titles(list())).toEqual(['Quiz', 'Lecture', 'Essay'])
+})
+
+it.each([502, 503, 504])('treats a %i on saving as not saved, not as offline', async (status) => {
+  await mount('reminders')
+  route = (method) => (method === 'PATCH' ? reply({ detail: 'not configured' }, status) : undefined)
+  await click('Tick Fee')
+  expect(titles(section('Deadlines'))).toEqual(['Fee', 'Essay'])
+  expect(host.querySelector('[role=alert]')!.textContent).toBe('Not saved. Try again.')
+  expect(host.textContent).not.toContain('Offline')
+  expect(button('Tick Fee').disabled).toBe(false)
+})
+
+it('keeps an unconfirmed change out of the offline copy', async () => {
+  await mount('reminders')
+  const cached = () => localStorage.getItem('v4ult.calendar')
+  const before = cached()
+  let answer!: (response: Response) => void
+  vi.stubGlobal('fetch', () => new Promise<Response>((resolve) => (answer = resolve)))
+  await click('Tick Fee')
+  expect(titles(fold())).toEqual(['Fee'])
+  expect(cached()).toBe(before)
+  await act(async () => answer(reply({ ...events[2], completed: true })))
+  expect(JSON.parse(cached()!).events[2].completed).toBe(true)
+})
+
+it('says a failed save once while the sheet is open', async () => {
+  await mount('reminders')
+  route = (method) => (method === 'PATCH' ? reply({}, 500) : undefined)
+  await act(async () => host.querySelector<HTMLButtonElement>('.reminder-open')!.click())
+  await click('Mark complete', dialog())
+  const alerts = host.querySelectorAll('[role=alert]')
+  expect(alerts).toHaveLength(1)
+  expect(dialog().contains(alerts[0])).toBe(true)
 })
 
 it('shows the last loaded list read only when offline', async () => {

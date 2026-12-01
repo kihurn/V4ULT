@@ -92,11 +92,19 @@ export function windowOf(today: string): [string, string] {
   return [at(-30), at(91)]
 }
 
-/** The same rule as sync: no network, a captive portal's HTML, a timeout, or a proxy without a hub. */
-export function isOffline(error: unknown): boolean {
+/** No answer at all: the device is offline, or the request itself failed or timed out. */
+export function networkLost(error: unknown): boolean {
   if (navigator.onLine === false) return true
-  if (error instanceof ApiError) return [502, 503, 504].includes(error.status)
-  return ['TypeError', 'SyntaxError', 'TimeoutError', 'AbortError'].includes((error as Error)?.name)
+  return ['TypeError', 'TimeoutError', 'AbortError'].includes((error as Error)?.name)
+}
+
+/**
+ * For reading, the same rule as sync: also a captive portal's HTML, or a proxy without a hub. Not for saving,
+ * where the hub itself answers 503 when the calendar is switched off.
+ */
+export function isOffline(error: unknown): boolean {
+  if (error instanceof ApiError && [502, 503, 504].includes(error.status)) return true
+  return networkLost(error) || (error as Error)?.name === 'SyntaxError'
 }
 
 export function failure(error: unknown, otherwise: string): string {

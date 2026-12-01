@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as api from '../../lib/api'
 import { useToday } from '../reminders/reminders'
-import { applyChange, failure, isOffline, mergeEvent, savedCalendar, saveCalendar, windowOf } from './calendar'
+import {
+  applyChange,
+  failure,
+  isOffline,
+  mergeEvent,
+  networkLost,
+  savedCalendar,
+  saveCalendar,
+  windowOf,
+} from './calendar'
 
 const RETRY_MS = 15_000
 
@@ -17,10 +26,6 @@ export function useCalendar() {
   // Bumped by every load and change, so an older list cannot overwrite what came after it.
   const epoch = useRef(0)
 
-  useEffect(() => {
-    if (data) saveCalendar(data)
-  }, [data])
-
   const load = useCallback(async () => {
     const asked = ++epoch.current
     try {
@@ -28,6 +33,7 @@ export function useCalendar() {
       if (!Array.isArray(next?.events)) throw new SyntaxError('not a calendar')
       if (asked !== epoch.current) return
       setData(next)
+      saveCalendar(next)
       setOffline(false)
       setLoadError('')
     } catch (e) {
@@ -74,12 +80,20 @@ export function useCalendar() {
     hold(true)
     setSaveError('')
     epoch.current++
-    const before = new Map(data?.events.map((e) => [e.key, e]))
-    setData((d) => d && { ...d, events: applyChange(d.events, target, patch) })
+    // Read from the latest list, which may be newer than the one this render saw.
+    let before = new Map<string, api.CalendarEvent>()
+    setData((d) => {
+      if (!d) return d
+      before = new Map(d.events.map((e) => [e.key, e]))
+      return { ...d, events: applyChange(d.events, target, patch) }
+    })
     try {
       const updated = await api.patchEvent(target.key, patch)
       epoch.current++
       setData((d) => d && { ...d, events: mergeEvent(d.events, updated) })
+      // The offline copy takes only what the hub has confirmed, never another change still on its way.
+      const saved = savedCalendar()
+      if (saved) saveCalendar({ ...saved, events: mergeEvent(saved.events, updated) })
     } catch (e) {
       // Put back what this change touched, and nothing else.
       const fields = Object.keys(patch) as (keyof api.CalendarChange)[]
@@ -89,7 +103,7 @@ export function useCalendar() {
         return { ...now, ...Object.fromEntries(fields.map((f) => [f, old[f]])) }
       }
       setData((d) => d && { ...d, events: d.events.map(undo) })
-      if (isOffline(e)) setOffline(true)
+      if (networkLost(e)) setOffline(true)
       setSaveError(failure(e, 'Not saved. Try again.'))
     } finally {
       hold(false)

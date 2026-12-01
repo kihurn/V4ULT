@@ -12,7 +12,7 @@ export const CategoryChip = ({ category }: { category: CalendarEvent['category']
 const syncLabel = (error: string) => (/^(sync|sign-in) /.test(error) ? `Calendar ${error}` : `Calendar sync failed: ${error}`)
 
 /** What is wrong with the calendar, said plainly; nothing when all is well. */
-export function CalendarNotice({ calendar }: { calendar: Calendar }) {
+export function CalendarNotice({ calendar, sheetOpen }: { calendar: Calendar; sheetOpen: boolean }) {
   const { offline, loaded, syncError, loadError, saveError } = calendar
   const notConnected = syncError === 'not configured'
   return (
@@ -33,7 +33,8 @@ export function CalendarNotice({ calendar }: { calendar: Calendar }) {
           {syncLabel(syncError)}
         </p>
       )}
-      {saveError && (
+      {/* An open sheet says it itself. */}
+      {saveError && !sheetOpen && (
         <p className="error-line" role="alert">
           {saveError}
         </p>
@@ -42,7 +43,13 @@ export function CalendarNotice({ calendar }: { calendar: Calendar }) {
   )
 }
 
-/** One of today's events. */
+/** The day and time an event is due, worded as a task's date: whenLabel reads the time out of a `remind` value. */
+function dueLabel(event: CalendarEvent, today: string): string {
+  const { first, start } = span(event)
+  return whenLabel(first, event.all_day ? '' : `${first}T${clock(start)}`, today).text
+}
+
+/** One of today's events, or an open deadline that is past. */
 export function EventRow({
   event,
   today,
@@ -52,13 +59,16 @@ export function EventRow({
   today: string
   onShow: (key: string) => void
 }) {
+  const overdue = isOverdue(event)
   return (
     <li>
       <button type="button" className="row" onClick={() => onShow(event.key)}>
         <span className="row-main">
           <span className={`row-title ${event.completed ? 'struck' : ''}`}>{event.title}</span>
           <span className="row-meta">
-            <span className={isOverdue(event) ? 'when-overdue' : ''}>{timeOn(event, today)}</span>
+            <span className={overdue ? 'when-overdue' : ''}>
+              {overdue ? `Overdue · ${dueLabel(event, today)}` : timeOn(event, today)}
+            </span>
             <CategoryChip category={event.category} />
           </span>
         </span>
@@ -79,9 +89,6 @@ export function DeadlineRow({
   calendar: Calendar
   onShow: (key: string) => void
 }) {
-  const { first, start } = span(event)
-  // The same wording as a task's date: whenLabel reads the time out of a `remind` value.
-  const when = whenLabel(first, event.all_day ? '' : `${first}T${clock(start)}`, today)
   return (
     <li className="reminder">
       <button
@@ -98,7 +105,7 @@ export function DeadlineRow({
       <button type="button" className="reminder-open" onClick={() => onShow(event.key)}>
         <span className={`row-title ${event.completed ? 'struck' : ''}`}>{event.title}</span>
         <span className="row-meta">
-          <span className={isOverdue(event) ? 'when-overdue' : ''}>{when.text}</span>
+          <span className={isOverdue(event) ? 'when-overdue' : ''}>{dueLabel(event, today)}</span>
           <CategoryChip category={event.category} />
         </span>
       </button>

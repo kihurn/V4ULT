@@ -129,7 +129,7 @@ export function Reminders({
         </div>
       </form>
       {error && <p className="error-line">{error}</p>}
-      <CalendarNotice calendar={calendar} />
+      <CalendarNotice calendar={calendar} sheetOpen={sheet !== null} />
       {due.open.length > 0 && (
         <section className="group" aria-label="Deadlines">
           <h2 className={`group-label ${due.open.some((e) => isOverdue(e)) ? 'danger' : ''}`}>
