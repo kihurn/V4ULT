@@ -153,7 +153,8 @@ waiting to be applied (`deferred.jsonl`, `lexicon_pending.jsonl`) cannot be rebu
 - When the memory writer adds or replaces a fact under `Assistant/`, it links the names (file
   name or alias, three characters or more) of notes in `Assistant/Memory/`. A name stays plain
   if two of those notes share it, or if any other note in the vault has the same file name.
-  Links do not count when facts are compared. Notes outside `Assistant/` are never edited.
+  A fact is matched as typed first; failing that, links are ignored if only one fact then fits
+  and it links no text elsewhere. Notes outside `Assistant/` are never edited.
 
 To link facts written earlier, on the laptop. The first command is a dry run that prints the
 diff and writes nothing:
@@ -163,9 +164,11 @@ cd ~/v4ult/hub
 .venv/bin/python scripts/backfill_links.py --vault ~/vault
 ```
 
-Read the diff, then add `--apply`. A note changed in the last 5 seconds is skipped and listed;
-run it again for those. The script sees only file times, not when Syncthing delivered a file,
-so run it while nobody is editing the memory notes.
+Read the diff, then add `--apply`. Stop the hub and Kira's writes for that run
+(`sudo systemctl stop v4ult-hub`, then start it again): the script and the hub do not lock each
+other out. A note changed in the last 5 seconds is skipped and listed; run it again for those.
+The script sees only file times, not when Syncthing delivered a file, so edit no memory note
+meanwhile.
 
 ## Retrieval check
 
