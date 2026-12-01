@@ -1,4 +1,4 @@
-"""Tidy the changed ``Assistant/`` notes once, through the desktop's Ollama.
+"""Tidy the changed ``Assistant/`` notes once, by the "Clean up" rules.
 
     python scripts/format_assistant.py --vault ~/vault --data-dir ~/.local/share/v4ult-hub
 
@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 from v4ult_hub.config import HubSettings
-from v4ult_hub.format import Ollama, tidy_assistant
+from v4ult_hub.format import tidy_assistant
 
 
 class _NoIndex:
@@ -43,8 +43,6 @@ def main(argv: list[str] | None = None) -> int:
     for flag, name in (
         ("--vault", "vault_path"),
         ("--data-dir", "data_dir"),
-        ("--url", "ollama_url"),
-        ("--model", "ollama_model"),
     ):
         value = _default(name)
         parser.add_argument(flag, dest=name, default=value, required=value is None)
@@ -55,17 +53,13 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"no Assistant/ folder in {vault}")
     if data.resolve().is_relative_to(vault.resolve()):
         parser.error("the data dir must be outside the vault")
-    timeout = float(_default("ollama_timeout_s"))
-    model = Ollama(args.ollama_url, args.ollama_model, timeout)
     grace = float(_default("human_edit_grace_s"))
-    result = tidy_assistant(vault, data, model.ask, _NoIndex(), grace_s=grace)
+    result = tidy_assistant(vault, data, _NoIndex(), grace_s=grace)
     print(
         f"changed {len(result.changed)}, unchanged {len(result.unchanged)}, "
         f"skipped {len(result.skipped)}"
     )
-    if result.offline:
-        print("Desktop is off, try later")
-    return 1 if result.offline else 0
+    return 0
 
 
 if __name__ == "__main__":

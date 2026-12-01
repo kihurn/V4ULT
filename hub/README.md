@@ -399,47 +399,34 @@ calendar is off and the routes answer `not configured`.
 
 ## Format cleanup
 
-"Clean up" on a note (`POST /app/v1/format`, `{path, text}`) asks the desktop's Ollama to lay the
-text out in point form and returns line changes. It writes nothing. A change is offered only if
-the word lock passes: with Markdown marks removed, its words are exactly the old ones, in order.
-Frontmatter, code blocks, math, comments and tables are never sent. If the desktop is off the
-answer is 503.
+"Clean up" on a note (`POST /app/v1/format`, `{path, text}`) lays the text out by fixed rules
+(`layout.py`, on the hub, no model) and returns line changes. It writes nothing. A change is
+offered only if the word lock passes: with Markdown marks removed, its words are exactly the old
+ones, in order. Cleaning up a cleaned note changes nothing. Notes over 100,000 characters are
+refused (413).
 
-Settings: `V4ULT_HUB_OLLAMA_URL` (default `http://10.10.10.1:11434`),
-`V4ULT_HUB_OLLAMA_MODEL` (default `gemma4-12b-otto:latest`),
-`V4ULT_HUB_OLLAMA_TIMEOUT_S` (default 180).
+A note with no `##` heading (or deeper) is treated as raw text:
 
-To let the laptop, and only the laptop, reach the desktop's Ollama over the cable, run on the
-desktop. First as yourself, then quit Ollama from the tray and start it again:
+- The first line becomes the `#` title, if it is a short line (12 words, no ending punctuation).
+- A short line (10 words, no ending punctuation) that introduces a list or a sentence becomes
+  `##`. `Lecture 2`, `Topic 3`, `Chapter 1` and the like are `##`, and later headings `###`.
+- Plain lines under such a heading become `-` bullets. A short line alone between blank lines
+  stays as it is.
+- The term a bullet opens by defining (up to 5 words before `is`, `are`, `:` or `,`) is bolded.
+- In a note or under a heading named like to-do, checklist, grocery or packing, short lines
+  become `- [ ]`; so do plain lines in a block that already has a checkbox.
+- Blank lines between sibling bullets go.
 
-```powershell
-[Environment]::SetEnvironmentVariable('OLLAMA_HOST','10.10.10.1:11434','User')
-```
+Every note, raw or already Markdown, also gets a blank line before each heading, and bullets
+written right under a numbered item are indented under it.
 
-Then in an administrator PowerShell:
-
-```powershell
-New-NetFirewallRule -DisplayName "Ollama from laptop only" -Direction Inbound -Action Allow -Protocol TCP -LocalAddress 10.10.10.1 -LocalPort 11434 -RemoteAddress 10.10.10.2 -Profile Any
-```
-
-```powershell
-Get-NetFirewallApplicationFilter | Where-Object Program -like '*ollama*' | Get-NetFirewallRule | Format-Table DisplayName,Enabled,Action,Profile
-```
-
-Disable any broader allow rule the last command lists, or the new rule limits nothing.
-
-With this binding `127.0.0.1:11434` stops answering, which local clients such as
-`scripts/vault_chat.py` use by default. To keep it, leave `OLLAMA_HOST` on `127.0.0.1:11434`
-and forward the cable address instead (administrator, needs the IP Helper service); the
-firewall steps are the same:
-
-```powershell
-netsh interface portproxy add v4tov4 listenaddress=10.10.10.1 listenport=11434 connectaddress=127.0.0.1 connectport=11434
-```
+Never changed: frontmatter, code (fenced, indented, or lines that read as code), math, tables,
+quotes and callouts, `%%` and HTML comments, and lines that open with a link, embed, URL, HTML,
+tag or emphasis.
 
 After the nightly cleanup check (03:00) the hub tidies the `Assistant/` notes that changed since
-the last run, in the background. If the desktop is off nothing happens until the next night. "Run
-now" on the dashboard does not start it. To run it by hand (on the laptop, in `hub/`):
+the last run, in the background, by the same rules. "Run now" on the
+dashboard does not start it. To run it by hand (on the laptop, in `hub/`):
 
 ```sh
 .venv/bin/python scripts/format_assistant.py --vault ~/vault --data-dir ~/.local/share/v4ult-hub

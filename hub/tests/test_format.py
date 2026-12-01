@@ -2,13 +2,12 @@
 
 import importlib.util
 import itertools
-import json
 import os
 import threading
 import time
 import unicodedata
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from random import Random
 
 import pytest
 from fastapi.testclient import TestClient
@@ -236,21 +235,26 @@ def test_body_starts_after_frontmatter():
 
 
 class Fake:
-    """A model: ``reply`` maps the chunk it is sent to its answer."""
+    """A layout: ``reply`` maps the body it is given, as text, to the text it should be."""
 
     def __init__(self, reply):
         self.reply, self.seen = reply, []
 
-    def __call__(self, chunk, left_s=None):
-        self.seen.append(chunk)
-        return self.reply(chunk)
+    def __call__(self, lines, name):
+        text = "\n".join(lines)
+        self.seen.append(text)
+        return self.reply(text).split("\n")
+
+
+def run(text, reply):
+    return fmt.format_text(text, layout=Fake(reply))
 
 
 def replacing(*pairs):
-    def reply(chunk):
+    def reply(text):
         for old, new in pairs:
-            chunk = chunk.replace(old, new)
-        return chunk
+            text = text.replace(old, new)
+        return text
 
     return Fake(reply)
 
@@ -259,8 +263,18 @@ def spans(result):
     return [(c.start_line, c.end_line, c.before, c.after) for c in result.changes]
 
 
+def words(text):
+    return list(itertools.chain(*fmt._tokens(fmt.split_lines(text))[0]))
+
+
+def every_subset_keeps_the_words(text, changes):
+    for size in range(len(changes) + 1):
+        for ticked in itertools.combinations(changes, size):
+            assert words(fmt.apply_changes(text, list(ticked))) == words(text)
+
+
 def test_every_line_changed_still_gives_a_hunk_per_line():
-    result = fmt.format_text("one\ntwo\nthree", Fake(lambda _: "- one\n- two\n- three"))
+    result = run("one\ntwo\nthree", lambda _: "- one\n- two\n- three")
     assert spans(result) == [
         (0, 1, "one", "- one"),
         (1, 2, "two", "- two"),
@@ -270,23 +284,18 @@ def test_every_line_changed_still_gives_a_hunk_per_line():
     assert len({c.id for c in result.changes}) == 3
 
 
-def test_a_list_numbered_line_by_line_counts_across_hunks_and_parts():
-    result = fmt.format_text("a\nb\nc", Fake(lambda _: "1. a\n2. b\n3. c"))
+def test_a_list_numbered_line_by_line_counts_across_hunks():
+    result = run("a\nb\nc", lambda _: "1. a\n2. b\n3. c")
     assert len(result.changes) == 3 and result.rejected == 0
-    # The first line fills a part on its own.
-    text = "1. " + "w " * fmt.CHUNK_CHARS + "\nsecond"
-    model = replacing(("second", "2. second"))
-    result = fmt.format_text(text, model)
-    assert len(model.seen) == 2 and [c.after for c in result.changes] == ["2. second"]
 
 
 def test_a_number_after_a_refused_one_is_refused():
-    result = fmt.format_text("a\nb", Fake(lambda _: "500. a\n501. b"))
+    result = run("a\nb", lambda _: "500. a\n501. b")
     assert result.changes == [] and result.rejected == 2
 
 
 def test_a_hunk_that_turns_a_paragraph_into_code_is_refused():
-    result = fmt.format_text("a\nb", Fake(lambda _: "a\n\n    b"))
+    result = run("a\nb", lambda _: "a\n\n    b")
     assert result.changes == [] and result.rejected == 1
 
 
@@ -295,253 +304,183 @@ def test_a_hunk_that_turns_a_paragraph_into_code_is_refused():
     [
         ("- Topic\n\n    detail", "## Topic\n\n    detail"),
         ("- a\n\n    more", "a\n\n    more"),
+        # and out of it: under a list item that code is only a continuation
+        ("a\n| b |\n    code", "- a\n| b |\n    code"),
     ],
 )
-def test_a_hunk_that_turns_the_lines_after_it_into_code_is_refused(text, answer):
-    result = fmt.format_text(text, Fake(lambda _: answer))
+def test_a_hunk_that_changes_what_is_code_after_it_is_refused(text, answer):
+    result = run(text, lambda _: answer)
     assert result.changes == [] and result.rejected == 1
-
-
-def test_the_lines_after_a_hunk_are_checked_into_the_next_part():
-    text = "- " + "w " * fmt.CHUNK_CHARS + "\n\n    detail"
-    result = fmt.format_text(text, replacing(("- w", "## w")))
-    assert result.changes == [] and result.rejected == 1
-
-
-def test_pre_blocks_are_never_sent():
-    model = Fake(lambda c: c)
-    fmt.format_text("a\n<pre>\nsecret  x\n</pre>\nb", model)
-    assert "secret" not in "".join(model.seen) and "pre" not in "".join(model.seen)
-
-
-def test_a_part_without_an_answer_is_counted():
-    assert fmt.format_text("a", Fake(lambda _: None)).unanswered == 1
 
 
 def test_a_reworded_line_is_dropped_alone():
-    result = fmt.format_text("one\ntwo\nthree", Fake(lambda _: "- one\n- 2\n- three"))
+    result = run("one\ntwo\nthree", lambda _: "- one\n- 2\n- three")
     assert [c.after for c in result.changes] == ["- one", "- three"]
     assert result.rejected == 1
 
 
 def test_reordered_lines_are_all_refused():
-    result = fmt.format_text("one\ntwo", Fake(lambda _: "two\none"))
+    result = run("one\ntwo", lambda _: "two\none")
     assert result.changes == [] and result.rejected >= 1
 
 
 def test_a_split_line_is_one_hunk():
-    result = fmt.format_text("a b c\nd", Fake(lambda _: "- a\n- b c\nd"))
+    result = run("a b c\nd", lambda _: "- a\n- b c\nd")
     assert spans(result) == [(0, 1, "a b c", "- a\n- b c")]
 
 
 def test_joined_lines_are_one_hunk():
-    result = fmt.format_text("a\nb", Fake(lambda _: "a b"))
-    assert spans(result) == [(0, 2, "a\nb", "a b")]
+    assert spans(run("a\nb", lambda _: "a b")) == [(0, 2, "a\nb", "a b")]
 
 
 def test_inserted_blank_lines_never_make_an_empty_side():
-    result = fmt.format_text("head\nbody", Fake(lambda _: "## head\n\nbody"))
+    result = run("head\nbody", lambda _: "## head\n\nbody")
     assert all(c.end_line > c.start_line for c in result.changes)
     assert fmt.apply_changes("head\nbody", result.changes) == "## head\n\nbody"
 
 
 def test_no_change_no_hunks():
-    assert fmt.format_text("## a\n\n- b\n", Fake(lambda c: c)).changes == []
+    assert run("## a\n\n- b\n", lambda c: c).changes == []
 
 
 def test_trailing_space_only_changes_are_not_offered():
-    assert fmt.format_text("a  \nb", Fake(lambda _: "a\nb")).changes == []
+    assert run("a  \nb", lambda _: "a\nb").changes == []
 
 
-def test_frontmatter_is_never_sent_and_lines_are_offset():
+def test_frontmatter_is_never_given_and_lines_are_offset():
     text = "---\ntitle: secret plan\ntags: [x]\n---\nfirst\nsecond"
-    model = replacing(("second", "- second"))
-    result = fmt.format_text(text, model)
-    assert "secret" not in "".join(model.seen) and "---" not in "".join(model.seen)
+    layout = replacing(("second", "- second"))
+    result = fmt.format_text(text, layout=layout)
+    assert layout.seen == ["first\nsecond"]
     assert spans(result) == [(5, 6, "second", "- second")]
     assert fmt.apply_changes(text, result.changes).startswith(text[: text.index("first")])
 
 
-def test_frontmatter_alone_asks_nothing():
-    model = Fake(lambda c: c)
-    assert fmt.format_text("---\na: 1\n---\n", model).changes == []
-    assert model.seen == []
-
-
-def test_code_is_never_sent_or_changed():
-    text = "intro\n```\nsecret_code()\n```\noutro"
-    model = replacing(("intro", "- intro"), ("outro", "- outro"))
-    result = fmt.format_text(text, model)
-    assert "secret_code" not in "".join(model.seen)
-    assert [(c.start_line, c.end_line) for c in result.changes] == [(0, 1), (4, 5)]
-
-
-def test_a_fence_the_model_invents_is_refused():
-    result = fmt.format_text("x = 1", Fake(lambda c: f"~~~\n{c}\n~~~\nmore"))
-    assert result.changes == []
-
-
-def test_a_fence_around_the_whole_answer_is_stripped():
-    result = fmt.format_text("a", Fake(lambda _: "```markdown\n- a\n```"))
-    assert [c.after for c in result.changes] == ["- a"]
-
-
-def test_no_answer_changes_nothing():
-    assert fmt.format_text("a b", Fake(lambda _: None)).changes == []
-
-
-def test_a_long_note_goes_in_pieces():
-    text = "\n\n".join(f"para {i} " + "word " * 60 for i in range(40))
-    model = Fake(lambda c: c.replace("para", "## para"))
-    result = fmt.format_text(text, model)
-    assert len(model.seen) > 1 and max(map(len, model.seen)) <= fmt.CHUNK_CHARS
-    assert len(result.changes) == 40
-    assert fmt.apply_changes(text, result.changes) == text.replace("para", "## para")
+def test_a_fence_the_layout_invents_is_refused():
+    assert run("x = 1", lambda c: f"~~~\n{c}\n~~~\nmore").changes == []
 
 
 @pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])
 def test_line_endings_and_bom_are_kept(newline):
-    text = "\ufeffone\ntwo\nkeep\n".replace("\n", newline)
-    result = fmt.format_text(text, replacing(("one", "- one"), ("two", "- two\n")))
+    text = "﻿one\ntwo\nkeep\n".replace("\n", newline)
+    result = fmt.format_text(text, layout=replacing(("one", "- one"), ("two", "- two\n")))
     first = result.changes[0]
-    assert (first.start_line, first.before) == (0, "\ufeffone")
+    assert (first.start_line, first.before) == (0, "﻿one")
     out = fmt.apply_changes(text, result.changes)
-    assert out.startswith("\ufeff- one" + newline) and out.endswith("keep" + newline)
+    assert out.startswith("﻿- one" + newline) and out.endswith("keep" + newline)
     assert set(out.replace(newline, "")) & {"\r", "\n"} == set()
 
 
 def test_any_ticked_subset_keeps_every_word():
     text = "alpha beta\ngamma\n\ndelta epsilon\nzeta\neta"
     answer = "## alpha beta\n- gamma\n\n- delta\n- epsilon\nzeta eta\nrubbish"
-    changes = fmt.format_text(text, Fake(lambda _: answer)).changes
+    changes = run(text, lambda _: answer).changes
     assert changes
-    for size in range(len(changes) + 1):
-        for ticked in itertools.combinations(changes, size):
-            out = fmt.apply_changes(text, list(ticked))
-            assert fmt.word_lock(text.split("\n"), out.split("\n"))
+    every_subset_keeps_the_words(text, changes)
     starts = [c.start_line for c in changes]
     assert starts == sorted(starts)
     assert all(a.end_line <= b.start_line for a, b in itertools.pairwise(changes))
 
 
-def test_a_budget_stops_before_a_part_that_would_not_finish_in_time():
-    text = "\n\n".join(f"para {i} " + "word " * 60 for i in range(40))
-    now, given = [0.0], []
+# -- the rules
 
-    def slow(chunk, left_s):
-        given.append(left_s)
-        now[0] += 50
-        return chunk.replace("para", "## para")
-
-    result = fmt.format_text(text, slow, budget_s=170, clock=lambda: now[0])
-    assert now[0] == 150 and 0 < len(result.changes) < 40
-    assert given == [170, 120, 70]
+FIXTURES = Path(__file__).parent / "fixtures" / "format"
+NAMES = sorted(p.name.removesuffix(".in.md") for p in FIXTURES.glob("*.in.md"))
 
 
-# -- Ollama
+def fixture(name, side):
+    return (FIXTURES / f"{name}.{side}.md").read_text(encoding="utf-8")
 
 
-class FakeOllama:
-    def __init__(self):
-        self.reply = lambda chunk: f"- {chunk}"
-        self.done_reason, self.status, self.requests = "stop", 200, []
-        self.version_status = 200
-        outer = self
-
-        class Handler(BaseHTTPRequestHandler):
-            def log_message(self, *args):
-                pass
-
-            def _send(self, status, body):
-                data = json.dumps(body).encode()
-                self.send_response(status)
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
-
-            def do_GET(self):
-                self._send(outer.version_status, {"version": "0"})
-
-            def do_POST(self):
-                sent = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                outer.requests.append((self.path, sent))
-                content = outer.reply(sent["messages"][-1]["content"])
-                body = {"message": {"content": content}, "done_reason": outer.done_reason}
-                self._send(outer.status, body)
-
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self.server.server_port}"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-
-    def close(self):
-        self.server.shutdown()
-        self.server.server_close()
+def format_all(text, name=""):
+    result = fmt.format_text(text, name=name)
+    assert result.rejected == 0  # a rule that the word lock refuses is a broken rule
+    return fmt.apply_changes(text, result.changes)
 
 
-@pytest.fixture
-def ollama():
-    fake = FakeOllama()
-    yield fake
-    fake.close()
+def test_there_are_fixtures():
+    assert len(NAMES) >= 8
 
 
-def test_client_sends_a_bounded_deterministic_request(ollama):
-    assert fmt.Ollama(ollama.url, "m", 5).ask("hello") == "- hello"
-    path, sent = ollama.requests[0]
-    assert path == "/api/chat" and sent["model"] == "m"
-    assert sent["stream"] is False and sent["think"] is False
-    assert sent["options"]["temperature"] == 0
-    assert sent["options"]["num_ctx"] >= 8192 and sent["options"]["num_predict"] > 0
+@pytest.mark.parametrize("name", NAMES)
+def test_golden(name):
+    text, expected = fixture(name, "in"), fixture(name, "out")
+    out = format_all(text, name)
+    assert out == expected
+    assert words(out) == words(text)
+    assert fmt.format_text(expected, name=name).changes == []
 
 
-def test_client_ignores_a_truncated_answer(ollama):
-    ollama.done_reason = "length"
-    assert fmt.Ollama(ollama.url, "m", 5).ask("hello") is None
+@pytest.mark.parametrize("newline", ["\r\n", "\r"])
+def test_golden_with_other_line_endings(newline):
+    text = "﻿" + fixture("lectures", "in").replace("\n", newline)
+    expected = "﻿" + fixture("lectures", "out").replace("\n", newline)
+    assert format_all(text, "lectures") == expected
 
 
-@pytest.mark.parametrize("status", [404, 500])
-def test_client_skips_a_part_the_model_fails_on(ollama, status):
-    ollama.status = status
-    assert fmt.Ollama(ollama.url, "m", 5).ask("hello") is None
+@pytest.mark.parametrize("name", ["packing", "light-fixes"])
+def test_any_ticked_subset_of_a_fixture_keeps_every_word(name):
+    text = fixture(name, "in")
+    every_subset_keeps_the_words(text, fmt.format_text(text, name=name).changes)
 
 
-def test_client_waits_no_longer_than_the_time_left(ollama):
-    def slow(chunk):
-        time.sleep(1)
-        return chunk
+PIECES = [
+    "", "", "  ", "Title", "Lecture 2", "Grocery list", "short line", "end,", "Term: a value",
+    "AI is the broad field", "this is a sentence that ends here.", "1. one", "2) two",
+    "- dash", " - one space", "  - two space", "    - four", "   continued", "* star", "+ plus",
+    "[ ] box", "- [x] done", "## Head", "# Top", "> quote", "```", "$$", "<!--", "-->", "%%",
+    "---", "===", "| a | b |", "|---|---|", "a | b", "--|--", "[[Link]]", "![[e.png]]",
+    "x = foo(1)", "print(x)", "# comment", "\ttab", "-5 degrees", "• apple", "**bold** is here",
+    "<pre>", "</pre>", "#tag", "- ", "1.", "`code` is x", "a ", "10 000 is big",
+]  # fmt: skip
 
-    ollama.reply = slow
+
+def test_rules_on_random_notes_settle_and_keep_every_word():
+    random = Random(1)
+    for _ in range(3000):
+        text = "\n".join(random.choice(PIECES) for _ in range(random.randint(1, 12)))
+        name = random.choice(["a", "todo"])
+        result = fmt.format_text(text, name=name)
+        out = fmt.apply_changes(text, result.changes)
+        assert words(out) == words(text), repr(text)
+        if not result.rejected:
+            assert fmt.format_text(out, name=name).changes == [], repr(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "buy milk",  # one line is no title
+        "## Mine\nplain prose stays\n**bold** stays",  # Markdown already
+        "Title\n\nprose under the title only, it stays prose.",
+        "```\nTitle\nshort line\n- a\n```",
+        "> Title\n> text",
+    ],
+)
+def test_rules_leave_these_alone(text):
+    assert [c for c in fmt.format_text(text).changes if c.after != "# Title"] == []
+
+
+def test_the_note_name_marks_a_checklist():
+    assert format_all("Shop\n\nmilk\neggs", "Groceries") == "# Shop\n\n- [ ] milk\n- [ ] eggs"
+    assert format_all("Shop\n\nmilk\neggs", "Notes") == "# Shop\n\nmilk\neggs"
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["- it is small", "- Q: why", "- a = b, c", "- x_y is odd", "- one two three four five six, x"],
+)
+def test_no_term_is_bolded_here(line):
+    assert format_all(f"Title\n{line}") == f"# Title\n{line}"
+
+
+def test_a_long_note_is_quick():
+    text = (
+        "Title\n\n" + "Topic words\n- Term is here\n\n" * 500
+    )  # far denser in changes than a real note
     started = time.monotonic()
-    assert fmt.Ollama(ollama.url, "m", 30).ask("hello", 0.2) is None
-    assert time.monotonic() - started < 0.9
-
-
-def test_client_skips_a_part_when_the_connection_drops_after_the_check(ollama):
-    def drop(chunk):
-        raise ConnectionError  # the handler dies and the socket closes with no answer
-
-    ollama.reply = drop
-    ollama.server.handle_error = lambda *args: None
-    assert fmt.Ollama(ollama.url, "m", 5).ask("hello") is None
-
-
-def test_client_failing_version_check_is_unavailable(ollama):
-    ollama.version_status = 500
-    with pytest.raises(fmt.OllamaUnavailable):
-        fmt.Ollama(ollama.url, "m", 5).ask("hello")
-    assert ollama.requests == []
-
-
-def test_client_nothing_listening_is_unavailable():
-    with pytest.raises(fmt.OllamaUnavailable):
-        fmt.Ollama("http://127.0.0.1:9", "m", 5).ask("hello")
-
-
-def test_settings_defaults(tmp_path):
-    settings = HubSettings(vault_path=tmp_path, data_dir=tmp_path, token="t")
-    assert settings.ollama_url == "http://10.10.10.1:11434"
-    assert settings.ollama_model == "gemma4-12b-otto:latest"
-    assert settings.ollama_timeout_s > 0
+    assert fmt.format_text(text).changes
+    assert time.monotonic() - started < 20
 
 
 # -- the route
@@ -549,47 +488,37 @@ def test_settings_defaults(tmp_path):
 OWNER = "owner@example.com"
 
 
-def app_client(tmp_path, url, headers=None):
+def app_client(tmp_path, headers=None):
     headers = {"Tailscale-User-Login": OWNER} if headers is None else headers
-    settings = HubSettings(
-        vault_path=tmp_path / "vault",
-        data_dir=tmp_path / "data",
-        token="t",
-        ollama_url=url,
-        ollama_timeout_s=5,
-    )
+    settings = HubSettings(vault_path=tmp_path / "vault", data_dir=tmp_path / "data", token="t")
     app = create_dashboard_app(HubCore.build(settings, HashEmbedder()), OWNER, None)
     return TestClient(app, client=("127.0.0.1", 50000), headers=headers)
 
 
-def test_route_returns_changes_and_writes_nothing(tmp_path, ollama):
-    client = app_client(tmp_path, ollama.url)
-    res = client.post("/app/v1/format", json={"path": "Notes/a.md", "text": "hello"})
+def test_route_returns_changes_and_writes_nothing(tmp_path):
+    client = app_client(tmp_path)
+    body = {"path": "Notes/todo.md", "text": "Shop\nmilk"}
+    res = client.post("/app/v1/format", json=body)
     assert res.status_code == 200
-    [change] = res.json()["changes"]
-    assert change.pop("id")
-    assert change == {"start_line": 0, "end_line": 1, "before": "hello", "after": "- hello"}
-    assert not (tmp_path / "vault" / "Notes" / "a.md").exists()
+    changes = res.json()["changes"]
+    assert all(change.pop("id") for change in changes)
+    assert changes == [
+        {"start_line": 0, "end_line": 1, "before": "Shop", "after": "# Shop"},
+        {"start_line": 1, "end_line": 2, "before": "milk", "after": "- [ ] milk"},
+    ]
+    assert not (tmp_path / "vault" / "Notes" / "todo.md").exists()
 
 
-def test_route_503_when_ollama_is_unreachable(tmp_path):
-    client = app_client(tmp_path, "http://127.0.0.1:9")
-    res = client.post("/app/v1/format", json={"path": "Notes/a.md", "text": "hello"})
-    assert (res.status_code, res.json()) == (503, {"detail": "Desktop is off, try later"})
-
-
-def test_route_needs_the_owner(tmp_path, ollama):
-    client = app_client(tmp_path, ollama.url, headers={})
+def test_route_needs_the_owner(tmp_path):
+    client = app_client(tmp_path, headers={})
     assert client.post("/app/v1/format", json={"path": "a.md", "text": "x"}).status_code == 403
-    assert ollama.requests == []
 
 
-def test_route_refuses_bad_and_huge_bodies(tmp_path, ollama):
-    client = app_client(tmp_path, ollama.url)
+def test_route_refuses_bad_and_huge_bodies(tmp_path):
+    client = app_client(tmp_path)
     assert client.post("/app/v1/format", json={"text": "x"}).status_code == 422
     huge = {"path": "a.md", "text": "x" * (fmt.MAX_CHARS + 1)}
     assert client.post("/app/v1/format", json=huge).status_code == 413
-    assert ollama.requests == []
 
 
 # -- the Assistant/ batch
@@ -603,7 +532,6 @@ class Env:
         self.core = HubCore.build(settings, HashEmbedder(), clock=lambda: self.now)
         for path in (self.vault / "Assistant").rglob("*.md"):
             path.unlink()  # the seeds
-        self.model = Fake(lambda c: c.replace("tidy me", "- tidy me"))
 
     def write(self, rel, text):
         path = self.vault / rel
@@ -611,11 +539,10 @@ class Env:
         path.write_bytes(text.encode())
         return path
 
-    def run(self, ask=None):
+    def run(self):
         return fmt.tidy_assistant(
             self.vault,
             self.data,
-            ask or self.model,
             self.core.indexer,
             grace_s=5.0,
             clock=lambda: self.now,
@@ -631,26 +558,30 @@ def env(tmp_path):
     return Env(tmp_path)
 
 
-def test_batch_tidies_logs_once_and_remembers(env):
-    note = env.write("Assistant/Sessions/s.md", "---\ntype: session\n---\r\ntidy me\r\n")
+# Notes the rules change in one way: a blank line goes before the heading.
+MESSY, TIDIED = b"a\n## T\n", b"a\n\n## T\n"
+
+
+def test_batch_tidies_logs_once_and_remembers(env, monkeypatch):
+    head = "---\r\ntype: session\r\n---\r\n"
+    note = env.write("Assistant/Sessions/s.md", head + "a\r\n## T\r\n")
     result = env.run()
     assert result.changed == ["Assistant/Sessions/s.md"]
-    assert note.read_bytes() == b"---\ntype: session\n---\r\n- tidy me\r\n"
+    assert note.read_bytes() == (head + "a\r\n\r\n## T\r\n").encode()
     assert env.log().count("Assistant/Sessions/s.md") == 1
-    asked = len(env.model.seen)
-    assert env.run().changed == [] and len(env.model.seen) == asked
-    note.write_bytes(note.read_bytes() + b"tidy me too\r\n")
+    with monkeypatch.context() as patched:
+        patched.setattr(fmt, "format_text", None)  # a done note is not looked at again
+        assert env.run().skipped == []
+    note.write_bytes(note.read_bytes() + b"c\r\n## U\r\n")
     assert env.run().changed == ["Assistant/Sessions/s.md"]
 
 
 def test_batch_only_touches_assistant_and_never_the_changelog(env):
-    user = env.write("Notes/mine.md", "tidy me\n")
-    log = env.write("Assistant/Changelog.md", "tidy me\n")
-    conflict = env.write("Assistant/a.sync-conflict-1.md", "tidy me\n")
+    paths = ["Notes/mine.md", "Assistant/Changelog.md", "Assistant/a.sync-conflict-1.md"]
+    notes = [env.write(rel, MESSY.decode()) for rel in paths]
     assert env.run().changed == []
-    assert env.model.seen == []
-    for path in (user, log, conflict):
-        assert path.read_bytes() == b"tidy me\n"
+    for path in notes:
+        assert path.read_bytes() == MESSY
 
 
 def test_batch_does_not_write_a_note_with_nothing_to_change(env):
@@ -662,129 +593,87 @@ def test_batch_does_not_write_a_note_with_nothing_to_change(env):
 
 
 def test_batch_leaves_a_note_being_edited_for_next_time(env):
-    note = env.write("Assistant/a.md", "tidy me\n")
+    note = env.write("Assistant/a.md", MESSY.decode())
     env.now = note.stat().st_mtime + 1
     assert env.run().skipped == ["Assistant/a.md"]
-    assert note.read_bytes() == b"tidy me\n"
+    assert note.read_bytes() == MESSY
     env.now += 3600
     assert env.run().changed == ["Assistant/a.md"]
 
 
-def test_batch_never_overwrites_an_edit_made_while_the_model_ran(env):
-    note = env.write("Assistant/a.md", "tidy me\n")
+def test_batch_never_overwrites_an_edit_made_meanwhile(env, monkeypatch):
+    note = env.write("Assistant/a.md", MESSY.decode())
+    real = fmt.format_text
 
-    def edit_meanwhile(chunk, left_s):
+    def edit_meanwhile(*args, **kwargs):
         note.write_bytes(b"the human typed\n")
-        return f"- {chunk}"
+        return real(*args, **kwargs)
 
-    assert env.run(edit_meanwhile).skipped == ["Assistant/a.md"]
+    monkeypatch.setattr(fmt, "format_text", edit_meanwhile)
+    assert env.run().skipped == ["Assistant/a.md"]
     assert note.read_bytes() == b"the human typed\n"
-
-
-def test_batch_stops_when_the_desktop_is_off_and_retries(env):
-    env.write("Assistant/a.md", "tidy me\n")
-    env.write("Assistant/b.md", "tidy me\n")
-    calls = []
-
-    def off(chunk, left_s):
-        calls.append(chunk)
-        raise fmt.OllamaUnavailable("off")
-
-    result = env.run(off)
-    assert result.offline and len(calls) == 1
-    assert env.run().changed == ["Assistant/a.md", "Assistant/b.md"]
-
-
-def test_batch_tries_a_failed_part_again(env):
-    note = env.write("Assistant/a.md", "tidy me\n")
-    assert env.run(Fake(lambda _: None)).skipped == ["Assistant/a.md"]
-    assert env.run().changed == ["Assistant/a.md"]
-    assert note.read_bytes() == b"- tidy me\n"
-
-
-def test_batch_tries_the_rest_of_a_half_done_note_again(env):
-    text = "tidy me\n```\nx\n```\ntidy me\n"
-    env.write("Assistant/a.md", text)
-    answers = iter(["- tidy me", None])
-    assert env.run(Fake(lambda _: next(answers))).changed == ["Assistant/a.md"]
-    assert env.run().changed == ["Assistant/a.md"]
 
 
 def test_batch_one_bad_note_does_not_stop_the_rest(env):
     (env.vault / "Assistant").mkdir(exist_ok=True)
     (env.vault / "Assistant/a.md").write_bytes(b"\xff\xfe")
-    env.write("Assistant/b.md", "tidy me\n")
+    env.write("Assistant/b.md", MESSY.decode())
     result = env.run()
     assert result.skipped == ["Assistant/a.md"] and result.changed == ["Assistant/b.md"]
 
 
+def test_batch_never_reindents_a_list_item(env):
+    note = env.write("Assistant/a.md", "1. a\n- b\n")  # the memory writer matches on "- "
+    assert env.run().unchanged == ["Assistant/a.md"]
+    assert note.read_bytes() == b"1. a\n- b\n"
+
+
 def test_batch_keeps_memory_facts_matchable(env):
-    text = "# Ana\n- likes green tea\n- [[Bo]] is a friend\nloose line\n"
+    text = "# Ana\n- likes green tea\n- [[Bo]] is a friend\n## More\nloose line\n1. x\n- y\n"
     note = env.write("Assistant/Memory/People/Ana.md", text)
-    answer = "## Ana\n- likes **green tea**\n  - [[Bo]] is a friend\n- loose line"
-    assert env.run(Fake(lambda _: answer)).changed
+    before = list(list_items(text.split("\n")).values())
+    env.run()
     out = note.read_text(encoding="utf-8")
-    facts = list(list_items(out.split("\n")).values())
-    assert ("- ", "likes green tea") in facts and ("- ", "[[Bo]] is a friend") in facts
-    assert "- loose line" in out and out.startswith("# Ana\n")
+    assert all(fact in list(list_items(out.split("\n")).values()) for fact in before)
+    assert out.startswith("# Ana\n")
 
 
 def test_batch_keeps_the_lexicon_readable(env):
-    text = "words\n\n| term | respelling | stt_hint |\n| --- | --- | --- |\n| Kira | KEE-ra |  |\n"
+    text = "Words\n\n| term | respelling | stt_hint |\n| --- | --- | --- |\n| Kira | KEE-ra |  |\n"
     env.write("Assistant/Lexicon.md", text)
     before = read_lexicon(env.vault)
-    env.run(Fake(lambda c: f"## {c}"))
+    env.run()
     assert read_lexicon(env.vault) == before
 
 
 # -- the script
 
 
-def test_script_runs_the_batch_once(tmp_path, ollama, capsys):
+def test_script_runs_the_batch_once(tmp_path, capsys):
     note = tmp_path / "vault" / "Assistant" / "a.md"
     note.parent.mkdir(parents=True)
-    note.write_bytes(b"hello\n")
+    note.write_bytes(MESSY)
     os.utime(note, (time.time() - 3600,) * 2)
     argv = ["--vault", str(tmp_path / "vault"), "--data-dir", str(tmp_path / "data")]
-    assert format_assistant.main([*argv, "--url", ollama.url]) == 0
-    assert note.read_bytes() == b"- hello\n"
+    assert format_assistant.main(argv) == 0
+    assert note.read_bytes() == TIDIED
     assert "changed 1" in capsys.readouterr().out
-
-
-def test_script_says_when_the_desktop_is_off(tmp_path, capsys):
-    note = tmp_path / "vault" / "Assistant" / "a.md"
-    note.parent.mkdir(parents=True)
-    note.write_bytes(b"hello\n")
-    argv = ["--vault", str(tmp_path / "vault"), "--data-dir", str(tmp_path / "data")]
-    assert format_assistant.main([*argv, "--url", "http://127.0.0.1:9"]) == 1
-    assert "Desktop is off" in capsys.readouterr().out
-    assert note.read_bytes() == b"hello\n"
 
 
 # -- the nightly batch
 
 
-def batch(env, url):
-    env.core.settings.ollama_url = url
-    env.core.settings.ollama_timeout_s = 5
+def batch(env):
     return fmt.AssistantBatch(env.core.settings, env.core.indexer, clock=lambda: env.now)
 
 
-def test_nightly_batch_tidies_and_the_hub_knows_its_own_write(env, ollama):
-    ollama.reply = lambda chunk: chunk.replace("tidy me", "- tidy me")
-    note = env.write("Assistant/Profile.md", "tidy me\n")
-    batch(env, ollama.url).start().join(30)
-    assert note.read_bytes() == b"- tidy me\n"
+def test_nightly_batch_tidies_and_the_hub_knows_its_own_write(env):
+    note = env.write("Assistant/Profile.md", MESSY.decode())
+    batch(env).start().join(30)
+    assert note.read_bytes() == TIDIED
     # Within the grace period of that write: taken for a human's, it would count as recent.
     now = note.stat().st_mtime + 1
     assert not vaultio.is_human_recent(note, env.core.indexer, now, 5.0, vault=env.vault)
-
-
-def test_nightly_batch_does_nothing_when_the_desktop_is_off(env):
-    note = env.write("Assistant/a.md", "tidy me\n")
-    batch(env, "http://127.0.0.1:9").start().join(30)
-    assert note.read_bytes() == b"tidy me\n" and env.log() == ""
-    assert not (env.data / "format").exists()
 
 
 def test_nightly_batch_never_runs_twice_at_once(env, monkeypatch):
@@ -797,7 +686,7 @@ def test_nightly_batch_never_runs_twice_at_once(env, monkeypatch):
         return fmt.Tidied()
 
     monkeypatch.setattr(fmt, "tidy_assistant", slow)
-    nightly = batch(env, "http://127.0.0.1:9")
+    nightly = batch(env)
     first = nightly.start()  # returns while the batch still runs
     assert entered.wait(30)
     assert nightly.start() is None
@@ -812,7 +701,7 @@ def test_nightly_batch_failure_is_logged_and_the_next_still_runs(env, monkeypatc
         raise RuntimeError("boom")
 
     monkeypatch.setattr(fmt, "tidy_assistant", broken)
-    nightly = batch(env, "http://127.0.0.1:9")
+    nightly = batch(env)
     nightly.start().join(30)
     nightly.start().join(30)
     assert caplog.text.count("the Assistant/ tidy-up failed") == 2

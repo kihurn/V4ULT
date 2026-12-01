@@ -71,7 +71,7 @@ def _router(core: HubCore) -> APIRouter:
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    api.include_router(format_router(core.settings, _Route))
+    api.include_router(format_router(_Route))
 
     # Plain "def": the core blocks, so FastAPI runs these in its thread pool.
     @api.post("/search")
