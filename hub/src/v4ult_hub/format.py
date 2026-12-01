@@ -26,7 +26,8 @@ from pydantic import BaseModel
 from v4ult_hub import vaultio
 from v4ult_hub.config import HubSettings
 from v4ult_hub.indexer import Indexer, is_ignored
-from v4ult_hub.layout import layout_pass
+from v4ult_hub.labels import Labeller, judge
+from v4ult_hub.layout import Judged, layout_pass
 from v4ult_hub.lexicon import _lines, _scan, replace_file
 from v4ult_hub.writer import list_items
 
@@ -315,10 +316,10 @@ def _hunks(old: list[str], new: list[str]) -> list[tuple[int, int, int, int]]:
     return hunks
 
 
-def lay_out(lines: list[str], name: str = "") -> list[str]:
+def lay_out(lines: list[str], name: str = "", judged: Judged | None = None) -> list[str]:
     """``lines`` laid out by the rules until they change no more."""
     for _ in range(_PASSES):
-        new = layout_pass(lines, protected(lines), name)
+        new = layout_pass(lines, protected(lines), name, judged)
         if new == lines:
             break
         lines = new
@@ -390,6 +391,32 @@ def apply_changes(text: str, changes: list[Change]) -> str:
     return "".join(parts)
 
 
+# -- the rules, helped by the local model
+
+
+def model_layout(labeller: Labeller) -> Callable[[list[str], str], list[str]]:
+    """``lay_out`` with the model's judgment calls; the rules alone where it gives none."""
+
+    def layout(lines: list[str], name: str) -> list[str]:
+        deadline = labeller.deadline()
+        # Laying out can raise a new question. It is asked now, not at the next "Clean up",
+        # which therefore changes nothing.
+        for _ in range(_PASSES):
+            try:
+                judged = judge(labeller, lines, protected(lines), deadline)
+            except Exception:  # Clean up must work without the model
+                log.exception("asking the format model failed")
+                return lay_out(lines, name)
+            new = lay_out(lines, name, judged)
+            settled = new == lines or not judged.complete
+            lines = new
+            if settled:
+                break
+        return lines
+
+    return layout
+
+
 # -- the route
 
 
@@ -402,15 +429,26 @@ class Changes(BaseModel):
     changes: list[Change]
 
 
-def format_router(route_class: type[APIRoute]) -> APIRouter:
+def format_router(route_class: type[APIRoute], settings: HubSettings) -> APIRouter:
     """``POST /format``, for the dashboard's router. Reads and writes no note."""
     api = APIRouter(route_class=route_class)
+    layout = lay_out
+    if settings.format_model:
+        layout = model_layout(
+            Labeller(
+                settings.format_url,
+                settings.format_model,
+                settings.format_num_gpu,
+                settings.data_dir,
+            )
+        )
 
     @api.post("/format")
     def format_note(body: FormatBody) -> Changes:
         if len(body.text) > MAX_CHARS:
             raise HTTPException(413, "note too long to clean up")
-        result = format_text(body.text, name=PurePosixPath(body.path).stem)
+        name = PurePosixPath(body.path).stem
+        result = format_text(body.text, name=name, layout=layout)
         log.info("format: %d change(s), %d refused", len(result.changes), result.rejected)
         return Changes(changes=result.changes)
 

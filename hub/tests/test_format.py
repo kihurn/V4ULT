@@ -536,9 +536,14 @@ def test_a_long_note_is_quick():
 OWNER = "owner@example.com"
 
 
-def app_client(tmp_path, headers=None):
+def app_client(tmp_path, headers=None, format_model=""):
     headers = {"Tailscale-User-Login": OWNER} if headers is None else headers
-    settings = HubSettings(vault_path=tmp_path / "vault", data_dir=tmp_path / "data", token="t")
+    settings = HubSettings(
+        vault_path=tmp_path / "vault",
+        data_dir=tmp_path / "data",
+        token="t",
+        format_model=format_model,
+    )
     app = create_dashboard_app(HubCore.build(settings, HashEmbedder()), OWNER, None)
     return TestClient(app, client=("127.0.0.1", 50000), headers=headers)
 

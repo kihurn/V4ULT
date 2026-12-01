@@ -4,9 +4,15 @@
 A note with no ``##`` heading is raw: its short standalone lines become headings, the lines
 under them bullets, and so on. A note that has one is Markdown already and gets only the
 light fixes: sub-points indented under their number, a blank line before each heading.
+
+For a raw note a local model may add to the rules (``Judged``): headings they miss, and the
+term to bold in a bullet. It picks among what ``candidates`` offers; it writes nothing.
 """
 
+import itertools
 import re
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 
 _ITEM = re.compile(r"([ \t]*)([-*+]|\d{1,3}[.)])(?:[ \t]+|$)")
 _HEADING = re.compile(r" {0,3}#{1,6}(?:[ \t]|$)")
@@ -25,6 +31,8 @@ _CODE_LIKE = re.compile(
 _SECTION = re.compile(
     r"(?:lecture|topic|chapter|week|unit|module|part|section|tutorial) *\d+", re.IGNORECASE
 )
+# Also words in sentences ("mod 26 arithmetic"): a section only alone, under a gap or heading.
+_SHORT_SECTION = re.compile(r"(?:mod|tut)\.? *\d+", re.IGNORECASE)
 # A note is a checklist by its name or title only when that is little but the list word.
 _LIST_NAME = re.compile(
     r"(?:to[ -]?dos?|checklist|groceries|(?:grocery|shopping|packing) list)", re.IGNORECASE
@@ -36,6 +44,11 @@ _LIST_LABEL = re.compile(
 _LABEL_WORDS = 4
 _NOT_A_HEADING = re.compile(r"(?:q|a|note)\s*:", re.IGNORECASE)
 _TERM_END = re.compile(r" is | are |: |, ")
+_CHOSEN_END = re.compile(r"[,:]| \(| (?:is|are|which|-) ")  # what may follow the model's term
+# A value, an address, a command with identifiers or a step in an example: no heading, whatever stands around it.
+_NOT_A_LABEL = re.compile(r"->|=|_|:\s*\S|\d+\.\d+\.\d+|^e\.?g\.?$", re.IGNORECASE)
+_CHECKBOX = re.compile(r"^(?:- )?\[[ xX]\] ")
+_UNDER = 4  # lines below a possible heading that the model is shown
 _NOT_A_TERM = frozenset(
     """a after all also although an and any are as at basically because before but by can could
     during e.g each eg either every example examples finally first firstly for from hence here
@@ -49,6 +62,15 @@ _END = (".", ",", ";", ":", "!", "?")
 _HEADING_WORDS = 10
 _TITLE_WORDS = 12
 _TODO_WORDS = 12
+
+
+@dataclass(frozen=True)
+class Judged:
+    """What the local model added to the rules; both are keyed by a line's stripped text."""
+
+    headings: frozenset[str] = frozenset()  # lines it calls headings
+    terms: Mapping[str, str] = field(default_factory=dict)  # a bullet's words: the term in it
+    complete: bool = True  # whether every question was answered
 
 
 def _blank(line: str) -> bool:
@@ -143,6 +165,9 @@ def _headings(lines: list[str], kinds: list[str]) -> dict[int, str]:
             continue
         if i and not (kinds[i - 1] in ("blank", "heading") or i - 1 in found):
             continue
+        if _SHORT_SECTION.fullmatch(text):
+            found[i], sections = "## ", True
+            continue
         below = lines[after].strip()
         sentence = len(below.split()) > _HEADING_WORDS or below.endswith(_END)
         if (
@@ -154,33 +179,127 @@ def _headings(lines: list[str], kinds: list[str]) -> dict[int, str]:
     return found
 
 
-def _bold(line: str) -> str:
-    """``line``, a ``-`` bullet, with the term it opens by defining in bold."""
+def _is_term(term: str, most: int) -> bool:
+    words = term.split()
+    return bool(
+        words
+        and len(words) <= most
+        and not any(mark in term for mark in '=|<>"\\~#$*_`[]')
+        and ". " not in term
+        and term[0].isalnum()
+        and (term[-1].isalnum() or term[-1] == ")")
+        and term.count("(") == term.count(")")
+        and any(map(str.isalpha, term))
+        and not {words[0].lower().strip(".'’"), words[-1].lower()} & _NOT_A_TERM
+    )
+
+
+def _fits(rest: str, term: str) -> bool:
+    """Whether ``term`` opens the bullet ``rest`` as something the bullet goes on to explain."""
+    return _is_term(term, 5) and rest.startswith(term) and bool(_CHOSEN_END.match(rest, len(term)))
+
+
+def _bold(line: str, judged: Judged) -> str:
+    """``line``, a ``-`` bullet, with the term it opens by defining in bold: the model's, if it
+    chose one that fits, else the rules'. A model that finds no term also drops the rules' term
+    before "is" or "are", where they err most ("AI is the broad field").
+    """
     bullet = re.match(r"[ \t]*- +", line)
     if not bullet or any(mark in line for mark in "*_`["):
         return line
     rest = line[bullet.end() :]
+    chosen = judged.terms.get(rest.strip())
+    if chosen and not chosen.split()[0].isdigit() and _fits(rest, chosen):
+        return f"{bullet[0]}**{chosen}**{rest[len(chosen) :]}"
     end = _TERM_END.search(rest)
     if not end:
         return line
     term = rest[: end.start()]
-    words = term.split()
-    if (
-        not words
-        or len(words) > (2 if end[0] == ", " else 5)  # a comma more often ends a clause
-        or any(mark in term for mark in '()=|<>"\\~#$')
-        or ". " in term
-        or not (term[0].isalnum() and term[-1].isalnum())
-        or not any(map(str.isalpha, term))
-        or {words[0].lower().strip(".'’"), words[-1].lower()} & _NOT_A_TERM
-    ):
+    # A comma more often ends a clause.
+    if any(mark in term for mark in "()") or not _is_term(term, 2 if end[0] == ", " else 5):
+        return line
+    if chosen == "" and end[0] in (" is ", " are "):
         return line
     return f"{bullet[0]}**{term}**{rest[len(term) :]}"
 
 
-def _relayout(lines: list[str], kinds: list[str], name: str) -> list[str]:
+def _possible(lines: list[str], kinds: list[str], found: dict[int, str]) -> list[int]:
+    """The plain lines the rules passed over that could still be headings: followed by a list,
+    or standing alone.
+    """
+    content = [i for i, kind in enumerate(kinds) if kind != "blank"]
+    possible = []
+    for i, after in itertools.pairwise(content[1:]):  # not the first line, nor the last
+        text = lines[i].strip()
+        if (
+            kinds[i] == "plain"
+            and i not in found
+            and len(text.split()) <= _HEADING_WORDS
+            and not text.endswith((".", ";", "!", "?"))
+            and any(map(str.isalpha, text))
+            and not _NOT_A_HEADING.match(text)
+            and not _NOT_A_LABEL.search(text)
+            and (
+                kinds[after] == "item"
+                # a heading below counts as a gap: laying out puts a blank line before it
+                or (
+                    (kinds[i - 1] in ("blank", "heading") or i - 1 in found)  # found: the title
+                    and (after > i + 1 or kinds[after] == "heading")
+                )
+            )
+        ):
+            possible.append(i)
+    return possible
+
+
+def is_raw(lines: list[str], kinds: list[str]) -> bool:
+    """Whether the note has no ``##`` heading yet: only then is it laid out anew."""
+    return not any(
+        kind in ("heading", "code") and _SUBHEADING.match(line)
+        for line, kind in zip(lines, kinds, strict=True)
+    )
+
+
+def candidates(lines: list[str], skip: set[int]) -> tuple[dict[str, list[str]], list[str]]:
+    """What the model may be asked about a raw note (nothing for any other): each possible
+    heading with the lines under it, and each bullet-to-be that could open with a term.
+    """
+    kinds = _kinds(lines, skip)
+    if not is_raw(lines, kinds):
+        return {}, []
+
+    def clean(line: str) -> str:  # reads the same before and after the note is laid out
+        return _CHECKBOX.sub("", line.strip().replace("**", ""))[:80]
+
+    headings: dict[str, list[str]] = {}
+    for i in _possible(lines, kinds, _headings(lines, kinds)):
+        under = [clean(line) for line in lines[i + 1 :] if line.strip()][:_UNDER]
+        headings.setdefault(lines[i].strip(), under)
+    bullets: dict[str, None] = {}  # in order, once each
+    for line, kind in zip(lines, kinds, strict=True):
+        if kind not in ("plain", "item") or any(mark in line for mark in "*_`["):
+            continue
+        bullet = re.match(r"[ \t]*- +", line)
+        if kind == "item" and not bullet:
+            continue
+        rest = line[bullet.end() if bullet else 0 :].strip()
+        if any(_fits(rest, rest[: end.start()]) for end in _CHOSEN_END.finditer(rest)):
+            bullets[rest] = None
+    return headings, list(bullets)
+
+
+def _relayout(lines: list[str], kinds: list[str], name: str, judged: Judged) -> list[str]:
     """A raw note's lines with headings, checkboxes, bullets and bold added."""
     headings = _headings(lines, kinds)
+    for i in _possible(lines, kinds, headings):
+        if lines[i].strip() in judged.headings:
+            under_section = any(
+                j < i
+                and marks != "# "  # the title starts no section
+                and (_SECTION.match(text := lines[j].strip()) or _SHORT_SECTION.fullmatch(text))
+                for j, marks in headings.items()
+            )
+            headings[i] = "### " if under_section else "## "
     out = list(lines)
     title = next((lines[i] for i, kind in enumerate(kinds) if kind != "blank"), "")
     all_todo = any(_LIST_NAME.fullmatch(_label(each)) for each in (name, title))
@@ -209,7 +328,7 @@ def _relayout(lines: list[str], kinds: list[str], name: str) -> list[str]:
             if (todo or i in boxed) and short and not (i == 0 and all_todo):
                 out[i] = f"- [ ] {line}"
             elif under and not _alone(lines, kinds, i):
-                out[i] = _bold(f"- {line}")
+                out[i] = _bold(f"- {line}", judged)
         elif line.lstrip().startswith("["):
             indent = line[: len(line) - len(line.lstrip())]
             out[i] = f"{indent}- {line.lstrip()}"
@@ -217,7 +336,7 @@ def _relayout(lines: list[str], kinds: list[str], name: str) -> list[str]:
             if short:
                 out[i] = f"{bullet[0]}[ ] {line[bullet.end() :]}"
         else:
-            out[i] = _bold(line)
+            out[i] = _bold(line, judged)
     return out
 
 
@@ -280,17 +399,16 @@ def _space(lines: list[str], kinds: list[str], raw: bool) -> list[str]:
     return out + gap
 
 
-def layout_pass(lines: list[str], skip: set[int], name: str = "") -> list[str]:
+def layout_pass(
+    lines: list[str], skip: set[int], name: str = "", judged: Judged | None = None
+) -> list[str]:
     """``lines`` laid out by the rules, once. ``skip`` is what must not change; ``name`` the
     note's file name without its ending.
     """
     kinds = _kinds(lines, skip)
-    raw = not any(
-        kind in ("heading", "code") and _SUBHEADING.match(line)
-        for line, kind in zip(lines, kinds, strict=True)
-    )
+    raw = is_raw(lines, kinds)
     if raw:
-        lines = _relayout(lines, kinds, name)
+        lines = _relayout(lines, kinds, name, judged or Judged())
         # A line given marks is a heading or an item now; what was kept or code still is.
         kinds = [
             kind if kind in ("kept", "code", "blank") else _kinds([line], set())[0]
