@@ -10,6 +10,7 @@ import type { LocalDoc, Store } from '../../sync/db'
 import { stem } from '../reminders/reminders'
 import { CleanSheet } from './CleanSheet'
 import { displayTitle, finalizeNote, renameNote } from './notes'
+import { TaskCategory } from './TaskCategory'
 
 type Props = {
   doc: LocalDoc
@@ -105,6 +106,7 @@ export function NoteView({ doc, store, onBack, backLabel, autoFocus, onOpenLink,
           {error}
         </p>
       )}
+      {!doc.read_only && view && <TaskCategory view={view} path={path} text={doc.text} />}
       <div className="note-body">
         {!deleting && (
         <Editor

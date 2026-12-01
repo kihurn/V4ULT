@@ -114,7 +114,7 @@ it('groups upcoming events by day, one row each', () => {
     event('Early', '2026-12-01T08:00:00'),
     event('Done', '2026-12-09', null, { completed: true }),
     event('Essay', '2026-12-09', null, { category: 'deadline' }),
-    event('Fee', '2026-12-09', null, { category: 'urgent' }),
+    event('Fee', '2026-12-09', null, { category: 'deadline' }),
   ]
   expect(upcomingByDay(events, '2026-12-01').map(([day, list]) => [day, list.map((e) => e.title)])).toEqual([
     ['2026-12-01', ['Running', 'Early']],

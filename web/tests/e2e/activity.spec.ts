@@ -11,17 +11,19 @@ test.beforeEach(async ({ context }) => {
 const nav = (page: Page, name: string) =>
   page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name })
 
-async function withEvent(page: Page, title: string, daysAhead: number) {
+const withEvent = (page: Page, title: string, daysAhead: number) => withEvents(page, [title], daysAhead)
+
+async function withEvents(page: Page, titles: string[], daysAhead: number) {
   // A local date: the page reads a bare date as one, and the UTC date is a day behind until 08:00 in KL.
   const d = new Date()
   d.setDate(d.getDate() + daysAhead)
   const start = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-')
-  const event = {
+  const events = titles.map((title) => ({
     key: title, uid: title, title, start, end: null, all_day: true, location: 'Hall 2', calendar: 'Uni',
     category: 'event', notify: false, nag: false, completed: false,
-  }
+  }))
   await page.route('**/app/v1/calendar?*', (route) =>
-    route.fulfill({ json: { synced_at: new Date().toISOString(), error: null, events: [event] } }),
+    route.fulfill({ json: { synced_at: new Date().toISOString(), error: null, events } }),
   )
   await page.goto('/')
 }
@@ -51,4 +53,17 @@ test('opens a calendar event from Reminders', async ({ page }) => {
   const sheet = page.getByRole('dialog')
   await expect(sheet).toContainText('Hall 2')
   await expect(sheet.getByRole('button', { name: 'deadline' })).toBeEnabled()
+})
+
+test('fits the week box above the tab bar on a small phone', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 667 })
+  const titles = Array.from({ length: 12 }, (_, i) => `Talk ${i}`)
+  await withEvents(page, titles, 0)
+  const box = page.locator('.week-days')
+  await expect(box).toContainText('Talk 11')
+  const [bottom, scrolls] = await box.evaluate((el) => [el.getBoundingClientRect().bottom, el.scrollHeight > el.clientHeight])
+  const tabs = (await page.getByRole('navigation', { name: 'Main navigation' }).boundingBox())!
+  expect(scrolls).toBeTruthy()
+  // The whole box is in view before the page has moved.
+  expect(bottom).toBeLessThanOrEqual(tabs.y)
 })

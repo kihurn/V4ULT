@@ -1,11 +1,19 @@
 // The hub's read-only copy of the iCloud calendar: which events show where, and the copy kept for offline reading.
 import { ApiError, type CalendarChange, type CalendarData, type CalendarEvent } from '../../lib/api'
-import { localDay } from '../reminders/reminders'
+import { categoryOf, localDay } from '../reminders/reminders'
 
 /** A date alone is a local day: `new Date('2026-12-01')` would be UTC midnight. */
 const parse = (iso: string) => new Date(iso.length === 10 ? `${iso}T00:00:00` : iso)
 
 export type Span = { first: string; last: string; start: Date; end: Date }
+
+/** An event as this app knows it: an older hub also says `urgent` and `holiday`, and may leave `notify` out. */
+export const normalize = (event: CalendarEvent): CalendarEvent => ({
+  ...event,
+  // `urgent` was a kind of deadline.
+  category: (event.category as string) === 'urgent' ? 'deadline' : categoryOf(event.category),
+  notify: event.notify ?? true,
+})
 
 /** The local days an event covers. `end` is exclusive, so an event ending at midnight stops the day before. */
 export function span(event: CalendarEvent): Span {
@@ -28,8 +36,8 @@ export function eventsOn(events: CalendarEvent[], day: string): CalendarEvent[] 
 }
 
 /**
- * Events not yet over, under the day they start; one already running sits under today. Deadlines and urgent
- * items have their own list, and completed ones are finished with.
+ * Events not yet over, under the day they start; one already running sits under today. Deadlines have their
+ * own list, and completed events are finished with.
  */
 export function upcomingByDay(events: CalendarEvent[], today: string): [string, CalendarEvent[]][] {
   const days = new Map<string, CalendarEvent[]>()
@@ -41,7 +49,7 @@ export function upcomingByDay(events: CalendarEvent[], today: string): [string, 
   return [...days]
 }
 
-export const needsDone = (event: CalendarEvent) => event.category === 'deadline' || event.category === 'urgent'
+export const needsDone = (event: CalendarEvent) => event.category === 'deadline'
 
 /** A timed deadline is overdue once its start has passed; an all-day one once its last day has. */
 export function isOverdue(event: CalendarEvent, now = new Date()): boolean {
@@ -50,7 +58,7 @@ export function isOverdue(event: CalendarEvent, now = new Date()): boolean {
   return event.all_day ? last < localDay(now) : start.getTime() < now.getTime()
 }
 
-/** Deadlines and urgent items, oldest first, so what is overdue leads. */
+/** Deadlines, oldest first, so what is overdue leads. */
 export function deadlines(events: CalendarEvent[]): { open: CalendarEvent[]; done: CalendarEvent[] } {
   const due = events.filter(needsDone).sort(byStart)
   return { open: due.filter((e) => !e.completed), done: due.filter((e) => e.completed) }
@@ -133,7 +141,7 @@ const CACHE = 'v4ult.calendar'
 export function savedCalendar(): CalendarData | null {
   try {
     const saved = JSON.parse(localStorage.getItem(CACHE) ?? 'null') as CalendarData | null
-    return saved && Array.isArray(saved.events) ? saved : null
+    return saved && Array.isArray(saved.events) ? { ...saved, events: saved.events.map(normalize) } : null
   } catch {
     return null
   }

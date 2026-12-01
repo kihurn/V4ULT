@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Dialog } from '../../components/Dialog'
 import { fullWhen, needsDone } from './calendar'
+import { CategoryPicker } from './CalendarParts'
 import type { Calendar } from './useCalendar'
-
-const CATEGORIES = ['holiday', 'event', 'deadline', 'urgent'] as const
 
 /** `show(key)` opens the sheet for that event; opening and closing drop an earlier save error. */
 export function useEventSheet(calendar: Calendar) {
@@ -42,19 +41,11 @@ function EventSheet({ eventKey, calendar, onClose }: { eventKey: string; calenda
             <dd>{event.calendar}</dd>
           </div>
         </dl>
-        <div className="categories" role="group" aria-label="Category">
-          {CATEGORIES.map((category) => (
-            <button
-              key={category}
-              type="button"
-              aria-pressed={event.category === category}
-              disabled={locked}
-              onClick={() => event.category !== category && void calendar.change(event, { category })}
-            >
-              {category}
-            </button>
-          ))}
-        </div>
+        <CategoryPicker
+          value={event.category}
+          disabled={locked}
+          onPick={(category) => void calendar.change(event, { category })}
+        />
         <button
           type="button"
           className="switch-row"

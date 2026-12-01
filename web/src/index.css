@@ -1,5 +1,17 @@
 @import "tailwindcss";
 *{box-sizing:border-box}
+/* Scrollbars: thin, no track. A thumb shows while that area scrolls (src/lib/scrollbars.ts) and, with a mouse,
+   while it is pointed at or holds the focus. */
+*{scrollbar-width:thin;scrollbar-color:transparent transparent}
+[data-scrolling]{scrollbar-color:#f2f1ee73 transparent}
+@media(hover:hover){:hover,:focus-within{scrollbar-color:#f2f1ee73 transparent}}
+/* Where the two properties above are unknown (older Safari); elsewhere they take over from these. */
+@supports not (scrollbar-color:auto){
+::-webkit-scrollbar{width:4px;height:4px;background:transparent}
+::-webkit-scrollbar-thumb{border-radius:2px;background:transparent}
+[data-scrolling]::-webkit-scrollbar-thumb{background:#f2f1ee73}
+@media(hover:hover){:hover::-webkit-scrollbar-thumb,:focus-within::-webkit-scrollbar-thumb{background:#f2f1ee73}}
+}
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%;overscroll-behavior-y:none;background:var(--ink)}
 /* iOS 26 home-screen app: a page as tall as the screen keeps the layout viewport full height (src/lib/viewport.ts). */
 html.viewport-short{min-height:var(--screen-h)}

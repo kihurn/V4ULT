@@ -1,6 +1,6 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import type { CalendarEvent } from '../../lib/api'
-import { applyChange, deadlines, eventsOn, fullWhen, isOverdue, mergeEvent, span, timeOn, windowOf } from './calendar'
+import { applyChange, deadlines, eventsOn, fullWhen, isOverdue, mergeEvent, normalize, savedCalendar, span, timeOn, windowOf } from './calendar'
 
 // Times without an offset are local, so the days hold in any timezone.
 const event = (title: string, start: string, end: string | null, more: Partial<CalendarEvent> = {}): CalendarEvent => ({
@@ -46,12 +46,11 @@ it('words the time as seen from the day', () => {
   expect(fullWhen(event('A', '2026-12-01T09:00:00', '2026-12-01T10:00:00'))).toContain('09:00–10:00')
 })
 
-it('lists deadlines and urgent items, oldest first, completed apart', () => {
+it('lists deadlines, oldest first, completed apart', () => {
   const list = deadlines([
     event('Later', '2026-12-09T23:59:00', null, { category: 'deadline' }),
-    event('Fix', '2026-11-30', null, { category: 'urgent' }),
+    event('Fix', '2026-11-30', null, { category: 'deadline' }),
     event('Lunch', '2026-12-01T12:00:00', null),
-    event('Off', '2026-12-01', null, { category: 'holiday' }),
     event('Sent', '2026-12-01', null, { category: 'deadline', completed: true }),
   ])
   expect(titles(list.open)).toEqual(['Fix', 'Later'])
@@ -79,16 +78,33 @@ it('applies category and notify to the whole uid, completed to one occurrence', 
     ['deadline', false],
     ['event', false],
   ])
-  const merged = mergeEvent([a, b, other], { ...a, category: 'urgent', notify: true, nag: true, completed: true })
+  const merged = mergeEvent([a, b, other], { ...a, category: 'event', notify: true, nag: true, completed: true })
   expect(merged.map((e) => [e.category, e.nag, e.completed])).toEqual([
-    ['urgent', true, true],
-    ['urgent', true, false],
+    ['event', true, true],
+    ['event', true, false],
     ['event', false, false],
   ])
+})
+
+it('reads an older hub: urgent as deadline, holiday as event, a missing notify as on', () => {
+  const old = (category: string, notify?: boolean) =>
+    normalize({ ...event('x', '2026-12-01', null), category, notify } as CalendarEvent)
+  expect(old('urgent').category).toBe('deadline')
+  expect(old('holiday').category).toBe('event')
+  expect(old('deadline').category).toBe('deadline')
+  expect(old('event').notify).toBe(true)
+  expect(old('event', false).notify).toBe(false)
 })
 
 it('asks for 30 days back to 90 days ahead', () => {
   const [start, end] = windowOf('2026-12-01')
   expect(new Date(start)).toEqual(new Date(2026, 10, 1))
   expect(new Date(end)).toEqual(new Date(2027, 2, 2))
+})
+
+it('reads a copy cached from an older hub the same way', () => {
+  const events = [{ ...event('Fee', '2026-12-01', null), category: 'urgent' }]
+  vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({ synced_at: null, error: null, events }) })
+  expect(savedCalendar()!.events[0].category).toBe('deadline')
+  vi.unstubAllGlobals()
 })

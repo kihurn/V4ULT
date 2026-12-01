@@ -7,6 +7,7 @@ import {
   isOffline,
   mergeEvent,
   networkLost,
+  normalize,
   savedCalendar,
   saveCalendar,
   windowOf,
@@ -32,8 +33,9 @@ export function useCalendar() {
       const next = await api.getCalendar(...windowOf(today))
       if (!Array.isArray(next?.events)) throw new SyntaxError('not a calendar')
       if (asked !== epoch.current) return
-      setData(next)
-      saveCalendar(next)
+      const clean = { ...next, events: next.events.map(normalize) }
+      setData(clean)
+      saveCalendar(clean)
       setOffline(false)
       setLoadError('')
     } catch (e) {
@@ -88,7 +90,7 @@ export function useCalendar() {
       return { ...d, events: applyChange(d.events, target, patch) }
     })
     try {
-      const updated = await api.patchEvent(target.key, patch)
+      const updated = normalize(await api.patchEvent(target.key, patch))
       epoch.current++
       setData((d) => d && { ...d, events: mergeEvent(d.events, updated) })
       // The offline copy takes only what the hub has confirmed, never another change still on its way.
