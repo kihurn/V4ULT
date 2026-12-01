@@ -352,7 +352,8 @@ it.each([
   events = []
   await mount('activity')
   expect(week().textContent).toContain(said)
-  expect(week().textContent).toContain('Events may be missing')
+  const empty = error === 'not configured' ? 'No tasks this week.' : 'Events may be missing'
+  expect(week().textContent).toContain(empty)
   expect(week().textContent).not.toContain('Nothing')
 })
 

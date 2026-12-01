@@ -58,7 +58,9 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
   // From when the shown list was synced, which an offline copy may be well behind.
   const { syncedAt } = calendar
   const covered = coverage(monday, typeof syncedAt === 'string' ? localDay(new Date(syncedAt)) : today)
-  const failed = calendar.syncError || calendar.loadError
+  // A calendar that was never set up has not failed: its notice says so, and nothing will sync.
+  const unconnected = calendar.syncError === 'not configured'
+  const failed = (!unconnected && calendar.syncError) || calendar.loadError
   const that = current ? 'this week' : 'that week'
   function go(to: number) {
     setDir(to > offset ? 'next' : 'prev')
@@ -201,6 +203,8 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
             <>
               {failed ? (
                 <p className="empty">No items to show for {that}. Events may be missing until the calendar syncs.</p>
+              ) : unconnected ? (
+                <p className="empty">No tasks {that}.</p>
               ) : calendar.loaded && covered === 'all' ? (
                 <p className="empty">Nothing {that}.</p>
               ) : calendar.loaded && covered === 'part' ? (
