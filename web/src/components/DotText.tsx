@@ -60,7 +60,7 @@ export function DotText({
                   key={`${i}-${x}-${y}`}
                   cx={i * 6 + x + 0.5}
                   cy={y + 0.5}
-                  r=".34"
+                  r=".4"
                 />
               ) : null,
             ),

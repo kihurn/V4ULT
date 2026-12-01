@@ -258,6 +258,36 @@ def test_spa_fallback(env, tmp_path):
     assert [stranger.get(url).status_code for url in ("/", "/assets/app.js")] == [403, 403]
 
 
+def test_cache_headers(env, tmp_path):
+    site = tmp_path / "site"
+    (site / "assets").mkdir(parents=True)
+    for name in ("index.html", "sw.js", "registerSW.js", "manifest.webmanifest", "icon-192.png"):
+        (site / name).write_text(name)
+    (site / "assets/index-abc123.js").write_text("js")
+    web = env.client(AUTH, static=site)
+    for url in (
+        "/",
+        "/index.html",
+        "/notes/x",
+        "/sw.js",
+        "/registerSW.js",
+        "/manifest.webmanifest",
+    ):
+        assert web.get(url).headers["cache-control"] == "no-cache", url
+    assert (
+        web.get("/assets/index-abc123.js").headers["cache-control"]
+        == "public, max-age=31536000, immutable"
+    )
+    gone = web.get("/assets/gone.js")  # a build that replaced it: the shell, which must not be kept
+    assert (gone.status_code, gone.text, gone.headers["cache-control"]) == (
+        200,
+        "index.html",
+        "no-cache",
+    )
+    assert "cache-control" not in web.get("/icon-192.png").headers
+    assert "cache-control" not in web.get("/app/v1/nope").headers
+
+
 # -- the service
 
 

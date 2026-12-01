@@ -93,7 +93,7 @@ export function Today({ docs, sync, onTick, onOpen }: Props) {
             ))}
           </ul>
         ) : (
-          <p className="glass empty">Nothing due today.</p>
+          <p className="empty">Nothing due today.</p>
         )}
       </section>
       <section className="group" aria-label="Recent notes">
@@ -114,7 +114,7 @@ export function Today({ docs, sync, onTick, onOpen }: Props) {
             ))}
           </ul>
         ) : (
-          <p className="glass empty">No notes yet.</p>
+          <p className="empty">No notes yet.</p>
         )}
       </section>
     </div>

@@ -169,3 +169,104 @@ describe('title line', () => {
     expect(doc()).toBe('---\ntags: work\n---\nMeeting\nnotes\n')
   })
 })
+
+describe('placeholders', () => {
+  it('an empty note shows Title and Start writing… and holds no bytes', async () => {
+    await render({ text: '' })
+    const hints = [...host.querySelectorAll('.cm-hint')].map((el) => el.textContent)
+    expect(hints).toEqual(['Title', 'Start writing…'])
+    expect(doc()).toBe('')
+    vi.advanceTimersByTime(2000)
+    expect(saveLocal).not.toHaveBeenCalled()
+  })
+  it('go away as the note gets text, and the text is only what was typed', async () => {
+    await render({ text: '' })
+    act(() => cm().dispatch({ changes: { from: 0, insert: 'Groceries' } }))
+    expect([...host.querySelectorAll('.cm-hint')].map((el) => el.textContent)).toEqual(['Start writing…'])
+    act(() => cm().dispatch({ changes: { from: 9, insert: '\nmilk' } }))
+    expect(host.querySelector('.cm-hint')).toBeNull()
+    expect(doc()).toBe('Groceries\nmilk')
+  })
+  it('none in a read-only note', async () => {
+    await render({ text: '', readOnly: true })
+    expect(host.querySelector('.cm-hint')).toBeNull()
+  })
+})
+
+describe('properties', () => {
+  const text =
+    '---\ntitle: "Trip"\ncreated: 2026-11-30\ntags:\n  - travel\n  - japan\npocketbase_id: abc123\npocketbase_created: 2026-01-02 10:00:00Z\nsource: pocketbase-import\n---\nTrip\nbody\n'
+  it('fold into a chip, open readable without internal fields, and never change the text', async () => {
+    await render({ text })
+    const chip = () => host.querySelector('.cm-props-chip') as HTMLElement
+    expect(chip().textContent).toBe('Properties3')
+    expect(host.querySelector('.cm-props-list')).toBeNull()
+    act(() => chip().click())
+    const rows = [...host.querySelectorAll('.cm-props-list dt, .cm-props-list dd')].map((el) => el.textContent)
+    expect(rows).toEqual(['title', 'Trip', 'created', 'Nov 30, 2026', 'tags', 'travel, japan'])
+    expect(host.querySelector('.cm-content')!.textContent).not.toContain('pocketbase')
+    act(() => chip().click())
+    expect(host.querySelector('.cm-props-list')).toBeNull()
+    act(() => chip().click())
+    act(() => (host.querySelector('.cm-props-all') as HTMLElement).click())
+    // All fields: the raw block, internal fields included, as the file has it.
+    expect(host.querySelector('.cm-props')).toBeNull()
+    expect(host.querySelector('.cm-content')!.textContent).toContain('pocketbase_id: abc123')
+    expect(doc()).toBe(text)
+    vi.advanceTimersByTime(2000)
+    expect(saveLocal).not.toHaveBeenCalled()
+  })
+})
+
+describe('focus', () => {
+  it('a note made with the pen takes the focus, cursor at the start', async () => {
+    await act(() =>
+      root.render(createElement(Editor, { path: 'Notes/a.md', version: 'v1', onOpenLink, store: { saveLocal }, text: '', autoFocus: true })),
+    )
+    expect(cm().hasFocus).toBe(true)
+    expect(cm().state.selection.main.head).toBe(0)
+  })
+  it('an opened note does not', async () => {
+    await render({ text: 'a\n' })
+    expect(cm().hasFocus).toBe(false)
+  })
+})
+
+describe('formatting in the note header', () => {
+  const coarse = () =>
+    vi.spyOn(window, 'matchMedia').mockImplementation(
+      (q: string) => ({ matches: q === '(pointer: coarse)', media: q, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList,
+    )
+  const press = (el: Element) => {
+    const down = new Event('pointerdown', { bubbles: true, cancelable: true })
+    act(() => void el.dispatchEvent(down))
+    return down
+  }
+  it('shows only while editing; its buttons keep the focus, Done lets it go', async () => {
+    if (!('matchMedia' in window)) Object.assign(window, { matchMedia: () => ({ matches: false }) })
+    coarse()
+    const slot = document.body.appendChild(document.createElement('div'))
+    await act(() =>
+      root.render(
+        createElement(Editor, { path: 'Notes/a.md', version: 'v1', onOpenLink, store: { saveLocal }, text: 'Plan\nbuy milk', toolbarHost: slot }),
+      ),
+    )
+    const tools = slot.querySelector('[role=toolbar]')!
+    expect(tools.hasAttribute('data-on')).toBe(false)
+    act(() => {
+      cm().focus()
+      cm().dispatch({ selection: { anchor: 5, head: 13 } })
+    })
+    expect(tools.hasAttribute('data-on')).toBe(true)
+    const down = press(slot.querySelector('[aria-label=Bold]')!)
+    expect(down.defaultPrevented).toBe(true) // the tap does not move the focus
+    expect(cm().hasFocus).toBe(true)
+    expect(doc()).toBe('Plan\n**buy milk**')
+    press(slot.querySelector('[aria-label=Checklist]')!)
+    expect(cm().hasFocus).toBe(true)
+    act(() => [...slot.querySelectorAll('button')].find((b) => b.textContent === 'Done')!.click())
+    expect(cm().hasFocus).toBe(false)
+    expect(tools.hasAttribute('data-on')).toBe(false)
+    slot.remove()
+  })
+})

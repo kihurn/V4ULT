@@ -13,6 +13,8 @@ type Props = {
   onBack: () => void
   /** What back returns to, shown beside the chevron. */
   backLabel: string
+  /** Focus the editor on open, cursor on the first line: a note just made with the pen. */
+  autoFocus?: boolean
   onOpenLink: (target: string) => void
   /** The note got a new path (renamed from the menu). */
   onMoved: (path: string) => void
@@ -20,12 +22,13 @@ type Props = {
 }
 
 /** One open note. Mount it with `key={path}`: a closed note is named or dropped in the cleanup below. */
-export function NoteView({ doc, store, onBack, backLabel, onOpenLink, onMoved, onChanged }: Props) {
+export function NoteView({ doc, store, onBack, backLabel, autoFocus, onOpenLink, onMoved, onChanged }: Props) {
   const { path } = doc
   const [menu, setMenu] = useState(false)
   const [dialog, setDialog] = useState<'rename' | 'delete' | null>(null)
   const [error, setError] = useState('')
   const [deleting, setDeleting] = useState(false)
+  const [tools, setTools] = useState<HTMLDivElement | null>(null)
   const alive = useRef(false)
   const latest = useRef({ onMoved, onChanged })
   latest.current = { onMoved, onChanged }
@@ -80,6 +83,8 @@ export function NoteView({ doc, store, onBack, backLabel, onOpenLink, onMoved, o
             </div>
           )}
         </div>
+        {/* While editing, the formatting actions and Done take the bar's place (the editor renders them here). */}
+        <div ref={setTools} className="note-tools-slot" />
       </header>
       {error && (
         <p className="error-line" role="alert">
@@ -93,6 +98,8 @@ export function NoteView({ doc, store, onBack, backLabel, onOpenLink, onMoved, o
           text={doc.text}
           version={doc.version}
           readOnly={doc.read_only}
+          autoFocus={autoFocus}
+          toolbarHost={tools}
           onOpenLink={onOpenLink}
           onError={(e) => setError(e instanceof Error ? e.message : 'could not save the note')}
           store={store}

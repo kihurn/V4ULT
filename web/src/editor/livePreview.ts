@@ -28,37 +28,93 @@ export function frontmatterEnd(state: EditorState): number | null {
   return null
 }
 
-const setProps = StateEffect.define<boolean>()
+type PropsMode = 'chip' | 'open' | 'raw'
+const setProps = StateEffect.define<PropsMode>()
 
+export type Field = { key: string; value: string }
+
+/** The top-level `key: value` lines of a frontmatter block; a YAML list under a key joins into its value. */
+export function propertyFields(block: string): Field[] {
+  const out: Field[] = []
+  for (const line of block.split(/\r?\n/)) {
+    const field = /^([^\s#-][^:]*):\s*(.*)$/.exec(line)
+    const item = /^\s+-\s+(.*)$/.exec(line)
+    if (field) out.push({ key: field[1].trim(), value: field[2].trim() })
+    else if (item && out.length) {
+      const last = out[out.length - 1]
+      last.value = last.value ? `${last.value}, ${item[1].trim()}` : item[1].trim()
+    }
+  }
+  return out
+}
+
+/** Bookkeeping from the PocketBase import: in "All fields" only. */
+export const internalField = ({ key, value }: Field) =>
+  key.startsWith('pocketbase_') || (key === 'source' && value.replace(/^(['"])(.*)\1$/, '$2') === 'pocketbase-import')
+
+const ISO = /^(\d{4})-(\d{2})-(\d{2})(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/
+const DAY = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+
+/** A value as people read it: no quotes or brackets, ISO dates as "Nov 30, 2026". Display only. */
+export function readableValue(raw: string): string {
+  const v = raw.trim().replace(/^(['"])(.*)\1$/, '$2')
+  const iso = ISO.exec(v)
+  if (iso) {
+    // With a zone it is a moment, shown on this device's day; without one it is that calendar day.
+    const d = iso[4] ? new Date(v.replace(' ', 'T')) : new Date(+iso[1], +iso[2] - 1, +iso[3])
+    if (!Number.isNaN(+d)) return DAY.format(d)
+  }
+  return v.replace(/^\[(.*)\]$/, '$1')
+}
+
+/** Properties as a compact chip, opened into readable rows; "All fields" shows the raw block for editing. */
 class PropsWidget extends WidgetType {
-  constructor(readonly body: string) {
+  constructor(
+    readonly body: string,
+    readonly mode: PropsMode,
+  ) {
     super()
   }
   eq(o: PropsWidget) {
-    return o.body === this.body
+    return o.body === this.body && o.mode === this.mode
   }
   toDOM(view: EditorView) {
-    const rows = this.body.split(/\r?\n/).filter((l) => /^[^\s#][^:]*:/.test(l))
+    const fields = propertyFields(this.body).filter((f) => !internalField(f))
     const el = document.createElement('div')
-    el.className = 'cm-props'
-    el.setAttribute('role', 'button')
-    const head = document.createElement('div')
-    head.className = 'cm-props-head'
-    head.textContent = `Properties (${rows.length})`
-    el.append(head)
-    for (const row of rows) {
-      const i = row.indexOf(':')
-      const line = document.createElement('div')
-      const k = document.createElement('span')
-      k.className = 'cm-props-key'
-      k.textContent = row.slice(0, i)
-      line.append(k, row.slice(i + 1).trim())
-      el.append(line)
-    }
-    el.onmousedown = (e) => e.preventDefault()
-    el.onclick = () => {
-      view.dispatch({ effects: setProps.of(true), selection: { anchor: 0 } })
-      view.focus()
+    el.className = this.mode === 'open' ? 'cm-props cm-props-opened' : 'cm-props'
+    const chip = document.createElement('button')
+    chip.type = 'button'
+    chip.className = 'cm-props-chip'
+    chip.setAttribute('aria-expanded', String(this.mode === 'open'))
+    chip.textContent = 'Properties'
+    const count = document.createElement('span')
+    count.className = 'cm-props-count'
+    count.textContent = String(fields.length)
+    chip.append(count)
+    // No selection change and no focus: opening them must not bring up the keyboard.
+    chip.onmousedown = (e) => e.preventDefault()
+    chip.onclick = () => view.dispatch({ effects: setProps.of(this.mode === 'open' ? 'chip' : 'open') })
+    el.append(chip)
+    if (this.mode === 'open') {
+      const list = document.createElement('dl')
+      list.className = 'cm-props-list'
+      for (const f of fields) {
+        const k = document.createElement('dt')
+        k.textContent = f.key
+        const v = document.createElement('dd')
+        v.textContent = readableValue(f.value)
+        list.append(k, v)
+      }
+      const all = document.createElement('button')
+      all.type = 'button'
+      all.className = 'cm-props-all'
+      all.textContent = 'All fields'
+      all.onmousedown = (e) => e.preventDefault()
+      all.onclick = () => {
+        view.dispatch({ effects: setProps.of('raw'), selection: { anchor: 0 } })
+        view.focus()
+      }
+      el.append(list, all)
     }
     return el
   }
@@ -67,35 +123,37 @@ class PropsWidget extends WidgetType {
   }
 }
 
-const frontmatter = StateField.define<{ expanded: boolean; deco: DecorationSet }>({
-  create: (s) => build(s, false),
+const frontmatter = StateField.define<{ mode: PropsMode; deco: DecorationSet }>({
+  create: (s) => build(s, 'chip'),
   update(v, tr) {
-    let expanded = v.expanded
-    for (const e of tr.effects) if (e.is(setProps)) expanded = e.value
+    let mode = v.mode
+    for (const e of tr.effects) if (e.is(setProps)) mode = e.value
     const end = frontmatterEnd(tr.state)
     const head = tr.state.selection.main.head
-    if (end === null || head > end) expanded = false
-    // Moving or typing into a collapsed block opens it, so hidden text is never edited blind.
-    else if (tr.selection && head <= end) expanded = true
-    return build(tr.state, expanded)
+    if (end === null) mode = 'chip'
+    // Leaving the raw block folds it again; readable rows stay open until their chip is tapped.
+    else if (head > end) mode = mode === 'raw' ? 'chip' : mode
+    // Moving or typing into a folded block opens it raw, so hidden text is never edited blind.
+    else if (tr.selection) mode = 'raw'
+    return build(tr.state, mode)
   },
   provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
 })
 
-function build(state: EditorState, expanded: boolean) {
+function build(state: EditorState, mode: PropsMode) {
   const end = frontmatterEnd(state)
-  if (end === null) return { expanded: false, deco: Decoration.none }
-  if (expanded) {
+  if (end === null) return { mode, deco: Decoration.none }
+  if (mode === 'raw') {
     const ranges: Range<Decoration>[] = []
     for (let n = 1; state.doc.lineAt(end).number >= n; n++) {
       ranges.push(Decoration.line({ class: 'cm-fm-line' }).range(state.doc.line(n).from))
     }
-    return { expanded, deco: Decoration.set(ranges) }
+    return { mode, deco: Decoration.set(ranges) }
   }
   const body = state.sliceDoc(0, end)
   return {
-    expanded,
-    deco: Decoration.set([Decoration.replace({ widget: new PropsWidget(body), block: true }).range(0, end)]),
+    mode,
+    deco: Decoration.set([Decoration.replace({ widget: new PropsWidget(body, mode), block: true }).range(0, end)]),
   }
 }
 
@@ -111,6 +169,51 @@ function titleDeco(state: EditorState): DecorationSet {
 const title = StateField.define<DecorationSet>({
   create: titleDeco,
   update: (deco, tr) => (tr.docChanged ? titleDeco(tr.state) : deco),
+  provide: (f) => EditorView.decorations.from(f),
+})
+
+// ---- placeholders ----
+
+/** Grey hint text in a widget: nothing is inserted into the note. */
+class Hint extends WidgetType {
+  constructor(
+    readonly text: string,
+    readonly block: boolean,
+  ) {
+    super()
+  }
+  eq(o: Hint) {
+    return o.text === this.text && o.block === this.block
+  }
+  toDOM() {
+    const el = document.createElement(this.block ? 'div' : 'span')
+    el.className = this.block ? 'cm-hint cm-hint-block' : 'cm-hint'
+    el.setAttribute('aria-hidden', 'true')
+    el.textContent = this.text
+    return el
+  }
+}
+
+/** "Title" on an empty first line, "Start writing…" where the body would start while it has no text. */
+function hintDeco(state: EditorState): DecorationSet {
+  if (state.readOnly) return Decoration.none
+  const end = frontmatterEnd(state)
+  const n = end === null ? 1 : state.doc.lineAt(end).number + 1
+  if (n > state.doc.lines) return Decoration.none
+  const first = state.doc.line(n)
+  const out: Range<Decoration>[] = []
+  if (!first.length) out.push(Decoration.widget({ widget: new Hint('Title', false), side: 1 }).range(first.from))
+  for (let k = n + 1; k <= state.doc.lines; k++) if (state.doc.line(k).text.trim()) return Decoration.set(out)
+  if (n === state.doc.lines) {
+    out.push(Decoration.widget({ widget: new Hint('Start writing…', true), side: 1, block: true }).range(first.to))
+  } else if (!state.doc.line(n + 1).length) {
+    out.push(Decoration.widget({ widget: new Hint('Start writing…', false), side: 1 }).range(state.doc.line(n + 1).from))
+  }
+  return Decoration.set(out)
+}
+const hints = StateField.define<DecorationSet>({
+  create: hintDeco,
+  update: (deco, tr) => (tr.docChanged ? hintDeco(tr.state) : deco),
   provide: (f) => EditorView.decorations.from(f),
 })
 
@@ -279,12 +382,22 @@ const theme = EditorView.baseTheme({
     display: 'block', width: '100%', height: '100%', padding: '2px', boxSizing: 'border-box', fill: 'none', stroke: 'var(--ink)', strokeWidth: '3',
     strokeLinecap: 'round', strokeLinejoin: 'round',
   },
-  '.cm-props': {
-    margin: '4px 0 10px', padding: '8px 12px', background: 'var(--card)', boxShadow: 'inset 0 0 0 1px var(--edge)', borderRadius: '12px',
-    fontSize: '.85em', color: 'var(--text-unit)', cursor: 'pointer',
+  '.cm-props': { margin: '2px 0 12px', fontSize: '15px', color: 'var(--text-unit)' },
+  '.cm-props-chip': {
+    display: 'inline-flex', alignItems: 'center', gap: '8px', minHeight: '32px', padding: '0 12px', borderRadius: '999px',
+    background: 'rgba(242,241,238,.07)', boxShadow: 'inset 0 0 0 1px var(--edge)', color: 'var(--text-dim)', fontSize: '13px', fontWeight: '600',
   },
-  '.cm-props-head': { color: 'var(--text-dim)', fontWeight: '600', fontSize: '.9em' },
-  '.cm-props-key': { color: 'var(--text-dim)', marginRight: '.6em' },
+  '.cm-props-count': { fontVariantNumeric: 'tabular-nums', color: 'var(--text-faint)', fontWeight: '500' },
+  '.cm-props-opened .cm-props-chip': { color: 'var(--text)' },
+  '.cm-props-list': {
+    display: 'grid', gridTemplateColumns: 'minmax(0,auto) minmax(0,1fr)', gap: '6px 16px', margin: '10px 0 0', padding: '12px 14px',
+    background: 'var(--card)', boxShadow: 'inset 0 0 0 1px var(--edge)', borderRadius: '12px', lineHeight: '1.4',
+  },
+  '.cm-props-list dt': { color: 'var(--text-dim)' },
+  '.cm-props-list dd': { margin: '0', overflowWrap: 'anywhere' },
+  '.cm-props-all': { minHeight: '36px', padding: '0 4px', marginTop: '4px', background: 'none', color: 'var(--text-dim)', fontSize: '13px', fontWeight: '600' },
+  '.cm-hint': { color: 'var(--text-faint)', pointerEvents: 'none' },
+  '.cm-hint-block': { fontSize: '17px', fontWeight: '400', letterSpacing: 'normal', lineHeight: '1.6', padding: '0 2px 0 6px' },
   '.cm-quote': { color: 'var(--text-dim)', fontStyle: 'italic' },
   '.cm-codeblock': { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: '.88em', background: 'var(--card)', padding: '0 10px' },
   '.cm-fm-line': { color: 'var(--text-dim)', fontSize: '.85em' },
@@ -295,10 +408,11 @@ export function livePreview(onOpenLink: (target: string) => void): Extension {
   return [
     frontmatter,
     title,
+    hints,
     marks,
     theme,
-    // The cursor stays clear of the sticky note bar and of the keyboard with its formatting bar.
-    EditorView.scrollMargins.of(() => ({ top: 72, bottom: keyboard.inset + 24 })),
+    // The note scrolls under its pinned bar, so a little room at the top; while editing, room for iOS's form bar.
+    EditorView.scrollMargins.of(() => ({ top: 16, bottom: keyboard.inset + 24 })),
     EditorView.domEventHandlers({
       mousedown(e, view) {
         const el = (e.target as HTMLElement).closest?.('.cm-wikilink') as HTMLElement | null

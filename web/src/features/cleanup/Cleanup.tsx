@@ -9,7 +9,7 @@ export function Cleanup() {
         </h1>
         <p className="screen-sub">Suggestions from the nightly vault check, to tick and apply.</p>
       </header>
-      <p className="glass empty">Coming with the nightly check.</p>
+      <p className="empty">Coming with the nightly check.</p>
     </div>
   )
 }

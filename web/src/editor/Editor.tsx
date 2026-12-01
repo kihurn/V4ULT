@@ -15,6 +15,10 @@ type Props = {
   /** Version of `text`. Saves are based on the version the edit started from. */
   version: string
   readOnly?: boolean
+  /** Take the focus once the editor is up, cursor at the start. */
+  autoFocus?: boolean
+  /** Where the formatting actions go while editing: a slot in the note's header. */
+  toolbarHost?: HTMLElement | null
   onOpenLink: (target: string) => void
   onError?: (e: unknown) => void
   store: Pick<Store, 'saveLocal'>
@@ -35,7 +39,7 @@ type Session = {
   version: string
 }
 
-export function Editor({ path, text, version, readOnly = false, onOpenLink, onError, store }: Props) {
+export function Editor({ path, text, version, readOnly = false, autoFocus = false, toolbarHost = null, onOpenLink, onError, store }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const latest = useRef({ text, version, onOpenLink, onError, store })
   latest.current = { text, version, onOpenLink, onError, store }
@@ -83,6 +87,7 @@ export function Editor({ path, text, version, readOnly = false, onOpenLink, onEr
     })
     session.current = s
     setView(s.view)
+    if (autoFocus && !readOnly) s.view.focus()
     return () => {
       s.autosave?.dispose()
       s.view.destroy()
@@ -123,7 +128,7 @@ export function Editor({ path, text, version, readOnly = false, onOpenLink, onEr
   return (
     <>
       <div ref={host} />
-      {!readOnly && <Toolbar view={view} />}
+      {!readOnly && <Toolbar view={view} host={toolbarHost} />}
     </>
   )
 }

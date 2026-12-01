@@ -1,6 +1,6 @@
 import { type EditorView } from '@codemirror/view'
-import { Bold, ChevronDown, Heading, Link2, ListChecks, type LucideIcon } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Bold, Heading, Link2, ListChecks, type LucideIcon } from 'lucide-react'
+import { useEffect, useState, type MouseEvent, type PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { CHECKBOX } from './checkbox'
 import { keyboard } from './keyboard'
@@ -60,77 +60,54 @@ const BUTTONS: [string, LucideIcon, (v: EditorView) => void][] = [
   ['Link', Link2, link],
 ]
 
-const BAR = 44
-/** A keyboard is up when the visible viewport is clearly shorter than the window. */
-const KEYBOARD = 120
+/** Room kept under the caret: the last line clears iOS's own `^ v ✓` bar over the keyboard. */
+const CLEAR = 44
 
 /**
- * Apple Notes style: a slim bar attached to the top of the on-screen keyboard, shown only while the keyboard is
- * up. It lives in `body`, so no transformed ancestor can capture its fixed position, and it follows the
- * keyboard with a transform written straight to the element: one React render when the keyboard comes or goes.
+ * Apple Notes style: while the note is being edited its pinned header holds these actions and Done, in place of
+ * back and the menu. Nothing sits on the keyboard: placed from `visualViewport`, a bar slips under iOS's form
+ * bar or floats off it while the keyboard moves. Rendered into `host`, a slot in the header; touch screens only,
+ * where a pointer and a keyboard do not already give these.
  */
-export function Toolbar({ view }: { view: EditorView | null }) {
-  const bar = useRef<HTMLDivElement>(null)
-  const [up, setUp] = useState(false)
+export function Toolbar({ view, host }: { view: EditorView | null; host: HTMLElement | null }) {
+  const [editing, setEditing] = useState(false)
   const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
   useEffect(() => {
-    const vv = window.visualViewport
-    if (!vv || !view || !touch) return
-    let frame = 0
-    const fit = () => {
-      cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(() => {
-        const lift = Math.max(0, window.innerHeight - vv.height - vv.offsetTop)
-        const open = view.hasFocus && lift > KEYBOARD
-        keyboard.inset = open ? lift + BAR : 0
-        setUp(open)
-        if (bar.current) bar.current.style.transform = `translateY(${-lift}px)`
-      })
+    if (!view || !touch) return
+    const sync = () => {
+      setEditing(view.hasFocus)
+      keyboard.inset = view.hasFocus ? CLEAR : 0
     }
-    fit()
-    vv.addEventListener('resize', fit)
-    vv.addEventListener('scroll', fit)
-    view.contentDOM.addEventListener('focus', fit)
-    view.contentDOM.addEventListener('blur', fit)
+    sync()
+    view.contentDOM.addEventListener('focus', sync)
+    view.contentDOM.addEventListener('blur', sync)
     return () => {
-      cancelAnimationFrame(frame)
       keyboard.inset = 0
-      vv.removeEventListener('resize', fit)
-      vv.removeEventListener('scroll', fit)
-      view.contentDOM.removeEventListener('focus', fit)
-      view.contentDOM.removeEventListener('blur', fit)
+      view.contentDOM.removeEventListener('focus', sync)
+      view.contentDOM.removeEventListener('blur', sync)
     }
   }, [view, touch])
-  // The first frame of the bar takes its place at once; later moves are written by `fit`.
-  useLayoutEffect(() => {
-    const vv = window.visualViewport
-    if (up && bar.current && vv) bar.current.style.transform = `translateY(${-Math.max(0, window.innerHeight - vv.height - vv.offsetTop)}px)`
-  }, [up])
-  if (!touch || !view || !up) return null
+  if (!touch || !view || !host) return null
+  // Acting on pointerdown, with its default prevented, keeps the focus (and the keyboard) in the editor.
+  const press = (run: () => void) => ({
+    onPointerDown: (e: PointerEvent) => (e.preventDefault(), run()),
+    onMouseDown: (e: MouseEvent) => e.preventDefault(),
+    // A keyboard or switch control press has no pointer.
+    onClick: (e: MouseEvent) => e.detail === 0 && run(),
+  })
   return createPortal(
-    <div ref={bar} role="toolbar" aria-label="Formatting" className="format-bar">
+    <div role="toolbar" aria-label="Formatting" className="note-tools" data-on={editing || undefined} inert={!editing}>
       {BUTTONS.map(([label, Icon, run]) => (
-        <button
-          key={label}
-          type="button"
-          aria-label={label}
-          // pointerdown would blur the editor and drop the keyboard
-          onPointerDown={(e) => e.preventDefault()}
-          onClick={() => run(view)}
-        >
-          <Icon size={20} aria-hidden="true" />
+        <button key={label} type="button" aria-label={label} {...press(() => run(view))}>
+          <Icon size={22} strokeWidth={2.1} aria-hidden="true" />
         </button>
       ))}
       <span className="spacer" />
-      <button
-        type="button"
-        aria-label="Hide keyboard"
-        onPointerDown={(e) => e.preventDefault()}
-        onClick={() => view.contentDOM.blur()}
-      >
-        <ChevronDown size={22} aria-hidden="true" />
+      {/* On click, not pointerdown: the bar is gone by the time the tap ends, and it would land on the menu. */}
+      <button type="button" className="done" onMouseDown={(e) => e.preventDefault()} onClick={() => view.contentDOM.blur()}>
+        Done
       </button>
     </div>,
-    document.body,
+    host,
   )
 }

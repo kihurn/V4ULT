@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Assistant } from "./features/assistant/Assistant";
 import { Cleanup } from "./features/cleanup/Cleanup";
 import { Notes, createNote, useWide } from "./features/notes/NotesView";
-import { folderOf, isAssistant, useDocs } from "./features/notes/notes";
+import { finalizeNote, folderOf, isAssistant, useDocs } from "./features/notes/notes";
 import { Reminders } from "./features/reminders/RemindersView";
 import { stem, type Reminder } from "./features/reminders/reminders";
 import { SearchBox, SearchResults } from "./features/search/SearchBox";
@@ -10,6 +10,7 @@ import { Today } from "./features/today/Today";
 import { Dialog } from "./components/Dialog";
 import { Navigation, type Tab } from "./components/Navigation";
 import { PixelBackground } from "./components/PixelBackground";
+import { useAppUpdate } from "./lib/appUpdate";
 import type { Store } from "./sync/db";
 import { getStore, useSync } from "./sync/useSync";
 import "./styles/screens.css";
@@ -24,6 +25,26 @@ export default function App() {
   const [open, setOpen] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [missing, setMissing] = useState<string | null>(null);
+  // A note shows in an editor: a new build waits for it to close.
+  const editorOpen =
+    !query.trim() &&
+    open !== null &&
+    ((tab === "notes" && !isAssistant(open)) || (tab === "assistant" && isAssistant(open)));
+  const shown = useRef<string | null>(null);
+  if (editorOpen) shown.current = open;
+  const reloading = useRef(false);
+  /**
+   * Loads the new build once the last note shown is saved, however it closed: its editor's flush lands first,
+   * then its draft is named or dropped, as back does. Another call while this one waits does nothing.
+   */
+  async function reload() {
+    if (reloading.current) return;
+    reloading.current = true;
+    await new Promise((resolve) => setTimeout(resolve, 0)); // the editor's flush is queued before what follows
+    if (store && shown.current) await finalizeNote(store, shown.current).catch(console.error);
+    location.reload();
+  }
+  const updateReady = useAppUpdate(editorOpen, { reload });
 
   useEffect(() => {
     // Before any note opens: drafts left open by an app that was killed are closed now.
@@ -73,8 +94,9 @@ export default function App() {
     <>
       <PixelBackground />
       <div className={`app ${noteOpen ? "note-open" : ""}`}>
+        {/* A solid band under the status bar on every tab; search only where there is something to find. */}
         <header className="app-top">
-          <SearchBox value={query} onChange={setQuery} />
+          {(tab === "today" || tab === "notes" || tab === "reminders") && <SearchBox value={query} onChange={setQuery} />}
         </header>
         <main className="app-main">
           {query.trim() ? (
@@ -108,6 +130,12 @@ export default function App() {
           }}
         />
       </div>
+      {updateReady && editorOpen && (
+        // Closing the note is enough: with no editor open, the new build loads.
+        <button type="button" className="update-pill chrome" onClick={() => setOpen(null)}>
+          Update ready
+        </button>
+      )}
       {missing && (
         <Dialog title="No such note" onClose={() => setMissing(null)}>
           <p>There is no note called “{missing}”. Create it?</p>
