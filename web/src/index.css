@@ -1,6 +1,8 @@
 @import "tailwindcss";
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%;overscroll-behavior-y:none;background:var(--ink)}
+/* iOS 26 home-screen app: a page as tall as the screen keeps the layout viewport full height (src/lib/viewport.ts). */
+html.viewport-short{min-height:var(--screen-h)}
 body{margin:0;background:var(--ink);color:var(--text);font-family:var(--font);font-size:16px;line-height:1.4;-webkit-font-smoothing:antialiased;overscroll-behavior-y:none}
 ::selection{background:rgba(242,241,238,.24)}
 button,input,textarea,select{font:inherit}

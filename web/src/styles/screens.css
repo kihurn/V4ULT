@@ -1,7 +1,7 @@
 /* App shell and screens: graphite cards on ink, a calm editor, iPhone safe areas first. */
 .pixel-background{position:fixed;inset:0;z-index:-1;pointer-events:none}
 .pixel-background canvas{display:block;width:100%;height:100%}
-.app{max-width:1180px;margin:auto;min-height:calc(100svh + var(--gap-bottom));padding:0 calc(16px + var(--safe-right)) calc(var(--nav-base) + var(--nav-height) + 28px) calc(16px + var(--safe-left))}
+.app{max-width:1180px;margin:auto;min-height:100svh;padding:0 calc(16px + var(--safe-right)) calc(var(--nav-bottom) + var(--nav-height) + 28px) calc(16px + var(--safe-left))}
 .app.note-open{padding-bottom:calc(24px + var(--safe-bottom))}
 .app.note-open .bottom-nav,.app.note-open .app-top{display:none}
 
@@ -215,9 +215,10 @@ html:has(.note-tools[data-on]) .update-pill{display:none}
 .app.note-open{padding-bottom:0}
 .app.note-open .note-view{position:fixed;z-index:3;left:0;right:0;top:var(--vv-top,0px);height:var(--vv-h,100dvh);min-height:0;gap:0;padding:0 calc(16px + var(--safe-right)) 0 calc(16px + var(--safe-left));background:var(--ink)}
 .app.note-open .note-bar{flex:none;margin:0;padding:var(--top-clear) 0 6px;background:var(--ink)}
-.app.note-open .note-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;margin:0 -4px;width:auto;padding:6px 4px 72px}
+.app.note-open .note-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;margin:0 -4px;width:auto;padding:6px 4px 72px}
 .app.note-open .note-body .cm-content{min-height:calc(var(--vv-h,100dvh) - var(--safe-top) - 140px)}
 .app.note-open .error-line{flex:none}
+.app.note-open .note-body::-webkit-scrollbar{display:none}
 }
 /* Holds the keyboard while a new note's editor mounts: 16px, so iOS does not zoom to it. */
 .keyboard-hold{position:fixed;top:0;left:0;width:1px;height:1px;min-height:0;margin:0;padding:0;border:0;opacity:0;font-size:16px;pointer-events:none}

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { screenGap } from '../../lib/viewport'
+import { screenGap, screenHeight, viewportStats } from '../../lib/viewport'
 
 /** What the device reports, for checking the layout on a real phone: a screenshot of this says it all. */
 export function About() {
@@ -9,6 +9,8 @@ export function About() {
     const measure = () => {
       const style = probe.current && getComputedStyle(probe.current)
       const vv = window.visualViewport
+      const root = document.documentElement
+      const nav = document.querySelector('.bottom-nav')
       const standalone =
         matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true
       setRows([
@@ -19,12 +21,20 @@ export function About() {
         ['visualViewport.height', vv ? `${Math.round(vv.height * 10) / 10}` : 'none'],
         ['screen', `${screen.width} × ${screen.height}`],
         ['Screen below viewport', `${screenGap()}px`],
+        ['Page height / short-viewport fix', `${document.documentElement.scrollHeight} / ${root.classList.contains('viewport-short') ? 'on' : 'off'}`],
+        ['Tab bar above screen edge', nav ? `${Math.round(screenHeight() - nav.getBoundingClientRect().bottom)}` : 'none'],
+        ['Viewport resizes since load', `${viewportStats.resizes}`],
         ['Display mode', standalone ? 'standalone' : 'browser'],
       ])
     }
     measure()
+    // Also on a timer: a layout loop resizes the viewport without anything else changing.
+    const timer = setInterval(measure, 1000)
     addEventListener('resize', measure)
-    return () => removeEventListener('resize', measure)
+    return () => {
+      clearInterval(timer)
+      removeEventListener('resize', measure)
+    }
   }, [])
   return (
     <section className="about" aria-label="About this app">
