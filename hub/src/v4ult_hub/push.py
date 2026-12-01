@@ -1,9 +1,41 @@
 """Web Push for reminders: the subscriptions, the once-a-minute scheduler and its routes."""
 
 import base64
+import hashlib
+import json
+import logging
+import os
+import tempfile
+import threading
+import time
+from collections.abc import Callable, Iterator
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
 from py_vapid import Vapid
+from pywebpush import WebPushException, webpush
+
+from v4ult_hub import vaultio
+from v4ult_hub.config import HubSettings
+from v4ult_hub.indexer import is_ignored
+
+log = logging.getLogger(__name__)
+
+# Asia/Kuala_Lumpur has no daylight saving, and Windows has no zone database.
+_ZONE = timezone(timedelta(hours=8))
+_LATE_S = 6 * 3600  # how late a missed reminder may still go out
+_KEEP_S = 7 * 24 * 3600  # sent records: far past _LATE_S, after which they cannot matter
+MAX_TRIES = 30  # failed minutes before a reminder is given up
+_EVERY_S = 60.0
+_TIMEOUT_S = 10  # a hung connection must not stop the scheduler
+
+# Takes a subscription and the payload; raises ``Gone`` or, to be retried, anything else.
+Sender = Callable[[dict, str], None]
+
+
+class Gone(Exception):
+    """The push service no longer knows the subscription."""
 
 
 def _b64(data: bytes) -> str:
@@ -25,3 +57,199 @@ def generate_keys() -> tuple[str, str]:
     vapid.generate_keys()
     secret = vapid.private_key.private_numbers().private_value.to_bytes(32, "big")
     return _public_key(vapid), _b64(secret)
+
+
+def web_push_sender(vapid: Vapid, subject: str) -> Sender:
+    def send(subscription: dict, data: str) -> None:
+        try:
+            webpush(
+                subscription,
+                data,
+                vapid_private_key=vapid,
+                vapid_claims={"sub": subject},  # new each time: the library writes into it
+                ttl=_LATE_S,  # the default, 0, drops it if the phone is unreachable right now
+                timeout=_TIMEOUT_S,
+                headers={"Urgency": "high"},
+            )
+        except WebPushException as error:
+            if error.status_code in (404, 410):
+                raise Gone from None
+            raise
+
+    return send
+
+
+def _load(path: Path) -> dict:
+    # A damaged file raises: read as empty, it would send everything again.
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+
+
+def _save(path: Path, value: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")  # private to the hub's user
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            json.dump(value, file)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(temp, path)
+    finally:
+        Path(temp).unlink(missing_ok=True)
+
+
+def _when(value: object) -> datetime | None:
+    """A ``remind`` value: text, or what YAML made of it. A date alone names no time."""
+    if isinstance(value, str) and len(value) > len("2026-12-01"):
+        value = datetime.fromisoformat(value)
+    if not isinstance(value, datetime):
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=_ZONE)
+
+
+def _reminders(vault: Path) -> Iterator[tuple[float, dict]]:
+    """``(time, payload)`` of every open note in ``Tasks/`` with a ``remind`` time."""
+    root = vault.resolve()
+    for file in sorted((vault / "Tasks").rglob("*.[mM][dD]")):
+        rel = file.relative_to(vault).as_posix()
+        if any(part.startswith(".") for part in rel.split("/")) or is_ignored(rel):
+            continue
+        try:
+            if not file.resolve().is_relative_to(root):
+                continue
+            head = vaultio.split_note(vaultio.read_file(file)[0] or "")[2]
+            meta = vaultio.load_frontmatter(head or "")
+            if str(meta.get("status")).strip().lower() == "done":
+                continue
+            at = _when(meta.get("remind"))
+            if at is None:
+                continue
+            stamp = at.timestamp()
+            remind = at.astimezone(_ZONE).strftime("%Y-%m-%dT%H:%M")
+            due = str(meta.get("due") or "")
+        except (OSError, ValueError, OverflowError, RecursionError) as error:
+            log.debug("no reminder from %s: %s", rel, type(error).__name__)
+            continue
+        yield stamp, {"title": file.stem, "path": rel, "remind": remind, "due": due}
+
+
+class Push:
+    """State is two JSON files in ``<data_dir>/push/``. They cannot be rebuilt."""
+
+    def __init__(
+        self,
+        vault: Path,
+        data_dir: Path,
+        public_key: str | None,
+        sender: Sender | None,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self.public_key = public_key
+        self._vault = vault
+        self._subscribers = data_dir / "push" / "subscriptions.json"
+        self._sent = data_dir / "push" / "sent.json"
+        self._sender = sender
+        self._clock = clock
+        self._lock = threading.Lock()  # the routes and the scheduler share the subscriptions
+
+    @classmethod
+    def from_settings(cls, settings: HubSettings) -> "Push":
+        """Disabled, and saying why in the log, unless the two keys are a pair."""
+        public = settings.vapid_public_key
+        private = settings.vapid_private_key and settings.vapid_private_key.get_secret_value()
+        sender = None
+        if public and private:
+            try:
+                vapid = Vapid.from_string(private)
+                if _public_key(vapid) != public:
+                    raise ValueError("not a pair")
+                sender = web_push_sender(vapid, settings.vapid_subject)
+            except Exception as error:  # noqa: BLE001 - a bad key must not stop the hub
+                # The type only: the text of a key error may quote the key.
+                log.error("push is off: the VAPID keys do not work (%s)", type(error).__name__)
+        elif public or private:
+            log.error("push is off: only one of the two VAPID keys is set")
+        return cls(settings.vault_path, settings.data_dir, public, sender)
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.public_key and self._sender)
+
+    # -- subscriptions
+
+    def subscriptions(self) -> list[dict]:
+        with self._lock:
+            return list(_load(self._subscribers).values())
+
+    def subscribe(self, subscription: dict) -> None:
+        with self._lock:
+            known = _load(self._subscribers)
+            known[subscription["endpoint"]] = subscription
+            _save(self._subscribers, known)
+
+    def unsubscribe(self, endpoint: str) -> None:
+        with self._lock:
+            known = _load(self._subscribers)
+            if known.pop(endpoint, None) is not None:
+                _save(self._subscribers, known)
+
+    # -- sending
+
+    def deliver(self, payload: dict) -> dict[str, int]:
+        """Send to every subscription, dropping those the push service has forgotten."""
+        count = {"sent": 0, "removed": 0, "failed": 0}
+        data = json.dumps(payload)
+        for subscription in self.subscriptions():
+            try:
+                self._sender(subscription, data)
+                count["sent"] += 1
+            except Gone:
+                self.unsubscribe(subscription["endpoint"])
+                count["removed"] += 1
+            except Exception as error:  # noqa: BLE001 - one device must not stop the rest
+                # No error text: it can hold the endpoint, which is a secret address.
+                status = getattr(error, "status_code", None)
+                log.warning("push failed: %s %s", type(error).__name__, status or "")
+                count["failed"] += 1
+        return count
+
+    def tick(self) -> None:
+        """Send what has come due. Only the scheduler thread calls this."""
+        if not self.subscriptions():
+            return  # nothing is marked, so a subscription made in time still gets them
+        now = self._clock()
+        old = _load(self._sent)
+        sent = {key: mark for key, mark in old.items() if now - mark["at"] <= _KEEP_S}
+        if sent != old:
+            _save(self._sent, sent)
+        for at, payload in _reminders(self._vault):
+            if not 0 <= now - at <= _LATE_S:
+                continue
+            # shortcut: a renamed note sends again within the 6 hours; track notes by an
+            # id in their frontmatter if that ever bothers.
+            name = f"{payload['path']}\n{payload['remind']}"
+            key = hashlib.sha256(name.encode("utf-8", "surrogateescape")).hexdigest()
+            mark = sent.get(key, {"at": at, "tries": 0, "done": False})
+            if mark["done"]:
+                continue
+            # Marked first: if the hub dies mid-send, a lost reminder beats a repeated one.
+            sent[key] = mark | {"done": True}
+            _save(self._sent, sent)
+            count = self.deliver(payload)
+            if count["sent"]:
+                continue
+            tries = mark["tries"] + bool(count["failed"])
+            sent[key] = mark | {"tries": tries, "done": tries >= MAX_TRIES}
+            _save(self._sent, sent)
+            if tries >= MAX_TRIES:
+                log.error("gave up on a reminder after %d tries", tries)
+
+    def run(self, stop: threading.Event) -> None:
+        while not stop.is_set():
+            try:
+                self.tick()
+            except Exception:
+                log.exception("could not check the reminders")
+            stop.wait(_EVERY_S)
