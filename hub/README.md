@@ -322,6 +322,14 @@ Settings: `V4ULT_HUB_OLLAMA_URL` (default `http://10.10.10.1:11434`),
 `V4ULT_HUB_OLLAMA_MODEL` (default `gemma4-12b-otto:latest`),
 `V4ULT_HUB_OLLAMA_TIMEOUT_S` (default 180).
 
+Ollama on the desktop stays on `127.0.0.1`. To let the laptop, and only the laptop, reach it
+over the cable, run once on the desktop in an administrator PowerShell:
+
+```powershell
+netsh interface portproxy add v4tov4 listenaddress=10.10.10.1 listenport=11434 connectaddress=127.0.0.1 connectport=11434
+New-NetFirewallRule -DisplayName "Ollama from laptop only" -Direction Inbound -Action Allow -Protocol TCP -LocalAddress 10.10.10.1 -LocalPort 11434 -RemoteAddress 10.10.10.2 -Profile Any
+```
+
 To tidy the `Assistant/` notes that changed since the last run (on the laptop, in `hub/`):
 
 ```sh
