@@ -1,6 +1,6 @@
 import { type EditorView } from '@codemirror/view'
-import { Bold, ChevronDown, Heading, Link2, ListChecks, type LucideIcon } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Bold, Heading, Link2, ListChecks, type LucideIcon } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { CHECKBOX } from './checkbox'
 import { keyboard } from './keyboard'
@@ -65,12 +65,11 @@ const BAR = 44
 const KEYBOARD = 120
 
 /**
- * Apple Notes style: a slim bar attached to the top of the on-screen keyboard, shown only while the keyboard is
- * up. It lives in `body`, so no transformed ancestor can capture its fixed position, and it follows the
- * keyboard with a transform written straight to the element: one React render when the keyboard comes or goes.
+ * Apple Notes style: a slim bar on top of the on-screen keyboard (and of iOS's own form bar), shown only while
+ * the keyboard is up. It lives in `body`, so no transformed ancestor can capture its fixed position; CSS places
+ * it at the bottom of the visible viewport (`--vv-h`). One React render when the keyboard comes or goes.
  */
 export function Toolbar({ view }: { view: EditorView | null }) {
-  const bar = useRef<HTMLDivElement>(null)
   const [up, setUp] = useState(false)
   const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
   useEffect(() => {
@@ -80,11 +79,11 @@ export function Toolbar({ view }: { view: EditorView | null }) {
     const fit = () => {
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => {
-        const lift = Math.max(0, window.innerHeight - vv.height - vv.offsetTop)
-        const open = view.hasFocus && lift > KEYBOARD
-        keyboard.inset = open ? lift + BAR : 0
+        // Not less the viewport's offset: iOS pans a long note to the caret, and the keyboard is up all the same.
+        const open = view.hasFocus && window.innerHeight - vv.height > KEYBOARD
+        // The note screen ends at the keyboard (`--vv-h`): only this bar lies over its text.
+        keyboard.inset = open ? BAR : 0
         setUp(open)
-        if (bar.current) bar.current.style.transform = `translateY(${-lift}px)`
       })
     }
     fit()
@@ -101,14 +100,9 @@ export function Toolbar({ view }: { view: EditorView | null }) {
       view.contentDOM.removeEventListener('blur', fit)
     }
   }, [view, touch])
-  // The first frame of the bar takes its place at once; later moves are written by `fit`.
-  useLayoutEffect(() => {
-    const vv = window.visualViewport
-    if (up && bar.current && vv) bar.current.style.transform = `translateY(${-Math.max(0, window.innerHeight - vv.height - vv.offsetTop)}px)`
-  }, [up])
   if (!touch || !view || !up) return null
   return createPortal(
-    <div ref={bar} role="toolbar" aria-label="Formatting" className="format-bar">
+    <div role="toolbar" aria-label="Formatting" className="format-bar">
       {BUTTONS.map(([label, Icon, run]) => (
         <button
           key={label}
@@ -118,17 +112,18 @@ export function Toolbar({ view }: { view: EditorView | null }) {
           onPointerDown={(e) => e.preventDefault()}
           onClick={() => run(view)}
         >
-          <Icon size={20} aria-hidden="true" />
+          <Icon size={21} strokeWidth={2.1} aria-hidden="true" />
         </button>
       ))}
       <span className="spacer" />
       <button
         type="button"
+        className="done"
         aria-label="Hide keyboard"
         onPointerDown={(e) => e.preventDefault()}
         onClick={() => view.contentDOM.blur()}
       >
-        <ChevronDown size={22} aria-hidden="true" />
+        Done
       </button>
     </div>,
     document.body,
