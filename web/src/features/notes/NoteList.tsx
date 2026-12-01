@@ -4,6 +4,7 @@ import type { LocalDoc, Store } from '../../sync/db'
 import { plain } from '../search/searchLocal'
 import { blankDraft, displayTitle, folderLabel, folderOf, groupByDate, preview } from './notes'
 import { usePendingDelete } from './pendingDelete'
+import { useLive, usePresence } from '../../lib/presence'
 
 export function NoteList({
   docs,
@@ -36,6 +37,10 @@ export function NoteList({
   )
   const groups = useMemo(() => groupByDate(list), [list])
   const [swiped, setSwiped] = useState<string | null>(null)
+  const live = useLive()
+  // A deleted row folds away before it goes; the toast stays for its own way out.
+  const [folding, setFolding] = useState<string | null>(null)
+  const toast = usePresence(!!deleting.pending, 200)
 
   const newNote = (
     <button type="button" className={compose ? 'compose chrome' : 'icon-button'} aria-label="New note" onClick={onNew}>
@@ -54,14 +59,19 @@ export function NoteList({
         {groups.map(({ label, docs: section }) => (
           <li key={label} className="group">
             <h3 className="group-label date-label">{label}</h3>
-            <ul className="rows glass card">
+            <ul className="rows glass card" data-live={live}>
         {section.map((doc) => (
           <SwipeRow
             key={doc.path}
             enabled={compose && doc.path !== open && !doc.read_only}
             open={swiped === doc.path}
             setOpen={(on) => setSwiped(on ? doc.path : null)}
-            onDelete={() => (setSwiped(null), deleting.remove(doc.path))}
+            folding={folding === doc.path}
+            onDelete={() => {
+              setSwiped(null)
+              setFolding(doc.path)
+              setTimeout(() => (setFolding(null), deleting.remove(doc.path)), 220)
+            }}
           >
             <button
               type="button"
@@ -89,10 +99,10 @@ export function NoteList({
         {!list.length && <li className="empty">No notes here yet. Tap the pen to write one.</li>}
       </ul>
       {compose && newNote}
-      {deleting.pending && (
-        <div className="toast chrome" role="status">
+      {toast.mounted && (
+        <div className="toast chrome" role="status" data-leaving={toast.leaving || undefined}>
           <span>Note deleted</span>
-          <button type="button" onClick={deleting.undo}>
+          <button type="button" onClick={deleting.undo} disabled={toast.leaving}>
             Undo
           </button>
         </div>
@@ -106,12 +116,15 @@ const REVEAL = 88
 /** A row that swipes left to show Delete. Vertical drags stay native scrolling (`touch-action: pan-y`). */
 function SwipeRow({
   enabled,
+  folding = false,
   open,
   setOpen,
   onDelete,
   children,
 }: {
   enabled: boolean
+  /** Being deleted: the row folds its height away. */
+  folding?: boolean
   open: boolean
   setOpen: (open: boolean) => void
   onDelete: () => void
@@ -136,6 +149,7 @@ function SwipeRow({
   return (
     <li
       className="swipe"
+      data-folding={folding || undefined}
       onPointerDown={(e) => {
         // A swipe ends without a click, so a new press of any kind clears it: the next tap must not be eaten.
         if (!drag.current) moved.current = false

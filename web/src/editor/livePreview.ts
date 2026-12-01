@@ -67,6 +67,13 @@ export function readableValue(raw: string): string {
   return v.replace(/^\[(.*)\]$/, '$1')
 }
 
+const bodies = new WeakMap<HTMLElement, string>()
+function show(el: HTMLElement, open: boolean) {
+  el.classList.toggle('cm-props-opened', open)
+  el.querySelector('.cm-props-chip')!.setAttribute('aria-expanded', String(open))
+  ;(el.querySelector('.cm-props-body') as HTMLElement).inert = !open
+}
+
 /** Properties as a compact chip, opened into readable rows; "All fields" shows the raw block for editing. */
 class PropsWidget extends WidgetType {
   constructor(
@@ -81,11 +88,10 @@ class PropsWidget extends WidgetType {
   toDOM(view: EditorView) {
     const fields = propertyFields(this.body).filter((f) => !internalField(f))
     const el = document.createElement('div')
-    el.className = this.mode === 'open' ? 'cm-props cm-props-opened' : 'cm-props'
+    el.className = 'cm-props'
     const chip = document.createElement('button')
     chip.type = 'button'
     chip.className = 'cm-props-chip'
-    chip.setAttribute('aria-expanded', String(this.mode === 'open'))
     chip.textContent = 'Properties'
     const count = document.createElement('span')
     count.className = 'cm-props-count'
@@ -93,30 +99,44 @@ class PropsWidget extends WidgetType {
     chip.append(count)
     // No selection change and no focus: opening them must not bring up the keyboard.
     chip.onmousedown = (e) => e.preventDefault()
-    chip.onclick = () => view.dispatch({ effects: setProps.of(this.mode === 'open' ? 'chip' : 'open') })
-    el.append(chip)
-    if (this.mode === 'open') {
-      const list = document.createElement('dl')
-      list.className = 'cm-props-list'
-      for (const f of fields) {
-        const k = document.createElement('dt')
-        k.textContent = f.key
-        const v = document.createElement('dd')
-        v.textContent = readableValue(f.value)
-        list.append(k, v)
-      }
-      const all = document.createElement('button')
-      all.type = 'button'
-      all.className = 'cm-props-all'
-      all.textContent = 'All fields'
-      all.onmousedown = (e) => e.preventDefault()
-      all.onclick = () => {
-        view.dispatch({ effects: setProps.of('raw'), selection: { anchor: 0 } })
-        view.focus()
-      }
-      el.append(list, all)
+    chip.onclick = () =>
+      view.dispatch({ effects: setProps.of(el.classList.contains('cm-props-opened') ? 'chip' : 'open') })
+    // The rows are always there, folded to no height: opening grows them (grid rows 0fr to 1fr).
+    const body = document.createElement('div')
+    body.className = 'cm-props-body'
+    const inner = document.createElement('div')
+    const list = document.createElement('dl')
+    list.className = 'cm-props-list'
+    for (const f of fields) {
+      const k = document.createElement('dt')
+      k.textContent = f.key
+      const v = document.createElement('dd')
+      v.textContent = readableValue(f.value)
+      list.append(k, v)
     }
+    const all = document.createElement('button')
+    all.type = 'button'
+    all.className = 'cm-props-all'
+    all.textContent = 'All fields'
+    all.onmousedown = (e) => e.preventDefault()
+    all.onclick = () => {
+      view.dispatch({ effects: setProps.of('raw'), selection: { anchor: 0 } })
+      view.focus()
+    }
+    inner.append(list, all)
+    body.append(inner)
+    // The editor measures block heights; let it know once the fold has finished.
+    body.ontransitionend = (e) => e.propertyName === 'grid-template-rows' && view.requestMeasure()
+    el.append(chip, body)
+    bodies.set(el, this.body)
+    show(el, this.mode === 'open')
     return el
+  }
+  /** Same properties, opened or closed: keep the element, so the change can animate. */
+  updateDOM(dom: HTMLElement) {
+    if (bodies.get(dom) !== this.body) return false
+    show(dom, this.mode === 'open')
+    return true
   }
   ignoreEvent() {
     return true
@@ -395,6 +415,12 @@ const theme = EditorView.baseTheme({
   },
   '.cm-props-list dt': { color: 'var(--text-dim)' },
   '.cm-props-list dd': { margin: '0', overflowWrap: 'anywhere' },
+  '.cm-props-body': {
+    display: 'grid', gridTemplateRows: '0fr', opacity: '0',
+    transition: 'grid-template-rows 220ms var(--ease-out), opacity 180ms ease',
+  },
+  '.cm-props-opened .cm-props-body': { gridTemplateRows: '1fr', opacity: '1' },
+  '.cm-props-body > div': { minHeight: '0', overflow: 'hidden' },
   '.cm-props-all': { minHeight: '36px', padding: '0 4px', marginTop: '4px', background: 'none', color: 'var(--text-dim)', fontSize: '13px', fontWeight: '600' },
   '.cm-hint': { color: 'var(--text-faint)', pointerEvents: 'none' },
   '.cm-hint-block': { fontSize: '17px', fontWeight: '400', letterSpacing: 'normal', lineHeight: '1.6', padding: '0 2px 0 6px' },

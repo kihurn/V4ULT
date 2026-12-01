@@ -1,3 +1,4 @@
+import { execSync } from 'node:child_process'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
@@ -7,7 +8,17 @@ import { VitePWA } from 'vite-plugin-pwa'
 // whoever reaches the dev server gets owner access to the hub.
 const owner = process.env.V4ULT_DEV_OWNER
 
+// The build's commit, shown under Assistant > About this app.
+const build = (() => {
+  try {
+    return execSync('git rev-parse --short HEAD', { encoding: 'utf8' }).trim()
+  } catch {
+    return 'dev'
+  }
+})()
+
 export default defineConfig({
+  define: { __BUILD__: JSON.stringify(build) },
   plugins: [
     react(),
     tailwindcss(),

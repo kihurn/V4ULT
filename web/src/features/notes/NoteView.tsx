@@ -2,6 +2,7 @@ import { ChevronLeft, MoreHorizontal, PenLine, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Dialog } from '../../components/Dialog'
+import { usePresence } from '../../lib/presence'
 import { Editor } from '../../editor/Editor'
 import type { LocalDoc, Store } from '../../sync/db'
 import { stem } from '../reminders/reminders'
@@ -25,6 +26,7 @@ type Props = {
 export function NoteView({ doc, store, onBack, backLabel, autoFocus, onOpenLink, onMoved, onChanged }: Props) {
   const { path } = doc
   const [menu, setMenu] = useState(false)
+  const menuShown = usePresence(menu, 160)
   const [dialog, setDialog] = useState<'rename' | 'delete' | null>(null)
   const [error, setError] = useState('')
   const [deleting, setDeleting] = useState(false)
@@ -68,8 +70,8 @@ export function NoteView({ doc, store, onBack, backLabel, autoFocus, onOpenLink,
                 <MoreHorizontal size={20} aria-hidden="true" />
               </button>
               {menu && <div className="menu-scrim" aria-hidden="true" onClick={() => setMenu(false)} />}
-              {menu && (
-                <div className="menu chrome" role="menu" onKeyDown={(e) => e.key === 'Escape' && setMenu(false)}>
+              {menuShown.mounted && (
+                <div className="menu chrome" role="menu" data-leaving={menuShown.leaving || undefined} inert={menuShown.leaving} onKeyDown={(e) => e.key === 'Escape' && setMenu(false)}>
                   <button type="button" role="menuitem" autoFocus onClick={() => (setMenu(false), setDialog('rename'))}>
                     <PenLine size={18} aria-hidden="true" />
                     Rename

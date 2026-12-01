@@ -7,6 +7,7 @@ import { blankDraft, displayTitle, isAssistant, preview } from '../notes/notes'
 import { ReminderRow } from '../reminders/RemindersView'
 import { groupReminders, stem, useToday, type Reminder } from '../reminders/reminders'
 import { plain } from '../search/searchLocal'
+import { useLive } from '../../lib/presence'
 
 type Props = {
   docs: LocalDoc[]
@@ -30,6 +31,7 @@ export function syncLine(sync: SyncStatus): string {
 }
 
 export function Today({ docs, sync, onTick, onOpen }: Props) {
+  const live = useLive()
   const today = useToday()
   const groups = useMemo(() => groupReminders(docs, today), [docs, today])
   const due = [...groups.overdue, ...groups.today]
@@ -68,7 +70,7 @@ export function Today({ docs, sync, onTick, onOpen }: Props) {
           <h2 className="group-label">Kept both copies</h2>
           <div className="glass card banner">
             <p className="notice">An edit clashed with a change made elsewhere. Open the copy to compare:</p>
-            <ul className="rows">
+            <ul className="rows" data-live={live}>
               {sync.conflicts.map((path) => (
                 <li key={path}>
                   <button type="button" className="row" onClick={() => onOpen(path)}>
@@ -87,7 +89,7 @@ export function Today({ docs, sync, onTick, onOpen }: Props) {
           {due.length > 0 && <span className="count">{due.length}</span>}
         </h2>
         {due.length ? (
-          <ul className="rows glass card">
+          <ul className="rows glass card" data-live={live}>
             {due.map((item) => (
               <ReminderRow key={item.path} item={item} today={today} onTick={onTick} onOpen={onOpen} />
             ))}
@@ -99,7 +101,7 @@ export function Today({ docs, sync, onTick, onOpen }: Props) {
       <section className="group" aria-label="Recent notes">
         <h2 className="group-label">Recent</h2>
         {recent.length ? (
-          <ul className="rows glass card">
+          <ul className="rows glass card" data-live={live}>
             {recent.map((doc) => (
               <li key={doc.path}>
                 <button type="button" className="row" onClick={() => onOpen(doc.path)}>
