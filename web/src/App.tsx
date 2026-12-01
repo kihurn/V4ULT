@@ -134,7 +134,7 @@ export default function App() {
           ) : tab === "assistant" ? (
             <Assistant docs={docs} store={store} open={open} setOpen={setOpen} onOpenLink={openLink} />
           ) : (
-            <Cleanup />
+            <Cleanup docs={docs} onOpen={openNote} onChanged={sync.syncNow} />
           )}
         </main>
         <Navigation

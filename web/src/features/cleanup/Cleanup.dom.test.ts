@@ -1,0 +1,203 @@
+// @vitest-environment jsdom
+import { act, createElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { LocalDoc } from '../../sync/db'
+import { Cleanup } from './Cleanup'
+import { STALE } from './report'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const item = (id: string, kind: string, fixable = true) => ({
+  id,
+  kind,
+  path: `Notes/${id}.md`,
+  title: id,
+  detail: `about ${id}`,
+  fixable,
+})
+const items = [
+  item('Alpha', 'reminder_mismatch'),
+  item('Beta', 'link_suggestion'),
+  item('Gamma', 'empty_note'),
+  item('Delta', 'broken_link', false),
+]
+const docs = items.map((i) => ({ path: i.path }) as LocalDoc)
+const onOpen = vi.fn()
+const onChanged = vi.fn()
+const reply = (body: unknown, status = 200) => new Response(body === null ? null : JSON.stringify(body), { status })
+const report = (list = items, running = false) => reply({ generated_at: 1000, running, items: list })
+
+let calls: { url: string; body: unknown }[]
+let route: (url: string) => Response | Promise<Response>
+let host: HTMLElement
+let root: Root
+
+beforeEach(() => {
+  // jsdom has no modal dialogs.
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true
+  }
+  localStorage.clear()
+  calls = []
+  route = () => report()
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    calls.push({ url, body: init.body && JSON.parse(init.body as string) })
+    return route(url)
+  })
+  host = document.body.appendChild(document.createElement('div'))
+  root = createRoot(host)
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  vi.clearAllMocks()
+})
+
+const mount = () => act(async () => root.render(createElement(Cleanup, { docs, onOpen, onChanged })))
+const button = (name: string) =>
+  [...host.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent ?? '').startsWith(name))!
+const click = (name: string) => act(async () => button(name).click())
+
+it('lists items by kind, with a checkbox only where there is a fix, and opens a note', async () => {
+  await mount()
+  expect([...host.querySelectorAll('h2')].map((h) => h.textContent)).toEqual([
+    'Reminder out of step1',
+    'Broken link1',
+    'Link suggestion1',
+    'Empty note1',
+  ])
+  expect(host.querySelectorAll('[role=checkbox]')).toHaveLength(3)
+  await act(async () => host.querySelector<HTMLButtonElement>('.reminder-open')!.click())
+  expect(onOpen).toHaveBeenCalledWith('Notes/Alpha.md')
+})
+
+it('opens the original of a conflict file the phone does not have', async () => {
+  route = () =>
+    report([{ ...item('Alpha', 'sync_conflict', false), path: 'Notes/Alpha.sync-conflict-20261201-030000-AAAAAAA.md' }])
+  await mount()
+  await act(async () => host.querySelector<HTMLButtonElement>('.reminder-open')!.click())
+  expect(onOpen).toHaveBeenCalledWith('Notes/Alpha.md')
+})
+
+it('applies the ticked items: applied ones leave, stale and failed ones say why', async () => {
+  await mount()
+  route = () =>
+    reply({
+      results: [
+        { id: 'Alpha', status: 'applied', detail: '' },
+        { id: 'Beta', status: 'stale', detail: '' },
+        { id: 'Gamma', status: 'failed', detail: 'edited just now' },
+      ],
+    })
+  await click('Select Alpha')
+  await click('Select Beta')
+  await click('Select Gamma')
+  await click('Apply selected (3)')
+  expect(calls.at(-1)).toEqual({ url: '/app/v1/cleanup/apply', body: { ids: ['Alpha', 'Beta', 'Gamma'] } })
+  expect(host.textContent).not.toContain('Alpha')
+  expect(host.textContent).toContain(STALE)
+  expect(host.textContent).toContain('Not applied: edited just now')
+  expect(button('Select Beta').disabled).toBe(true)
+  expect(button('Apply selected')).toBeUndefined()
+  expect(onChanged).toHaveBeenCalledOnce()
+})
+
+it('does not sync when nothing was applied', async () => {
+  await mount()
+  route = () => reply({ results: [{ id: 'Alpha', status: 'stale', detail: '' }] })
+  await click('Select Alpha')
+  await click('Apply selected')
+  expect(onChanged).not.toHaveBeenCalled()
+})
+
+it('keeps the ticks and says so when apply fails', async () => {
+  await mount()
+  route = (url) => (url.endsWith('/apply') ? reply(null, 500) : report())
+  await click('Select Alpha')
+  await click('Apply selected')
+  expect(host.querySelector('[role=alert]')?.textContent).toContain('Try again')
+  expect(button('Select Alpha').getAttribute('aria-checked')).toBe('true')
+})
+
+it('asks before dismissing more than one ticked item', async () => {
+  await mount()
+  route = () => reply(null, 204)
+  await click('Select Alpha')
+  await click('Select Beta')
+  const bar = () => host.querySelector<HTMLButtonElement>('.action-bar .ghost')!
+  await act(async () => bar().click())
+  expect(host.querySelector('dialog')?.textContent).toContain('Dismiss 2 suggestions?')
+  expect(calls).toHaveLength(1)
+  await act(async () => host.querySelector<HTMLButtonElement>('dialog .primary')!.click())
+  expect(calls.at(-1)).toEqual({ url: '/app/v1/cleanup/dismiss', body: { ids: ['Alpha', 'Beta'] } })
+  expect(host.querySelector('dialog')).toBeNull()
+})
+
+it('clears a failed read once one succeeds, and drops ticks on a new check', async () => {
+  await mount()
+  await click('Select Alpha')
+  const front = () => act(async () => void document.dispatchEvent(new Event('visibilitychange')))
+  route = () => reply(null, 500)
+  await front()
+  expect(host.querySelector('[role=alert]')).not.toBeNull()
+  route = () => reply({ generated_at: 2000, running: false, items })
+  await front()
+  expect(host.querySelector('[role=alert]')).toBeNull()
+  expect(button('Select Alpha').getAttribute('aria-checked')).toBe('false')
+})
+
+it('does not tick an item again when it comes back to the list', async () => {
+  await mount()
+  await click('Select Alpha')
+  const front = () => act(async () => void document.dispatchEvent(new Event('visibilitychange')))
+  route = () => report(items.slice(1))
+  await front()
+  route = () => report()
+  await front()
+  expect(button('Select Alpha').getAttribute('aria-checked')).toBe('false')
+})
+
+it('dismisses one item, including one with no fix', async () => {
+  await mount()
+  route = () => reply(null, 204)
+  await click('Dismiss Delta')
+  expect(calls.at(-1)).toEqual({ url: '/app/v1/cleanup/dismiss', body: { ids: ['Delta'] } })
+  expect(host.textContent).not.toContain('Delta')
+})
+
+it('runs a check and polls until it ends', async () => {
+  vi.useFakeTimers()
+  await mount()
+  let running = true
+  route = (url) => (url.endsWith('/run') ? reply(null, 202) : report(items, running))
+  await click('Run now')
+  expect(host.textContent).toContain('Checking the vault')
+  running = false
+  await act(() => vi.advanceTimersByTimeAsync(3000))
+  expect(host.textContent).not.toContain('Checking the vault')
+  const count = calls.length
+  await act(() => vi.advanceTimersByTimeAsync(6000))
+  expect(calls).toHaveLength(count)
+})
+
+it('offline shows the last loaded list, read only', async () => {
+  await mount()
+  act(() => root.unmount())
+  root = createRoot(host)
+  route = () => Promise.reject(new TypeError('Failed to fetch'))
+  await mount()
+  expect(host.textContent).toContain('Offline. This is the last loaded list, read only.')
+  expect(host.textContent).toContain('about Alpha')
+  expect(button('Run now').disabled).toBe(true)
+  expect(button('Select Alpha').disabled).toBe(true)
+  expect(button('Dismiss Alpha').disabled).toBe(true)
+})
+
+it('offline with nothing saved says so', async () => {
+  route = () => reply(null, 502)
+  await mount()
+  expect(host.textContent).toContain('Offline. No list has been loaded on this device yet.')
+})
