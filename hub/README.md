@@ -144,6 +144,43 @@ sudo systemctl start v4ult-hub
 Do not delete the rest of that directory. Session transcripts (`transcripts/`) and writes still
 waiting to be applied (`deferred.jsonl`, `lexicon_pending.jsonl`) cannot be rebuilt.
 
+## Links
+
+- Search with `expand_links` also brings in the notes the hits link to, then the notes that
+  link to the hits, marked `via_link`, up to `2 * k` hits.
+- `related_notes` (MCP) and `GET /vault/v1/related?path=...` list one note's links, backlinks
+  and links that name no note.
+- When the memory writer adds or replaces a fact under `Assistant/`, it links the names (file
+  name or alias, three characters or more) of notes in `Assistant/Memory/`. A name stays plain
+  if two of those notes share it, or if any other note in the vault has the same file name.
+  A fact is matched as typed first; failing that, links are ignored if only one fact then fits
+  and it links no text elsewhere. Notes outside `Assistant/` are never edited.
+
+To link facts written earlier, on the laptop. The first command is a dry run that prints the
+diff and writes nothing:
+
+```sh
+cd ~/v4ult/hub
+.venv/bin/python scripts/backfill_links.py --vault ~/vault
+```
+
+Read the diff, then add `--apply`. Stop the hub and Kira's writes for that run
+(`sudo systemctl stop v4ult-hub`, then start it again): the script and the hub do not lock each
+other out. A note changed in the last 5 seconds is skipped and listed; run it again for those.
+The script sees only file times, not when Syncthing delivered a file, so edit no memory note
+meanwhile.
+
+## Retrieval check
+
+`scripts/eval_recall.py` asks a running hub a set of questions and reports recall@k with and
+without `expand_links`. It only reads. Questions about the real vault are private and live
+outside the repository, in `~/.local/share/v4ult-hub/eval/questions.jsonl` on the laptop;
+`scripts/eval_example/` is a synthetic vault and question file.
+
+```sh
+V4ULT_HUB_TOKEN="$(sed -n 's/^V4ULT_HUB_TOKEN=//p' /etc/v4ult-hub.env)"   .venv/bin/python scripts/eval_recall.py --questions ~/.local/share/v4ult-hub/eval/questions.jsonl
+```
+
 ## Contract test and benchmark
 
 Both write to or load the hub they point at, so run them against a bench instance, not the live

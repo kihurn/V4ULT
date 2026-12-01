@@ -527,3 +527,227 @@ def test_queue_is_fsynced(env, monkeypatch):
     monkeypatch.setattr(os, "fsync", lambda fd: synced.append(fd) or real(fd))
     env.writer.apply([op("x")])
     assert synced
+
+
+# -- links: identity ignores them, and the writer adds them
+
+PLAIN = "Lives in Ipoh"
+TWINS = [PLAIN, "Lives in [[Ipoh]]", "Lives in [[Ipoh|ipoh]].", "lives in [[Ipoh\\|Ipoh]]"]
+
+
+def place(env, rel="Assistant/Memory/Places/Ipoh.md", text="---\ntype: place\n---\n# Ipoh\n"):
+    put(env, rel, text)
+    env.indexer.index_path(rel)
+
+
+def seeded(env, line):
+    put(env, MOM, f"# Mom\n- {line}\n- Other\n")
+
+
+@pytest.mark.parametrize("target", [True, False], ids=["linkable", "no-target"])
+@pytest.mark.parametrize("sent", TWINS)
+@pytest.mark.parametrize("stored", TWINS)
+def test_upsert_never_duplicates_a_linked_twin(env, stored, sent, target):
+    if target:
+        place(env)
+    seeded(env, stored)
+    before = read(env)
+    result = env.writer.apply([op(sent)])
+    assert (result.applied, result.skipped) == (1, [])
+    assert read(env) == before and changelog(env) == []
+
+
+@pytest.mark.parametrize("old", TWINS)
+@pytest.mark.parametrize("stored", TWINS)
+def test_replace_finds_a_linked_twin(env, stored, old):
+    place(env)
+    seeded(env, stored)
+    result = env.writer.apply([op("Moved to Melaka", kind="replace", old=old)])
+    assert (result.applied, result.skipped) == (1, [])
+    assert bullets(env) == ["- Moved to Melaka", "- Other"]
+
+
+@pytest.mark.parametrize("old", TWINS)
+@pytest.mark.parametrize("stored", TWINS)
+def test_delete_finds_a_linked_twin(env, stored, old):
+    place(env)
+    seeded(env, stored)
+    result = env.writer.apply([op("", kind="delete", old=old)])
+    assert (result.applied, result.skipped) == (1, [])
+    assert bullets(env) == ["- Other"]
+
+
+def test_delete_takes_the_exact_twin_only(env):
+    put(env, MOM, "# Mom\n- Lives in Ipoh\n- Lives in [[Ipoh]]\n- Other\n")
+    env.writer.apply([op("", kind="delete", old=PLAIN)])
+    assert bullets(env) == ["- Lives in [[Ipoh]]", "- Other"]
+
+
+HER = ["Lunch with [[Priya|her]]", "Lunch with [[Mei|her]]"]
+
+
+def two_hers(env):
+    put(env, MOM, f"# Mom\n- {HER[0]}\n- {HER[1]}\n")
+
+
+@pytest.mark.parametrize("old", [HER[0], "lunch with [[priya|HER]]."])
+def test_delete_takes_only_the_fact_with_that_target(env, old):
+    two_hers(env)
+    env.writer.apply([op("", kind="delete", old=old)])
+    assert bullets(env) == [f"- {HER[1]}"]
+
+
+def test_replace_takes_only_the_fact_with_that_target(env):
+    two_hers(env)
+    env.writer.apply([op("Dinner", kind="replace", old=HER[1])])
+    assert bullets(env) == [f"- {HER[0]}", "- Dinner"]
+
+
+@pytest.mark.parametrize("kind", ["replace", "delete"])
+@pytest.mark.parametrize("old", ["Lunch with her", "Lunch with [[Zed|her]]"])
+def test_an_old_fact_that_fits_two_lines_or_neither_changes_nothing(env, kind, old):
+    two_hers(env)
+    before = read(env)
+    result = env.writer.apply([op("Dinner", kind=kind, old=old)])
+    assert result.skipped == ["person/Mom: old_fact not found"] and read(env) == before
+
+
+@pytest.mark.parametrize("kind", ["replace", "delete"])
+def test_a_lone_line_with_another_target_is_not_that_fact(env, kind):
+    put(env, MOM, f"# Mom\n- {HER[0]}\n")
+    before = read(env)
+    result = env.writer.apply([op("Dinner", kind=kind, old=HER[1])])
+    assert result.skipped == ["person/Mom: old_fact not found"] and read(env) == before
+
+
+def test_upsert_keeps_facts_that_differ_in_target(env):
+    env.writer.apply([op(HER[0])])
+    env.writer.apply([op(HER[1])])
+    assert bullets(env) == [f"- {fact}" for fact in HER]
+    before = read(env)
+    for fact in HER:  # each is there already
+        env.writer.apply([op(fact)])
+    assert read(env) == before
+
+
+def test_upsert_never_writes_a_line_that_is_already_there(env):
+    place(env)
+    put(env, MOM, "# Mom\n- Lives in [[Ipoh]]\n- Lives in [[Ipoh|ipoh]]\n")
+    before = read(env)
+    env.writer.apply([op(PLAIN)])  # fits both, and links to the first
+    assert read(env) == before
+
+
+def test_replace_keeps_the_other_target_when_the_new_fact_differs_only_there(env):
+    put(env, MOM, f"# Mom\n- old\n- {HER[0]}\n")
+    env.writer.apply([op(HER[1], kind="replace", old="old")])
+    assert bullets(env) == [f"- {HER[1]}", f"- {HER[0]}"]
+
+
+@pytest.mark.parametrize(
+    ("stored", "sent", "same"),
+    [
+        ("[[Ipoh]]", "[[Assistant/Memory/Places/Ipoh|Ipoh]]", True),
+        ("[[Ipoh#Food|town]]", "[[Ipoh|town]]", True),
+        ("[[Places/Ipoh|town]]", "[[Events/Ipoh|town]]", False),
+        ("[[A|x]] and y", "x and [[B|y]]", True),
+        ("[[A|x]] and x", "[[B|x]] and x", False),
+    ],
+)
+def test_which_link_targets_conflict(env, stored, sent, same):
+    put(env, MOM, f"# Mom\n- {stored}\n")
+    env.writer.apply([op(sent)])
+    assert len(bullets(env)) == (1 if same else 2)
+
+
+@pytest.mark.parametrize("twin", TWINS)
+def test_replace_never_leaves_a_fact_twice_across_twins(env, twin):
+    place(env)
+    put(env, MOM, f"# Mom\n- old\n- {twin}\n")
+    env.writer.apply([op(PLAIN, kind="replace", old="old")])
+    assert bullets(env) == [f"- {twin}"]
+
+
+def test_upsert_links_an_existing_entity(env):
+    place(env)
+    assert env.writer.apply([op(PLAIN)]).applied == 1
+    assert bullets(env) == ["- Lives in [[Ipoh]]"]
+    assert changelog(env)[-1].endswith(f"upsert person/Mom: {PLAIN} (source: otto/1)")
+    assert env.writer.apply([op(PLAIN)]).applied == 1  # Kira sends it again
+    assert bullets(env) == ["- Lives in [[Ipoh]]"] and len(changelog(env)) == 1
+    assert env.store.backlinks("Assistant/Memory/Places/Ipoh.md") == [MOM]
+
+
+def test_replace_links_the_new_fact(env):
+    place(env)
+    env.writer.apply([op("old")])
+    env.writer.apply([op("born in ipoh", kind="replace", old="old")])
+    assert bullets(env) == ["- born in [[Ipoh|ipoh]]"]
+
+
+def test_entities_written_in_one_batch_link(env):
+    env.writer.apply([op("Famous for coffee", type="place", entity="Ipoh"), op(PLAIN)])
+    assert bullets(env) == ["- Lives in [[Ipoh]]"]
+
+
+def test_profile_facts_link_but_nothing_links_to_the_profile(env):
+    place(env)
+    vaultio.seed_vault(env.vault)
+    env.indexer.index_path("Assistant/Profile.md")
+    env.now[0] += 10
+    env.writer.apply([op("From Ipoh", type="profile", entity="me"), op("Has a Profile")])
+    assert bullets(env, "Assistant/Profile.md") == ["- From [[Ipoh]]"]
+    assert bullets(env) == ["- Has a Profile"]
+
+
+def test_a_note_is_not_linked_to_itself(env):
+    env.writer.apply([op("Mom sings")])
+    env.writer.apply([op("Mom dances")])
+    assert bullets(env) == ["- Mom sings", "- Mom dances"]
+
+
+def test_user_notes_are_never_link_targets(env):
+    place(env, "Notes/Melaka.md")
+    env.writer.apply([op("Visited Melaka")])
+    assert bullets(env) == ["- Visited Melaka"]
+
+
+# Before or after "Assistant/": Obsidian may pick either for a bare [[Ipoh]].
+@pytest.mark.parametrize("namesake", ["Archive/Ipoh.md", "Notes/ipoh.md"])
+def test_a_name_shared_with_a_user_note_is_not_linked(env, namesake):
+    place(env)
+    place(env, namesake)
+    env.writer.apply([op(PLAIN)])
+    assert bullets(env) == [f"- {PLAIN}"]
+
+
+def test_a_deleted_entity_still_indexed_is_not_linked(env):
+    place(env)
+    (env.vault / "Assistant/Memory/Places/Ipoh.md").unlink()
+    env.writer.apply([op(PLAIN)])
+    assert bullets(env) == [f"- {PLAIN}"]
+
+
+def test_a_linking_failure_never_loses_the_fact(env, monkeypatch):
+    place(env)
+    monkeypatch.setattr(env.store, "entity_notes", lambda *_: 1 / 0)
+    assert env.writer.apply([op(PLAIN)]).applied == 1
+    assert bullets(env) == [f"- {PLAIN}"]
+
+
+def test_deferred_op_is_linked_when_applied(env):
+    place(env)
+    put(env, MOM, "# Mom\n", age=1)
+    env.writer.apply([op(PLAIN)])
+    assert queued(env) == [PLAIN]
+    env.now[0] += 10
+    assert env.writer.retry_deferred() == 1
+    assert bullets(env) == ["- Lives in [[Ipoh]]"]
+
+
+def test_writing_leaves_the_linked_note_untouched(env):
+    place(env)
+    ipoh = env.vault / "Assistant/Memory/Places/Ipoh.md"
+    before = ipoh.read_bytes()
+    env.writer.apply([op(PLAIN)])
+    assert ipoh.read_bytes() == before

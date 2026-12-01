@@ -26,6 +26,7 @@ SPEC_ROUTES = {
     ("POST", "/vault/v1/documents/{path:path}/append"),
     ("POST", "/vault/v1/documents/{path:path}/check"),
     ("DELETE", "/vault/v1/documents/{path:path}"),
+    ("GET", "/vault/v1/related"),
 }
 
 
@@ -516,3 +517,15 @@ def test_a_name_matching_two_notes_is_409_and_changes_neither(env, client):
     statuses = [r.status_code for r in path_calls(client, "Notes/MOM.md")]
     assert statuses == [200, 409, 409, 409]  # reading still shows one of them
     assert [p.read_text(encoding="utf-8") for p in folder.iterdir()] == ["- [ ] x\n"] * 2
+
+
+def test_related_route(env, client):
+    create(client, body="- [ ] milk from [[Profile]]")
+    url = "/vault/v1/related"
+    res = client.get(url, params={"path": "Assistant/Profile.md"})
+    assert res.status_code == 200
+    assert [note["path"] for note in res.json()["backlinks"]] == [GROCERIES]
+    assert client.get(url, params={"path": "Nope.md"}).status_code == 404
+    assert client.get(url, params={"path": f"../{MARKER}.md"}).status_code == 400
+    assert client.get(url).status_code == 422
+    assert env.client(headers={}).get(url, params={"path": GROCERIES}).status_code == 401

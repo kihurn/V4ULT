@@ -21,6 +21,7 @@ from va_contracts.hub import MemoryOp, WriteMemoryRequest
 
 from v4ult_hub.access import AccessMiddleware
 from v4ult_hub.core import HubCore
+from v4ult_hub.search import related_notes as find_related
 from v4ult_hub.search import search_core
 from v4ult_hub.vault_models import (
     DocumentAppend,
@@ -118,13 +119,21 @@ def build_mcp(core: HubCore) -> MCPServer:
     def search_notes(
         query: str, k: int = 5, types: list[str] | None = None, expand_links: bool = False
     ) -> dict[str, Any]:
-        """Search memory, sessions and documents. ``types`` filters by note type."""
+        """Search memory, sessions and documents. ``types`` filters by note type.
+
+        ``expand_links`` also returns notes linked to or from the hits, marked ``via_link``.
+        """
         req = VaultSearchRequest(query=query, k=k, types=types, expand_links=expand_links)
         hits = search_core(
             core.store, core.embedder, req.query, req.k, req.types, req.folder, req.expand_links
         )
         fields = ("note_path", "heading", "text", "score", "via_link")  # no frontmatter: tokens
         return {"hits": [{field: getattr(hit, field) for field in fields} for hit in hits]}
+
+    @mcp.tool()
+    def related_notes(note_path: str) -> dict[str, Any]:
+        """Notes one hop from this one: those it links to and those linking to it."""
+        return find_related(core.store, note_path).model_dump(mode="json")
 
     @mcp.tool()
     def get_note(note_path: str) -> dict[str, Any]:

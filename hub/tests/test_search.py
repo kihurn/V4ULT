@@ -3,7 +3,7 @@ from va_contracts.hub import SearchRequest, SearchResponse
 
 from v4ult_hub.embed import HashEmbedder
 from v4ult_hub.notes import parse_note
-from v4ult_hub.search import rrf, search, search_core
+from v4ult_hub.search import related_notes, rrf, search, search_core
 from v4ult_hub.store import Store
 
 EMB = HashEmbedder()
@@ -104,3 +104,91 @@ def test_unsafe_hit_does_not_reduce_k_or_expand(store, caplog):
         assert [(h.note_path, h.via_link) for h in hits] == [("One.md", False), ("Two.md", False)]
     [record] = caplog.records
     assert record.getMessage().endswith(repr("Odd: y.md"))
+
+
+# -- expansion both ways
+
+
+def linked(hits):
+    return [h.note_path for h in hits if h.via_link]
+
+
+def test_expand_links_adds_backlinkers(store):
+    plain = core(store, "Nine days December", k=1)
+    parent, back = core(store, "Nine days December", k=1, expand_links=True)
+    assert [parent] == plain and parent.note_path == TRIP
+    assert (back.note_path, back.heading, back.via_link) == (MOM, "Mom", True)
+    assert back.score == parent.score * 0.5
+
+
+def test_expand_links_takes_linked_notes_before_backlinkers(store):
+    add(store, "Hub.md", "hubword [[Out]]")
+    add(store, "Second.md", "otherword [[Out2]]")
+    for name in ("Out", "Out2"):
+        add(store, f"{name}.md", "plain")
+    add(store, "Back1.md", "see [[Hub]]")
+    add(store, "Back2.md", "see [[Hub]]")
+    hits = core(store, "hubword otherword", k=2, expand_links=True)
+    # Both parents' links come first, then backlinkers by path, within 2 * k.
+    assert linked(hits) in (["Out.md", "Out2.md"], ["Out2.md", "Out.md"])
+    hits = core(store, "hubword", k=1, expand_links=True)
+    assert linked(hits) == ["Out.md"]
+    add(store, "Hub.md", "hubword")
+    assert linked(core(store, "hubword", k=1, expand_links=True)) == ["Back1.md"]
+
+
+def test_expand_links_never_repeats_a_note_as_a_backlinker(store):
+    add(store, "A.md", "alpha [[B]]\n## More\nsee [[B]] again")
+    add(store, "B.md", "bravo [[A]]")
+    hits = core(store, "bravo", k=1, expand_links=True)
+    assert [h.note_path for h in hits] == ["B.md", "A.md"]
+    hits = core(store, "alpha bravo", k=10, expand_links=True)
+    assert len({(h.note_path, h.heading, h.text) for h in hits}) == len(hits)
+
+
+def test_expand_links_skips_unsafe_backlinkers(store):
+    add(store, "Odd: y.md", "see [[Ramen]]")
+    add(store, "Zed.md", "see [[Ramen]]")
+    assert linked(core(store, "ramen broth pork bones", k=1, expand_links=True)) == ["Zed.md"]
+
+
+def test_without_expand_links_no_backlinkers(store):
+    assert linked(core(store, "Nine days December", k=1)) == []
+
+
+# -- related notes
+
+
+def test_related_notes_lists_both_directions_and_unresolved(store):
+    add(
+        store,
+        "Hub.md",
+        "---\ntype: note\n---\n# Hub\n[[Mom]] [[Nobody]] [[Hub]]\n## Two\n[[Ramen]] [[mom|her]] [[Odd: y]]",
+    )
+    add(store, "Odd: y.md", "unsafe [[Hub]]")
+    add(store, "Long.md", "[[Hub]] " + "word " * 100)
+    related = related_notes(store, "Hub.md")
+    assert related.path == "Hub.md" and related.unresolved == ["Nobody"]
+    assert [n.path for n in related.links] == [MOM, RECIPE]
+    mom = related.links[0]
+    assert (mom.title, mom.type, mom.snippet) == (
+        "Mom",
+        "person",
+        "Mom is planning the [[Japan Trip]]",
+    )
+    [long] = related.backlinks
+    assert long.path == "Long.md" and len(long.snippet) == 200
+
+
+def test_related_notes_of_an_empty_note(store):
+    add(store, "Empty.md", "")
+    add(store, "a.md", "[[Empty]]")
+    assert [(n.path, n.snippet) for n in related_notes(store, "a.md").links] == [("Empty.md", "")]
+
+
+@pytest.mark.parametrize(
+    ("path", "error"), [("Nope.md", FileNotFoundError), ("../x.md", ValueError)]
+)
+def test_related_notes_refuses_unknown_and_unsafe_paths(store, path, error):
+    with pytest.raises(error):
+        related_notes(store, path)

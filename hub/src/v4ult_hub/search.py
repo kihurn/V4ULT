@@ -2,7 +2,7 @@
 
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass
 
 from va_contracts.hub import (
@@ -14,12 +14,14 @@ from va_contracts.hub import (
 
 from v4ult_hub.embed import Embedder
 from v4ult_hub.store import Store, StoredChunk
+from v4ult_hub.vault_models import RelatedNote, RelatedResponse
 
 _log = logging.getLogger(__name__)
 _warned: set[str] = set()
 
 _CANDIDATES = 30
 _LINK_WEIGHT = 0.5
+_SNIPPET = 200
 
 
 @dataclass
@@ -57,6 +59,18 @@ def _safe_path(path: str) -> bool:
     return True
 
 
+def _connected(
+    store: Store, parents: list[StoredChunk]
+) -> Iterator[tuple[StoredChunk, str | None, bool]]:
+    """``(parent, note path, is a backlink)``: every parent's links, then its backlinkers."""
+    for parent in parents:
+        for target in parent.links:
+            yield parent, store.resolve_link(target), False
+    for parent in parents:
+        for source in store.backlinks(parent.note_path):
+            yield parent, source, True
+
+
 def search_core(
     store: Store,
     embedder: Embedder,
@@ -68,8 +82,8 @@ def search_core(
 ) -> list[Hit]:
     """The top ``k`` hits, skipping notes whose path the contract rejects.
 
-    ``expand_links`` appends the first chunk of each note the hits link to, whatever its
-    type or folder, up to ``2 * k`` hits in total.
+    ``expand_links`` appends the first chunk of each note the hits link to, then of each
+    note linking to a hit's note, whatever its type or folder, up to ``2 * k`` hits.
     """
     [vector] = embedder.embed([query])
     scores = dict(
@@ -85,17 +99,49 @@ def search_core(
     hits = [_hit(chunk, scores[chunk.id]) for chunk in parents]
     if expand_links:
         seen = {chunk.id for chunk in parents}
-        # Parents are best first, so a note linked twice gets the higher score.
-        for parent in parents:
-            for target in parent.links:
-                if len(hits) >= 2 * k:
-                    break
-                path = store.resolve_link(target)
-                linked = store.first_chunk(path) if path else None
-                if linked and linked.id not in seen and _safe_path(linked.note_path):
-                    seen.add(linked.id)
-                    hits.append(_hit(linked, scores[parent.id] * _LINK_WEIGHT, via_link=True))
+        shown = {chunk.note_path for chunk in parents}
+        # Parents are best first, so a note reached twice gets the higher score.
+        for parent, path, backlink in _connected(store, parents):
+            if len(hits) >= 2 * k:
+                break
+            # A backlinker already among the hits would only repeat that note.
+            if not path or (backlink and path in shown):
+                continue
+            linked = store.first_chunk(path)
+            if linked and linked.id not in seen and _safe_path(path):
+                seen.add(linked.id)
+                shown.add(path)
+                hits.append(_hit(linked, scores[parent.id] * _LINK_WEIGHT, via_link=True))
     return hits
+
+
+def related_notes(store: Store, note_path: str) -> RelatedResponse:
+    """One hop both ways. ``ValueError`` for an unsafe path, ``FileNotFoundError`` if unknown.
+
+    A note the contract rejects is left out; a link that names no note is listed as typed.
+    """
+    validate_note_path(note_path)
+    if not store.note_meta(note_path):
+        raise FileNotFoundError(f"no such note: {note_path}")
+    targets = {target: store.resolve_link(target) for target in store.links(note_path)}
+
+    def described(paths: list[str]) -> list[RelatedNote]:
+        found = []
+        for path in dict.fromkeys(paths):
+            meta = store.note_meta(path) if path != note_path and _safe_path(path) else None
+            if meta:
+                chunk = store.first_chunk(path)
+                snippet = chunk.text[:_SNIPPET] if chunk else ""
+                note = RelatedNote(path=path, title=meta.title, type=meta.type, snippet=snippet)
+                found.append(note)
+        return found
+
+    return RelatedResponse(
+        path=note_path,
+        links=described([path for path in targets.values() if path]),
+        backlinks=described(store.backlinks(note_path)),
+        unresolved=[target for target, path in targets.items() if not path],
+    )
 
 
 def search(

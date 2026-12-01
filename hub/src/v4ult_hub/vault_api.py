@@ -18,13 +18,14 @@ from starlette.exceptions import HTTPException
 from va_contracts.hub import SearchHit, SearchResponse, validate_note_path
 
 from v4ult_hub.core import HubCore
-from v4ult_hub.search import search_core
+from v4ult_hub.search import related_notes, search_core
 from v4ult_hub.vault_models import (
     DocumentAppend,
     DocumentCheck,
     DocumentCreate,
     DocumentList,
     DocumentResponse,
+    RelatedResponse,
     VaultSearchRequest,
     WriteResult,
 )
@@ -118,6 +119,11 @@ def router(core: HubCore) -> APIRouter:
     @api.post("/search")
     def search(req: VaultSearchRequest) -> SearchResponse:
         return run_search(core, req)
+
+    # A query parameter: a path in the URL would swallow any route added after it.
+    @api.get("/related")
+    def related(path: str) -> RelatedResponse:
+        return related_notes(core.store, path)
 
     @api.get("/documents")
     def list_documents(
