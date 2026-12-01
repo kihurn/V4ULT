@@ -1,9 +1,10 @@
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { markdown } from '@codemirror/lang-markdown'
-import { Annotation, EditorState, Transaction } from '@codemirror/state'
+import { Annotation, Compartment, EditorState, Transaction } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
 import { useEffect, useRef, useState } from 'react'
 import type { Store } from '../sync/db'
+import { depthOf, NO_DEPTH, type Depth } from './history'
 import { livePreview } from './livePreview'
 import { createAutosave, joinText, lineBreaks, splitText } from './text'
 import { Toolbar } from './toolbar'
@@ -20,12 +21,19 @@ type Props = {
   /** Where the formatting actions go while editing: a slot in the note's header. */
   toolbarHost?: HTMLElement | null
   onOpenLink: (target: string) => void
+  /** The live editor view, and null once it is gone. */
+  onView?: (view: EditorView | null) => void
+  /** Called when undo or redo becomes possible or stops being so. */
+  onHistory?: (depth: Depth) => void
   onError?: (e: unknown) => void
   store: Pick<Store, 'saveLocal'>
 }
 
 /** Marks a transaction that adopts new stored text: it is not an edit and must not be saved. */
 const adopted = Annotation.define<boolean>()
+
+/** Holds the undo history, so that it can be emptied. */
+const past = new Compartment()
 
 type Session = {
   view: EditorView
@@ -39,12 +47,13 @@ type Session = {
   version: string
 }
 
-export function Editor({ path, text, version, readOnly = false, autoFocus = false, toolbarHost = null, onOpenLink, onError, store }: Props) {
+export function Editor({ path, text, version, readOnly = false, autoFocus = false, toolbarHost = null, onOpenLink, onView, onHistory, onError, store }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const latest = useRef({ text, version, onOpenLink, onError, store })
   latest.current = { text, version, onOpenLink, onError, store }
   const session = useRef<Session | null>(null)
   const [view, setView] = useState<EditorView | null>(null)
+  const [depth, setDepth] = useState(NO_DEPTH)
   const [generation, setGeneration] = useState(0) // bumped to reopen with a new separator or BOM
 
   useEffect(() => {
@@ -69,8 +78,9 @@ export function Editor({ path, text, version, readOnly = false, autoFocus = fals
           EditorState.readOnly.of(readOnly),
           EditorView.editable.of(!readOnly),
           EditorView.lineWrapping,
-          history(),
+          past.of(history()),
           keymap.of([...defaultKeymap, ...historyKeymap]),
+          EditorView.updateListener.of((u) => setDepth((d) => depthOf(u.state, d))),
           markdown(),
           livePreview((t) => latest.current.onOpenLink(t)),
           ...(readOnly
@@ -87,6 +97,7 @@ export function Editor({ path, text, version, readOnly = false, autoFocus = fals
     })
     session.current = s
     setView(s.view)
+    setDepth(NO_DEPTH)
     if (autoFocus && !readOnly) s.view.focus()
     return () => {
       s.autosave?.dispose()
@@ -95,6 +106,13 @@ export function Editor({ path, text, version, readOnly = false, autoFocus = fals
       setView(null)
     }
   }, [path, readOnly, generation])
+
+  useEffect(() => {
+    onView?.(view)
+    return () => onView?.(null)
+  }, [view, onView])
+
+  useEffect(() => onHistory?.(depth), [depth, onHistory])
 
   // A newer stored copy (a sync pulled it) replaces the document unless the user has edits in flight.
   useEffect(() => {
@@ -123,12 +141,16 @@ export function Editor({ path, text, version, readOnly = false, autoFocus = fals
       changes: { from: 0, to: s.view.state.doc.length, insert: next.text },
       annotations: [adopted.of(true), Transaction.addToHistory.of(false)],
     })
+    // Older undo steps would write the replaced text over this newer one. Two dispatches: only removing the
+    // history and adding it again empties it.
+    s.view.dispatch({ effects: past.reconfigure([]) })
+    s.view.dispatch({ effects: past.reconfigure(history()) })
   }, [text, version])
 
   return (
     <>
       <div ref={host} />
-      {!readOnly && <Toolbar view={view} host={toolbarHost} />}
+      {!readOnly && <Toolbar view={view} depth={depth} host={toolbarHost} />}
     </>
   )
 }

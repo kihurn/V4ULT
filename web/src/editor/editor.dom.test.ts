@@ -270,3 +270,27 @@ describe('formatting in the note header', () => {
     slot.remove()
   })
 })
+
+describe('the editing bar on a touch screen', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  it('keeps the focus on a tap beside its buttons', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }))
+    const slot = host.appendChild(document.createElement('div'))
+    const mount = document.body.appendChild(document.createElement('div'))
+    const own = createRoot(mount)
+    await act(() =>
+      own.render(
+        createElement(Editor, { path: 'Notes/a.md', text: 'a', version: 'v1', onOpenLink, store: { saveLocal }, toolbarHost: slot }),
+      ),
+    )
+    const taken = (selector: string, type: string) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true })
+      act(() => void slot.querySelector(selector)!.dispatchEvent(event))
+      return event.defaultPrevented
+    }
+    for (const selector of ['.note-tools', '.spacer', '[aria-label=Undo]'])
+      for (const type of ['pointerdown', 'mousedown']) expect(taken(selector, type), `${type} ${selector}`).toBe(true)
+    act(() => own.unmount())
+    mount.remove()
+  })
+})

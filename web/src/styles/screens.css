@@ -96,6 +96,22 @@
 .menu .danger{color:var(--danger)}
 .error-line{font-size:14px;color:var(--danger);padding:0 6px}
 
+/* Undo and redo beside the menu, and in the editing bar. */
+.note-bar-end{gap:6px}
+.note-bar-end button:disabled,.note-tools button:disabled{cursor:default;opacity:.35}
+.note-tools button:disabled{pointer-events:none}
+
+/* Clean up preview: each change with its tick, the old lines dim above the new ones. */
+.changes{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.change{display:flex;align-items:flex-start;gap:12px;padding:12px;border-radius:14px;background:#ffffff0a;box-shadow:inset 0 0 0 1px var(--hairline);cursor:pointer}
+.change input{flex:none;width:22px;height:22px;min-height:0;margin:0;padding:0;accent-color:var(--accent)}
+.change-text{display:flex;flex-direction:column;gap:8px;min-width:0;flex:1;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.change-before{color:var(--text-faint)}
+.change-after{color:var(--text);border-top:1px solid var(--hairline);padding-top:8px}
+/* Always in reach, however long the list. */
+.change-actions{position:sticky;bottom:-22px;margin-bottom:-22px;padding:12px 0 22px;background:var(--card-raised)}
+@media(max-width:767px){.change-actions{bottom:calc(-22px - var(--safe-bottom));margin-bottom:calc(-22px - var(--safe-bottom));padding-bottom:calc(22px + var(--safe-bottom))}}
+
 /* Reminders */
 .quick-add{display:flex;flex-direction:column;gap:2px;padding:6px}
 .quick-line{display:flex;align-items:center;gap:8px}
