@@ -32,15 +32,15 @@
 
 **Produces:** `word_lock(before: list[str], after: list[str]) -> bool`; `split_lines(text) -> list[str]`; `body_start(lines) -> int`; `protected(lines) -> set[int]`.
 
-- [ ] Failing tests: allowed marks pass; reworded, dropped, added, reordered, punctuation, case, NFD, quotes, `-5`, `2.50`, `a_b`, `__init__`, dropped number, toggled or removed checkbox, added fence all fail; protected ranges.
-- [ ] Implement, pass, commit.
+- [x] Failing tests: allowed marks pass; reworded, dropped, added, reordered, punctuation, case, NFD, quotes, `-5`, `2.50`, `a_b`, `__init__`, dropped number, toggled or removed checkbox, added fence all fail; protected ranges.
+- [x] Implement, pass, commit.
 
 ### Task 2: hunking, engine, Ollama client
 
 **Produces:** `format_text(text, ask: Callable[[str], str | None], guard=None) -> Result(changes: list[Change], rejected: int)`; `apply_changes(text, changes) -> str`; `Ollama(url, model, timeout_s).ask(chunk)` raising `OllamaUnavailable`.
 
-- [ ] Failing tests with a fake `ask` and a fake HTTP Ollama: per-line hunks, bad line dropped alone, frontmatter never sent, offsets, code never sent, wrapper fence stripped, truncated answer ignored, any subset of changes keeps all words.
-- [ ] Implement, pass, commit.
+- [x] Failing tests with a fake `ask` and a fake HTTP Ollama: per-line hunks, bad line dropped alone, frontmatter never sent, offsets, code never sent, wrapper fence stripped, truncated answer ignored, any subset of changes keeps all words.
+- [x] Implement, pass, commit.
 
 ### Task 3: route and settings
 
@@ -48,14 +48,14 @@
 
 **Produces:** `format_router(settings, route_class) -> APIRouter`.
 
-- [ ] Failing tests: 200 shape, 503 unreachable, 403 without owner, 413 too long. Implement, pass, commit.
+- [x] Failing tests: 200 shape, 503 unreachable, 403 without owner, 413 too long. Implement, pass, commit.
 
 ### Task 4: Assistant batch and CLI
 
 **Produces:** `tidy_assistant(vault, data_dir, ask, indexer, *, grace_s, clock) -> Tidied(changed, unchanged, skipped, offline)`; `scripts/format_assistant.py`.
 
-- [ ] Failing tests: writes and logs once, second run does nothing, Changelog excluded, recent human edit skipped and retried, Ollama down stops, memory facts and lexicon untouched.
-- [ ] Implement, pass, README section, commit.
+- [x] Failing tests: writes and logs once, second run does nothing, Changelog excluded, recent human edit skipped and retried, Ollama down stops, memory facts and lexicon untouched.
+- [x] Implement, pass, README section, commit.
 
 ### Task 5: real try, full tests, ruff, hand-over note
 

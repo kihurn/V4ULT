@@ -310,6 +310,27 @@ Then subscribe from the installed app on the phone and send a test notification.
 working pair the push routes answer 503 and the rest of the hub runs as before; the reason is
 in `journalctl -u v4ult-hub`. A new pair ends every subscription, so subscribe again.
 
+## Format cleanup
+
+"Clean up" on a note (`POST /app/v1/format`, `{path, text}`) asks the desktop's Ollama to lay the
+text out in point form and returns line changes. It writes nothing. A change is offered only if
+the word lock passes: with Markdown marks removed, its words are exactly the old ones, in order.
+Frontmatter, code blocks, math, comments and tables are never sent. If the desktop is off the
+answer is 503.
+
+Settings: `V4ULT_HUB_OLLAMA_URL` (default `http://10.10.10.1:11434`),
+`V4ULT_HUB_OLLAMA_MODEL` (default `gemma4-hybridagent:latest`),
+`V4ULT_HUB_OLLAMA_TIMEOUT_S` (default 180).
+
+To tidy the `Assistant/` notes that changed since the last run (on the laptop, in `hub/`):
+
+```sh
+.venv/bin/python scripts/format_assistant.py --vault ~/vault --data-dir ~/.local/share/v4ult-hub
+```
+
+Use the hub's own data directory. This is not part of a nightly run yet. `Assistant/Changelog.md`
+is left alone, and so are existing list items and `#` titles, which the memory writer matches on.
+
 ## Known contract gap
 
 The contract defines no request or response model for `POST /v1/lexicon`. The hub accepts and
