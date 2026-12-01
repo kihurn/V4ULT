@@ -7,18 +7,35 @@ applied. A fix splices the original string, so every byte it does not name stays
 import hashlib
 import itertools
 import json
+import logging
+import os
 import re
+import threading
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
+from fastapi import APIRouter
+from fastapi.routing import APIRoute
 from pydantic import BaseModel
 
 from v4ult_hub import vaultio
 from v4ult_hub.autolink import _AFTER, _BEFORE, _LINK_SYNTAX, _LINKS, _MIN_NAME, _PROTECTED
-from v4ult_hub.documents import checkboxes
-from v4ult_hub.indexer import is_conflict, is_ignored
+from v4ult_hub.config import HubSettings
+from v4ult_hub.dashboard_docs import DashboardDocs, VersionConflict
+from v4ult_hub.dashboard_models import DeleteBody
+from v4ult_hub.documents import DocumentWriter, checkboxes
+from v4ult_hub.indexer import Indexer, is_conflict, is_ignored
 from v4ult_hub.notes import extract_links, fold_name, link_stem, strip_links, visible
+
+log = logging.getLogger(__name__)
+
+_SOURCE = "cleanup"
+_NIGHT_HOUR = 3
+_TICK_S = 60.0
 
 Kind = Literal["reminder_mismatch", "broken_link", "link_suggestion", "empty_note", "sync_conflict"]
 
@@ -319,3 +336,244 @@ def _broken_links(rel: str, text: str, names: Names) -> list[Found]:
         for target in extract_links(_prose(text, _CODE))
         if leads_nowhere(target)
     ]
+
+
+class Report(BaseModel):
+    generated_at: str | None = None  # ISO 8601 with offset; None before the first run
+    running: bool = False
+    items: list[Item] = []
+
+
+class Result(BaseModel):
+    id: str
+    status: Literal["applied", "stale", "failed"]
+    detail: str
+
+
+class Ids(BaseModel):
+    ids: list[str]
+
+
+class Results(BaseModel):
+    results: list[Result]
+
+
+class Cleanup:
+    """Runs the check, keeps the report and the dismissed ids, and applies ticked fixes."""
+
+    def __init__(
+        self,
+        settings: HubSettings,
+        indexer: Indexer,
+        writer: DocumentWriter,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self._vault = settings.vault_path
+        self._data = settings.data_dir / "cleanup"  # not in the vault: nothing to sync
+        self._grace_s = settings.human_edit_grace_s
+        self._indexer = indexer
+        self._writer = writer
+        self._docs = DashboardDocs(self._vault, indexer, writer, clock)
+        self._clock = clock
+        self._running = threading.Lock()
+        self._applying = threading.Lock()
+        self._files = threading.Lock()  # the two JSON files and ``_applied``
+        self._applied: set[str] = set()  # since the running check began
+
+    # -- the check
+
+    def start(self) -> bool:
+        """Check in the background. False if a check is running already."""
+        if not self._running.acquire(blocking=False):
+            return False
+        try:
+            threading.Thread(target=self._check_all, name="cleanup-run", daemon=True).start()
+        except BaseException:
+            self._running.release()
+            raise
+        return True
+
+    def run(self) -> None:
+        """Check now, unless a check is running already."""
+        if self._running.acquire(blocking=False):
+            self._check_all()
+
+    def _check_all(self) -> None:
+        """The caller holds ``_running``."""
+        try:
+            with self._files:
+                self._applied.clear()
+            started = datetime.fromtimestamp(self._clock()).astimezone()
+            notes, names = scan(self._vault)
+            items: list[Item] = []
+            for rel in notes:
+                try:
+                    text, _ = vaultio.read_file(self._vault / rel)
+                    if text is not None:
+                        items += [found.item for found in check_note(rel, text, names)]
+                except Exception:  # one odd note must not lose the report
+                    log.exception("could not check %s", rel)
+            with self._files:
+                self._save(
+                    "report.json",
+                    {
+                        "generated_at": started.isoformat(timespec="seconds"),
+                        "items": [i.model_dump() for i in items if i.id not in self._applied],
+                    },
+                )
+            log.info("cleanup check: %d item(s)", len(items))
+        except Exception:
+            log.exception("the cleanup check failed")
+        finally:
+            self._running.release()
+
+    # -- what the user sees and ticks
+
+    def report(self) -> Report:
+        running = self._running.locked()  # first: a check that ends now has saved
+        with self._files:
+            report = Report.model_validate(self._load("report.json", {}))
+            dismissed = set(self._load("dismissed.json", []))
+        report.running = running
+        report.items = [item for item in report.items if item.id not in dismissed]
+        return report
+
+    def dismiss(self, ids: list[str]) -> None:
+        with self._files:
+            dismissed = set(self._load("dismissed.json", []))
+            self._save("dismissed.json", sorted(dismissed.union(ids)))
+
+    def apply(self, ids: list[str]) -> list[Result]:
+        """One at a time, each on the note as it is by then."""
+        with self._applying:
+            return [self._apply_one(id) for id in dict.fromkeys(ids)]
+
+    def _apply_one(self, id: str) -> Result:
+        def result(status: str, detail: str) -> Result:
+            return Result(id=id, status=status, detail=detail)
+
+        try:
+            item = next((item for item in self.report().items if item.id == id), None)
+            if item is None:
+                return result("stale", "no longer in the report")
+            if not item.fixable:
+                return result("failed", "nothing to apply")
+            status, detail = self._fix(item)
+            if status == "applied":
+                self._forget(id)
+            return result(status, detail)
+        except Exception:
+            log.exception("could not apply cleanup item %r", id)
+            return result("failed", "the hub could not apply this")
+
+    def _fix(self, item: Item) -> tuple[str, str]:
+        """Read, check again, and change only if the very same item comes out."""
+        changed = "stale", "changed since the check"
+        rel = item.path
+        self._writer.check_writable(rel)
+        notes, names = scan(self._vault)
+        if rel not in notes:
+            return changed
+        path = self._vault / rel
+        text, digest = vaultio.read_file(path)
+        if text is None:
+            return changed
+        hits = check_note(rel, text, names)
+        found = next((hit for hit in hits if hit.item.id == item.id), None)
+        if found is None:
+            return changed
+        # After the read: an edit before this shows up here, one after it in the hash.
+        if vaultio.is_human_recent(
+            path, self._indexer, self._clock(), self._grace_s, vault=self._vault
+        ):
+            return "stale", "edited just now"
+        if found.fixed is None:  # an empty note: the dashboard's own delete, to .trash/
+            try:
+                self._docs.delete(rel, DeleteBody(base_version=digest))
+            except (VersionConflict, FileNotFoundError):
+                return changed
+            return "applied", "moved to the trash"
+        if not vaultio.atomic_write(path, found.fixed, digest, self._indexer, vault=self._vault):
+            return changed
+        try:
+            vaultio.append_changelog(
+                self._vault,
+                item.kind,
+                rel,
+                item.detail,
+                _SOURCE,
+                self._clock,
+                indexer=self._indexer,
+            )
+        except OSError:  # the change is made; reporting failure would be wrong
+            log.exception("changed %s but could not log it", rel)
+        return "applied", "note updated"
+
+    def _forget(self, id: str) -> None:
+        with self._files:
+            self._applied.add(id)
+            stored = self._load("report.json", {})
+            stored["items"] = [item for item in stored.get("items", []) if item["id"] != id]
+            self._save("report.json", stored)
+
+    # -- the data directory
+
+    def _load(self, name: str, default):
+        try:
+            return json.loads((self._data / name).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return default
+        except ValueError:
+            log.exception("ignoring unreadable %s", name)
+            return default
+
+    def _save(self, name: str, value: object) -> None:
+        self._data.mkdir(parents=True, exist_ok=True)
+        temp = self._data / f"{name}.tmp"
+        with open(temp, "w", encoding="utf-8") as file:
+            json.dump(value, file)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(temp, self._data / name)
+
+
+def next_run(now: float) -> float:
+    """The next 03:00, local time."""
+    today = datetime.fromtimestamp(now)
+    at = today.replace(hour=_NIGHT_HOUR, minute=0, second=0, microsecond=0)
+    return (at if at > today else at + timedelta(days=1)).timestamp()
+
+
+def run_nightly(
+    cleanup: Cleanup, stop: threading.Event, clock: Callable[[], float] = time.time
+) -> None:
+    """Check every night until ``stop`` is set."""
+    due = next_run(clock())
+    # Short waits against the wall clock: one long wait would not count time spent asleep.
+    while not stop.wait(_TICK_S):
+        if clock() >= due:
+            cleanup.run()
+            due = next_run(clock())
+
+
+def cleanup_router(cleanup: Cleanup, route_class: type[APIRoute]) -> APIRouter:
+    """``/cleanup`` routes, for the dashboard's router."""
+    api = APIRouter(prefix="/cleanup", route_class=route_class)
+
+    @api.get("")
+    def report() -> Report:
+        return cleanup.report()
+
+    @api.post("/run", status_code=202)
+    def run() -> None:
+        cleanup.start()
+
+    @api.post("/apply")
+    def apply(body: Ids) -> Results:
+        return Results(results=cleanup.apply(body.ids))
+
+    @api.post("/dismiss", status_code=204)
+    def dismiss(body: Ids) -> None:
+        cleanup.dismiss(body.ids)
+
+    return api

@@ -12,6 +12,7 @@ from pathlib import Path
 import uvicorn
 
 from v4ult_hub.api import create_app
+from v4ult_hub.cleanup import run_nightly
 from v4ult_hub.config import HubSettings
 from v4ult_hub.core import HubCore
 from v4ult_hub.dashboard_api import create_dashboard_app
@@ -104,6 +105,9 @@ def main(argv: list[str] | None = None) -> None:
     retry = threading.Thread(
         target=run_retry_loop, args=(core,), kwargs={"stop": stop}, name="retry"
     )
+    nightly = threading.Thread(
+        target=run_nightly, args=(core.cleanup, stop), name="cleanup", daemon=True
+    )
     core.watcher_alive = watcher.is_alive
     # uvicorn shuts down on SIGTERM, then raises it again: without this handler that
     # would kill the process before the threads are joined.
@@ -111,6 +115,7 @@ def main(argv: list[str] | None = None) -> None:
     try:
         watcher.start()
         retry.start()
+        nightly.start()
         if not watching.wait(_WATCHER_READY_S):
             log.error("the watcher was not ready within %g s", _WATCHER_READY_S)
             sys.exit(1)
@@ -124,7 +129,7 @@ def main(argv: list[str] | None = None) -> None:
         stop.set()
         for server in others.values():
             server.should_exit = True
-        for thread in (*listeners, watcher):
+        for thread in (*listeners, watcher, nightly):
             if thread.ident:
                 thread.join(_JOIN_S)
         if retry.ident:

@@ -10,6 +10,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from va_contracts.hub import SearchResponse
 
 from v4ult_hub.api import invalid_request
+from v4ult_hub.cleanup import cleanup_router
 from v4ult_hub.core import HubCore
 from v4ult_hub.dashboard_access import BodyLimitMiddleware, OwnerMiddleware
 from v4ult_hub.dashboard_docs import DashboardDocs, VersionConflict
@@ -102,6 +103,8 @@ def _router(core: HubCore) -> APIRouter:
     @api.post("/documents/{path:path}/delete")
     def delete(path: str, body: DeleteBody) -> None:
         docs.delete(path, body)
+
+    api.include_router(cleanup_router(core.cleanup, _Route))
 
     return api
 

@@ -1,6 +1,16 @@
-import pytest
+import threading
+import time
+from datetime import datetime
 
+import pytest
+from fastapi.testclient import TestClient
+
+from v4ult_hub import cleanup
 from v4ult_hub.cleanup import check_note, scan
+from v4ult_hub.config import HubSettings
+from v4ult_hub.core import HubCore
+from v4ult_hub.dashboard_api import create_dashboard_app
+from v4ult_hub.embed import HashEmbedder
 
 
 def vault_with(root, files: dict[str, str]):
@@ -290,3 +300,275 @@ def test_assistant_is_no_source_and_only_memory_is_a_target(tmp_path):
 def test_conflict_copies_are_no_target(tmp_path):
     name = "A (conflict, Mac 2026-12-01 1010)"
     assert suggest(tmp_path, f"{name}\n", name) == []
+
+
+# -- run, report, dismiss
+
+
+class Hub:
+    def __init__(self, root):
+        self.vault = root / "vault"
+        self.now = time.time() + 3600  # long after the files the test writes
+        self.settings = HubSettings(vault_path=self.vault, data_dir=root / "data", token="t")
+        self.core = HubCore.build(self.settings, HashEmbedder(), clock=lambda: self.now)
+        self.cleanup = self.core.cleanup
+
+    def write(self, rel, text):
+        path = self.vault / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode())
+
+    def text(self, rel):
+        return (self.vault / rel).read_bytes().decode()
+
+    def run(self):
+        self.cleanup.run()
+        return {(i.kind, i.path): i for i in self.cleanup.report().items}
+
+    def apply(self, *items):
+        return [(r.id, r.status) for r in self.cleanup.apply([i.id for i in items])]
+
+
+@pytest.fixture
+def hub(tmp_path):
+    return Hub(tmp_path)
+
+
+def test_nothing_before_the_first_run(hub):
+    report = hub.cleanup.report()
+    assert (report.generated_at, report.running, report.items) == (None, False, [])
+
+
+def test_run_stores_a_report_outside_the_vault(hub):
+    hub.write("Tasks/Milk.md", task("done", " "))
+    hub.write("Notes/Bad.md", "[[Gone]]\n")
+    (hub.vault / "Notes/Latin.md").write_bytes(b"\xff\xfe")  # unreadable: skipped
+    items = hub.run()
+    assert set(items) == {
+        ("reminder_mismatch", "Tasks/Milk.md"),
+        ("broken_link", "Notes/Bad.md"),
+    }
+    stamp = datetime.fromisoformat(hub.cleanup.report().generated_at)
+    assert stamp.tzinfo and abs(stamp.timestamp() - hub.now) < 2
+    assert (hub.settings.data_dir / "cleanup" / "report.json").is_file()
+    again = HubCore.build(hub.settings, HashEmbedder()).cleanup.report()
+    assert {i.id for i in again.items} == {i.id for i in items.values()}
+
+
+def test_start_runs_in_the_background_once_at_a_time(hub, monkeypatch):
+    hub.write("Notes/Idea.md", "")
+    release = threading.Event()
+    real = cleanup.scan
+
+    def slow(vault):
+        assert release.wait(5)
+        return real(vault)
+
+    monkeypatch.setattr(cleanup, "scan", slow)
+    assert hub.cleanup.start() is True
+    assert hub.cleanup.report().running
+    assert hub.cleanup.start() is False
+    release.set()
+    deadline = time.monotonic() + 5
+    while hub.cleanup.report().running and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert [i.kind for i in hub.cleanup.report().items] == ["empty_note"]
+
+
+def test_dismissed_ids_stay_out(hub):
+    hub.write("Notes/Idea.md", "")
+    [item] = hub.run().values()
+    hub.cleanup.dismiss([item.id])
+    assert hub.cleanup.report().items == []  # at once
+    assert hub.run() == {}  # and in later reports
+    assert HubCore.build(hub.settings, HashEmbedder()).cleanup.report().items == []
+    assert hub.apply(item) == [(item.id, "stale")]
+    assert (hub.vault / "Notes/Idea.md").exists()
+
+
+def test_next_run_is_at_three(hub):
+    def at(*when):
+        return datetime(*when).timestamp()
+
+    assert cleanup.next_run(at(2026, 12, 1, 2, 59)) == at(2026, 12, 1, 3)
+    assert cleanup.next_run(at(2026, 12, 1, 3)) == at(2026, 12, 2, 3)
+    assert cleanup.next_run(at(2026, 12, 31, 23)) == at(2027, 1, 1, 3)
+
+
+def test_nightly_runs_when_due(hub):
+    hub.now = datetime(2026, 12, 1, 2, 59).timestamp()
+    runs = []
+
+    class Clock:
+        def wait(self, _):
+            hub.now += 30
+            return len(runs) == 1 and hub.now > datetime(2026, 12, 1, 3, 5).timestamp()
+
+    hub.cleanup.run = lambda: runs.append(datetime.fromtimestamp(hub.now))
+    cleanup.run_nightly(hub.cleanup, Clock(), lambda: hub.now)
+    assert [r.strftime("%H:%M") for r in runs] == ["03:00"]
+
+
+# -- apply
+
+
+def changelog(hub):
+    return hub.text("Assistant/Changelog.md")
+
+
+def test_apply_fixes_both_directions_and_logs(hub):
+    done = "﻿---\r\ntype: task\r\nstatus: done\r\n---\r\n- [ ] a\n- [ ] b\r\n"
+    todo = task("todo", "x")
+    hub.write("Tasks/A.md", done)
+    hub.write("Tasks/B.md", todo)
+    a, b = hub.run().values()
+    assert hub.apply(a, b) == [(a.id, "applied"), (b.id, "applied")]
+    assert hub.text("Tasks/A.md") == done.replace("[ ] a", "[x] a")
+    assert hub.text("Tasks/B.md") == todo.replace("[x] milk", "[ ] milk")
+    assert "Tasks/A.md" in changelog(hub) and "(source: cleanup)" in changelog(hub)
+    assert hub.cleanup.report().items == []
+    assert hub.apply(a) == [(a.id, "stale")]
+
+
+def test_apply_two_links_in_one_note(hub):
+    hub.write("Notes/SSS.md", "x")
+    hub.write("Notes/CVNLP.md", "x")
+    hub.write("Notes/Mine.md", "SSS and CVNLP\r\n")
+    hub.run()  # keyed by kind and path: both suggestions share them
+    items = hub.cleanup.report().items
+    assert [status for _, status in hub.apply(*items)] == ["applied", "applied"]
+    assert hub.text("Notes/Mine.md") == "[[SSS]] and [[CVNLP]]\r\n"
+
+
+def test_apply_deletes_an_empty_note_to_the_trash(hub):
+    hub.write("Notes/Idea.md", "# Idea\n")
+    [item] = hub.run().values()
+    assert hub.apply(item) == [(item.id, "applied")]
+    assert not (hub.vault / "Notes/Idea.md").exists()
+    assert hub.text(".trash/Notes/Idea.md") == "# Idea\n"
+    assert "delete Notes/Idea.md" in changelog(hub)
+
+
+@pytest.mark.parametrize(
+    ("rel", "before", "after"),
+    [
+        ("Tasks/A.md", task("done", " "), task("done", "x")),  # fixed elsewhere
+        ("Tasks/A.md", task("done", " "), task("in_progress", "x")),  # another mismatch
+        ("Notes/Mine.md", "SSS\n", "`SSS`\n"),
+        ("Notes/Mine.md", "SSS\n", "[[SSS]]\n"),
+        ("Notes/Idea.md", "", "now with text\n"),
+        ("Notes/Idea.md", "", None),
+    ],
+)
+def test_a_stale_item_changes_nothing(hub, rel, before, after):
+    hub.write("Notes/SSS.md", "x")
+    hub.write(rel, before)
+    [item] = hub.run().values()
+    (hub.vault / rel).unlink() if after is None else hub.write(rel, after)
+    assert hub.apply(item) == [(item.id, "stale")]
+    if after is not None:
+        assert hub.text(rel) == after
+    assert "cleanup" not in changelog(hub)
+
+
+def test_suggestion_is_stale_once_its_target_is_gone(hub):
+    hub.write("Notes/SSS.md", "x")
+    hub.write("Notes/Mine.md", "SSS\n")
+    [item] = hub.run().values()
+    (hub.vault / "Notes/SSS.md").unlink()
+    assert hub.apply(item) == [(item.id, "stale")]
+    assert hub.text("Notes/Mine.md") == "SSS\n"
+
+
+@pytest.mark.parametrize(("rel", "text"), [("Tasks/A.md", task("done", " ")), ("Idea.md", "")])
+def test_a_note_just_edited_is_left(hub, rel, text):
+    hub.write(rel, text)
+    [item] = hub.run().values()
+    hub.now = (hub.vault / rel).stat().st_mtime + 1
+    [result] = hub.cleanup.apply([item.id])
+    assert (result.status, result.detail) == ("stale", "edited just now")
+    assert hub.text(rel) == text
+    assert hub.cleanup.report().items == [item]  # can be tried again
+    hub.now += 60
+    assert hub.apply(item) == [(item.id, "applied")]
+
+
+@pytest.mark.parametrize(("rel", "text"), [("Tasks/A.md", task("done", " ")), ("Idea.md", "")])
+def test_a_change_during_the_write_wins(hub, monkeypatch, rel, text):
+    hub.write(rel, text)
+    [item] = hub.run().values()
+
+    def someone_types(*args, **kwargs):
+        hub.write(rel, "typed meanwhile\n")
+        return False
+
+    monkeypatch.setattr(cleanup.vaultio, "is_human_recent", someone_types)
+    assert hub.apply(item) == [(item.id, "stale")]
+    assert hub.text(rel) == "typed meanwhile\n"
+
+
+def test_unfixable_and_unknown_items(hub):
+    hub.write("Notes/Bad.md", "[[Gone]]\n")
+    [item] = hub.run().values()
+    results = hub.cleanup.apply([item.id, "nope"])
+    assert [(r.id, r.status) for r in results] == [(item.id, "failed"), ("nope", "stale")]
+    assert hub.text("Notes/Bad.md") == "[[Gone]]\n"
+
+
+def test_a_failing_write_fails_only_that_item(hub, monkeypatch):
+    hub.write("Tasks/A.md", task("done", " "))
+    hub.write("Notes/Idea.md", "")
+    items = hub.run()
+
+    def broken(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(cleanup.vaultio, "atomic_write", broken)
+    results = hub.apply(
+        items["reminder_mismatch", "Tasks/A.md"], items["empty_note", "Notes/Idea.md"]
+    )
+    assert [status for _, status in results] == ["failed", "applied"]
+
+
+# -- routes
+
+
+OWNER = "owner@example.com"
+
+
+def client(hub, headers=None):
+    app = create_dashboard_app(hub.core, OWNER, None)
+    return TestClient(app, client=("127.0.0.1", 50000), headers=headers)
+
+
+def test_routes(hub):
+    hub.write("Notes/Idea.md", "")
+    hub.write("Notes/Bad.md", "[[Gone]]\n")
+    api = client(hub, {"Tailscale-User-Login": OWNER})
+    url = "/app/v1/cleanup"
+    assert api.get(url).json() == {"generated_at": None, "running": False, "items": []}
+    assert api.post(f"{url}/run").status_code == 202
+    deadline = time.monotonic() + 5
+    while api.get(url).json()["running"] and time.monotonic() < deadline:
+        time.sleep(0.01)
+    body = api.get(url).json()
+    broken, empty = sorted(body["items"], key=lambda item: item["kind"])
+    assert set(empty) == {"id", "kind", "path", "title", "detail", "fixable"}
+    assert (empty["kind"], empty["title"], empty["fixable"]) == ("empty_note", "Idea", True)
+    applied = api.post(f"{url}/apply", json={"ids": [empty["id"]]})
+    assert applied.status_code == 200
+    [result] = applied.json()["results"]
+    assert set(result) == {"id", "status", "detail"} and result["status"] == "applied"
+    gone = api.post(f"{url}/dismiss", json={"ids": [broken["id"]]})
+    assert (gone.status_code, gone.content) == (204, b"")
+    assert api.get(url).json()["items"] == []
+    assert api.post(f"{url}/apply", json={}).status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [("get", ""), ("post", "/run"), ("post", "/apply"), ("post", "/dismiss")],
+)
+def test_routes_are_for_the_owner_only(hub, method, path):
+    response = getattr(client(hub), method)(f"/app/v1/cleanup{path}")
+    assert response.status_code == 403
