@@ -1,4 +1,6 @@
 import { execSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
@@ -16,6 +18,10 @@ const build = (() => {
     return 'dev'
   }
 })()
+
+// The push handlers' version, in their URL: a changed file changes sw.js, so it takes the normal update path,
+// and the browser's HTTP cache can never hand a new worker the old file.
+const pushSw = createHash('sha256').update(readFileSync(new URL('public/push-sw.js', import.meta.url))).digest('hex').slice(0, 12)
 
 export default defineConfig({
   define: { __BUILD__: JSON.stringify(build) },
@@ -44,7 +50,9 @@ export default defineConfig({
         skipWaiting: true,
         clientsClaim: true,
         globPatterns: ['**/*.{js,css,html,png,json}'],
-        globIgnores: ['background.png'], // unused, 660 kB
+        // background.png: unused, 660 kB. push-sw.js: the worker stores its imported scripts itself.
+        globIgnores: ['background.png', 'push-sw.js'],
+        importScripts: [`/push-sw.js?v=${pushSw}`],
         navigateFallbackDenylist: [/^\/app\//],
         // Inter, so the installed app looks the same offline.
         runtimeCaching: [
