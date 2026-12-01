@@ -68,6 +68,7 @@ export function NoteList({
             setOpen={(on) => setSwiped(on ? doc.path : null)}
             folding={folding === doc.path}
             onDelete={() => {
+              if (folding) return // a second tap during the fold must not delete twice
               setSwiped(null)
               setFolding(doc.path)
               setTimeout(() => (setFolding(null), deleting.remove(doc.path)), 220)
