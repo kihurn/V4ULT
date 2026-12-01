@@ -239,9 +239,9 @@ def score(expected: list[str], calls: list[Call], answer: str) -> Score:
     said = answer.casefold()
 
     def named(path: str) -> bool:
-        # The path, or the file name as a whole word: "Sea" is not named by "season".
-        stem = re.escape(Path(path).stem.casefold())
-        return path.casefold() in said or re.search(rf"(?<!\w){stem}(?!\w)", said) is not None
+        # The path or a wiki link. A bare file name is too often an ordinary word ("Me").
+        link = rf"\[\[{re.escape(Path(path).stem.casefold())}[\]|#]"
+        return path.casefold().removesuffix(".md") in said or re.search(link, said) is not None
 
     return Score(
         [path for path in expected if path in fetched],

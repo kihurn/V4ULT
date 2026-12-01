@@ -153,7 +153,7 @@ def test_score_tells_fetched_opened_and_cited_apart():
         chat.Call("get_note", {}, [], False),
     ]
     expected = ["Notes/A.md", "Notes/B.md", "Notes/CVNLP.md", "Notes/Sea.md"]
-    answer = "See notes/a.md and [[B]]. CVNLP covers it; the season is long."
+    answer = "See notes/a.md and [[B]] and Notes/CVNLP. Sea is a word, not a citation."
     score = chat.score(expected, calls, answer)
     assert score.fetched == ["Notes/A.md", "Notes/B.md"]
     assert score.opened == ["Notes/A.md"]
