@@ -289,6 +289,24 @@ def test_a_hunk_that_turns_a_paragraph_into_code_is_refused():
     assert result.changes == [] and result.rejected == 1
 
 
+@pytest.mark.parametrize(
+    "text, answer",
+    [
+        ("- Topic\n\n    detail", "## Topic\n\n    detail"),
+        ("- a\n\n    more", "a\n\n    more"),
+    ],
+)
+def test_a_hunk_that_turns_the_lines_after_it_into_code_is_refused(text, answer):
+    result = fmt.format_text(text, Fake(lambda _: answer))
+    assert result.changes == [] and result.rejected == 1
+
+
+def test_the_lines_after_a_hunk_are_checked_into_the_next_part():
+    text = "- " + "w " * fmt.CHUNK_CHARS + "\n\n    detail"
+    result = fmt.format_text(text, replacing(("- w", "## w")))
+    assert result.changes == [] and result.rejected == 1
+
+
 def test_pre_blocks_are_never_sent():
     model = Fake(lambda c: c)
     fmt.format_text("a\n<pre>\nsecret  x\n</pre>\nb", model)
@@ -495,6 +513,15 @@ def test_client_waits_no_longer_than_the_time_left(ollama):
     started = time.monotonic()
     assert fmt.Ollama(ollama.url, "m", 30).ask("hello", 0.2) is None
     assert time.monotonic() - started < 0.9
+
+
+def test_client_skips_a_part_when_the_connection_drops_after_the_check(ollama):
+    def drop(chunk):
+        raise ConnectionError  # the handler dies and the socket closes with no answer
+
+    ollama.reply = drop
+    ollama.server.handle_error = lambda *args: None
+    assert fmt.Ollama(ollama.url, "m", 5).ask("hello") is None
 
 
 def test_client_failing_version_check_is_unavailable(ollama):

@@ -1,8 +1,9 @@
 """Tidies messy notes into point form without changing a word.
 
 A model proposes the layout; the word lock below decides what of it may be offered. Every
-change is a run of whole lines that passes the lock on its own, so any subset of them can be
-applied.
+change is a run of whole lines that keeps its own words, so applying any subset keeps the
+note's words. List numbers are judged with every change made: leaving one out can leave a list
+that starts late.
 """
 
 import hashlib
@@ -146,13 +147,18 @@ def _counts_up(context: list[str], after: list[str], old: Counter) -> bool:
 
 # shortcut: this and _counts_up reread all of ``context`` for every hunk; keep a running
 # state instead if very long notes get slow.
-def _makes_code(context: list[str], after: list[str]) -> bool:
-    """Whether ``after``, placed under ``context``, has a line Markdown would read as code."""
-    return any(i >= len(context) for i in protected([*context, *after]))
+def _makes_code(context: list[str], after: list[str], rest: Sequence[str]) -> bool:
+    """Whether Markdown would read a line of ``after``, or of the ``rest`` that follows it,
+    as code. ``rest`` must hold no line that is code already.
+    """
+    return any(i >= len(context) for i in protected([*context, *after, *rest]))
 
 
-def word_lock(before: list[str], after: list[str], context: Sequence[str] = ()) -> bool:
-    """Whether ``after``, following ``context``, is only ``before`` laid out differently.
+def word_lock(
+    before: list[str], after: list[str], context: Sequence[str] = (), rest: Sequence[str] = ()
+) -> bool:
+    """Whether ``after``, between ``context`` and ``rest``, is only ``before`` laid out
+    differently.
 
     Stricter than comparing words. A number may be added where a list counts up to it, and a
     checkbox unticked; neither may be removed or changed. Headings, quote marks and code
@@ -172,7 +178,7 @@ def word_lock(before: list[str], after: list[str], context: Sequence[str] = ()) 
         and all(state == " " for _, state in new_boxes - old_boxes)
         and old_kept <= new_kept
         and _counts_up(context, after, old_numbers)
-        and not _makes_code(context, after)
+        and not _makes_code(context, after, rest)
     )
 
 
@@ -377,7 +383,8 @@ def format_text(
     started, longest = clock(), 0.0
     built: list[str] = []  # the body as it reads with every change so far made
     done = 0  # how many lines of the body ``built`` stands for
-    for first, end in _chunks(body, protected(body)):
+    skip = protected(body)
+    for first, end in _chunks(body, skip):
         old = body[first:end]
         if not any(_tokens(old)[0]):
             continue
@@ -398,10 +405,12 @@ def format_text(
             before, after = old[a:b], new[c:d]
             built += body[done : first + a]
             done = first + b
+            stop = min((i for i in skip if i >= done), default=len(body))
+            rest = body[done:stop]  # a change above can turn these into code
             # Not every change gets ticked: indented code is judged on the note as it is too.
             if not (
-                word_lock(before, after, built)
-                and not _makes_code(body[: first + a], after)
+                word_lock(before, after, built, rest)
+                and not _makes_code(body[: first + a], after, rest)
                 and guard(before, after)
             ):
                 result.rejected += 1
@@ -514,7 +523,7 @@ class Ollama:
         except urllib.error.HTTPError as error:  # it answered: only this part failed
             _log_failure(error)
             return None
-        except (urllib.error.URLError, ConnectionError) as error:
+        except urllib.error.URLError as error:  # could not connect
             raise _unavailable(error) from None
         except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError) as error:
             _log_failure(error)
