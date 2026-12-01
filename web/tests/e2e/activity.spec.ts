@@ -12,7 +12,10 @@ const nav = (page: Page, name: string) =>
   page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name })
 
 async function withEvent(page: Page, title: string, daysAhead: number) {
-  const start = new Date(Date.now() + daysAhead * 864e5).toISOString().slice(0, 10)
+  // A local date: the page reads a bare date as one, and the UTC date is a day behind until 08:00 in KL.
+  const d = new Date()
+  d.setDate(d.getDate() + daysAhead)
+  const start = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-')
   const event = {
     key: title, uid: title, title, start, end: null, all_day: true, location: 'Hall 2', calendar: 'Uni',
     category: 'event', notify: false, nag: false, completed: false,
@@ -24,7 +27,9 @@ async function withEvent(page: Page, title: string, daysAhead: number) {
 }
 
 test('steps to next week and back to this one', async ({ page }) => {
-  await withEvent(page, 'Next week talk', 7)
+  // Wednesday of next week, whatever day it is now.
+  const toMonday = (8 - new Date().getDay()) % 7 || 7
+  await withEvent(page, 'Next week talk', toMonday + 2)
   const range = page.locator('.week-range h2')
   const thisWeek = page.getByRole('button', { name: 'This week' })
   const first = await range.textContent()
