@@ -146,3 +146,22 @@ The user tracks events and assignment deadlines in iCloud Calendar and wants eve
 - **Reminders:** a "Deadlines" group with calendar deadlines and urgent items next to tasks; a tick marks complete (PATCH `completed`).
 - **Event sheet** (tap an event): title, time, location, calendar, a category picker, a notification switch, "Mark complete" for deadlines/urgent.
 - Shows the hub's sync error plainly ("Calendar not connected" / "Calendar sync failed"). Offline: last loaded list, read-only. Sonnet review. Never `web/src/sync/` or the editor.
+
+## Module 10 + 11: reminder categories and notification schedule (added 2026-12-01)
+
+User decisions (after using the app):
+
+- **Two categories only: `event` and `deadline`.** `urgent` is removed (deadlines show red instead). `holiday` is removed entirely; anything that used to be a holiday is an `event`. Every reminder has a category; the default is `event`.
+- **Notifications on by default** for every item, events included. Each item can still be switched off.
+- **Deadline schedule:** 7 days before, 3 days before, 2 days before, and on the day. On the day (and if overdue) it keeps nagging every 2 hours until marked complete, overdue up to 3 days (the user's earlier wish). Quiet hours 23:00–08:00 as before.
+- **Event schedule (PM call, user asked for advice):** timed events 1 hour before; all-day events at 20:00 the day before. Reason: a heads-up the evening before is useful for a whole-day thing; a timed event needs a nudge close to the start.
+- **Adding a reminder means adding an event or a deadline.** Quick add gets an Event / Deadline choice (default Event). Tasks in `Tasks/` carry it as frontmatter `category: event|deadline`; a task without it is an `event`. Tasks follow the same notification schedule as calendar items (based on `due`, or `remind` if set; an explicit `remind` still sends at that time).
+- **Reminders:** one "Done" group for completed tasks and completed calendar deadlines (no separate "Completed deadlines").
+- **Activity and Reminders calendar lists** sit in a fixed-height container that scrolls inside, so the page stays short.
+- **Scrollbars:** minimal and hidden until scrolling, app-wide.
+
+### API changes (fixed)
+
+- Calendar `category` values: `event` | `deadline` (plus `auto` to reset). Stored overrides of `urgent` become `deadline`, `holiday` become `event` (one-time migration). Classification rules: deadline keywords as before plus the old urgent rule (title contains "urgent" or starts/ends with "!"); everything else `event`.
+- Calendar `notify` defaults to `true` for both categories; `nag` true for deadlines.
+- No new routes. Task notifications come from the hub scheduler reading task frontmatter.
