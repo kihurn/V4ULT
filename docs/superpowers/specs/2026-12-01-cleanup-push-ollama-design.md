@@ -8,7 +8,7 @@ The user asked for the work to be split into modules, one builder each, merged b
 
 Goal: show that a local LLM finds specific facts in the vault through the hub.
 
-- `hub/scripts/vault_chat.py`, run on the Windows desktop. Talks to Ollama at `127.0.0.1:11434` (default model `gemma4-hybridagent:latest`, `--model` to change) with tool calling. Tools map to the hub REST API on `http://10.10.10.2:8765` (bearer token from an env var, never printed or logged): search, get note, related notes. Plain stdin/stdout chat; `--ask "question"` for one shot; `--show-tools` prints each tool call and the note paths it got.
+- `hub/scripts/vault_chat.py`, run on the Windows desktop. Talks to Ollama at `127.0.0.1:11434` (default model `gemma4-12b-otto:latest`, `--model` to change) with tool calling. Tools map to the hub REST API on `http://10.10.10.2:8765` (bearer token from an env var, never printed or logged): search, get note, related notes. Plain stdin/stdout chat; `--ask "question"` for one shot; `--show-tools` prints each tool call and the note paths it got.
 - `--eval questions.jsonl`: runs the question set from the link graph work (each line has a question and expected note paths, kept outside the repo) and reports per question whether the model's tool calls fetched the expected notes and whether its answer cites them.
 - No new hub code. Uses only existing endpoints. No dependency beyond what `hub/` already has plus `httpx`/`requests` if already present.
 

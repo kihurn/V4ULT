@@ -19,7 +19,7 @@ from urllib.parse import quote
 import httpx
 from eval_recall import read_questions
 
-MODEL = "gemma4-hybridagent:latest"
+MODEL = "gemma4-12b-otto:latest"
 # num_predict bounds a model that never stops writing.
 OPTIONS = {"temperature": 0, "num_ctx": 32768, "num_predict": 2048}
 MAX_ROUNDS = 6
