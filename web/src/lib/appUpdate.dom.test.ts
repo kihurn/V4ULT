@@ -85,6 +85,34 @@ it('waits for a search box or quick add to lose focus', async () => {
   input.remove()
 })
 
+it('keeps unsent quick-add text: no reload on blur or on coming back, until the field is empty', async () => {
+  const input = document.body.appendChild(document.createElement('input'))
+  input.focus()
+  input.value = 'Buy stamps'
+  render(false)
+  newBuild()
+  await act(async () => {
+    input.blur()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+  setVisible('hidden')
+  setVisible('visible')
+  expect(reload).not.toHaveBeenCalled()
+  input.value = ''
+  setVisible('hidden')
+  setVisible('visible')
+  expect(reload).toHaveBeenCalledTimes(1)
+  input.remove()
+})
+
+it('a ticked checkbox is not unsent text', () => {
+  const box = Object.assign(document.body.appendChild(document.createElement('input')), { type: 'checkbox', checked: true })
+  render(false)
+  newBuild()
+  expect(reload).toHaveBeenCalledTimes(1)
+  box.remove()
+})
+
 it('the first install taking control is not an update', () => {
   render(false, false)
   newBuild()

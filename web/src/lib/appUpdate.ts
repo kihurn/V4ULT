@@ -8,9 +8,16 @@ export function registerServiceWorker(sw: ServiceWorkerContainer | undefined = n
   void sw?.register('/sw.js', { scope: '/' }).catch(console.error)
 }
 
-const typing = (doc: Document) => {
+const NOT_TEXT = new Set(['checkbox', 'radio', 'hidden', 'button', 'submit', 'reset', 'range', 'color'])
+
+/** Someone is typing, or left text unsent in a field (a quick add, a search): a reload would lose it. */
+const busy = (doc: Document) => {
   const el = doc.activeElement as HTMLElement | null
-  return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)
+  if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return true
+  for (const field of doc.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')) {
+    if (!(field instanceof HTMLInputElement && NOT_TEXT.has(field.type)) && field.value) return true
+  }
+  return false
 }
 
 /**
@@ -43,7 +50,7 @@ export function useAppUpdate(
     const front = () => {
       if (doc.visibilityState !== 'visible') return
       const { editorOpen, ready, reload } = latest.current
-      if (ready && !editorOpen && !typing(doc)) return reload()
+      if (ready && !editorOpen && !busy(doc)) return reload()
       void sw.getRegistration().then((r) => r?.update()).catch(() => {})
     }
     sw.addEventListener('controllerchange', changed)
@@ -54,11 +61,11 @@ export function useAppUpdate(
     }
   }, [sw, doc])
 
-  // On a list screen: now, or once a search box or quick add loses focus.
+  // On a list screen: now, or once focus leaves the fields and they hold no text; else on coming back to the front.
   useEffect(() => {
     if (!ready || editorOpen) return
-    const now = () => !typing(doc) && doc.visibilityState === 'visible' && latest.current.reload()
-    if (!typing(doc)) return void now()
+    const now = () => !busy(doc) && doc.visibilityState === 'visible' && latest.current.reload()
+    if (!busy(doc)) return void now()
     const later = () => setTimeout(now, 0) // focus has moved by then
     doc.addEventListener('focusout', later)
     return () => doc.removeEventListener('focusout', later)
