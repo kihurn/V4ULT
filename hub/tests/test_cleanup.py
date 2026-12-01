@@ -174,3 +174,119 @@ def test_ids_are_stable_and_distinct(tmp_path):
     [same] = check(tmp_path, {"Tasks/Milk.md": task("done", " ", "note\n\n")}, "Tasks/Milk.md")
     [other] = check(tmp_path, {"Tasks/Milk.md": task("todo", "x")}, "Tasks/Milk.md")
     assert one.item.id == same.item.id != other.item.id
+
+
+# -- link_suggestion
+
+
+def suggest(root, text, *titles, rel="Notes/Mine.md"):
+    files = {rel: text} | {t if "/" in t else f"Notes/{t}.md": "x" for t in titles}
+    return check(root, files, rel, "link_suggestion")
+
+
+@pytest.mark.parametrize(
+    ("title", "qualifies"),
+    [
+        ("SSS", True),
+        ("CVNLP", True),
+        ("Project Ideas", True),
+        ("ITS65504", True),
+        ("iPhone", True),
+        ("assignment", False),
+        ("Questions", False),
+        ("AI", False),  # under three characters
+    ],
+)
+def test_which_titles_qualify(tmp_path, title, qualifies):
+    assert bool(suggest(tmp_path, f"about {title} today\n", title)) is qualifies
+
+
+def test_suggestion_wraps_the_one_phrase(tmp_path):
+    head = "﻿---\r\naliases: [x]\r\n---\r\n"
+    text = head + "See Project Ideas, then\nProject Ideas  \r\n"
+    [hit] = suggest(tmp_path, text, "Project Ideas")
+    assert hit.item.fixable
+    assert hit.item.detail == "Project Ideas -> Notes/Project Ideas.md"
+    assert hit.fixed == text.replace("See Project Ideas", "See [[Project Ideas]]")
+
+
+def test_suggestion_keeps_the_text_as_written(tmp_path):
+    [hit] = suggest(tmp_path, "my project ideas.\n", "Project Ideas")
+    assert hit.fixed == "my [[Project Ideas|project ideas]].\n"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "---\ntitle: SSS\n---\nx\n",
+        "`SSS`\n",
+        "``a ` SSS``\n",
+        "`open\nSSS\nclose`\n",
+        "stray ` here\n\n```\nSSS\n```\n",
+        "```\nSSS\n```\n",
+        "~~~py\nSSS\n",
+        "````\n```\nSSS\n````\n",
+        "> ```\n> SSS\n> ```\n",
+        "- ```\n  SSS\n  ```\n",
+        "    SSS indented code\n",
+        "\tSSS indented code\n",
+        "<!-- a\n\nSSS -->\n",
+        "%%\nSSS\n%%\n",
+        "$$\nSSS\n$$\n",
+        "cost $SSS + 1$\n",
+        "<pre>\n\nSSS\n</pre>\n",
+        "https://example.com/a?q=SSS\n",
+        "www.example.com/SSS\n",
+        "example.com/a/SSS\n",
+        "[a SSS b](http://x)\n",
+        "[doc](My SSS (v2)/SSS file.pdf)\n",
+        "[id]: My SSS file.pdf\n",
+        "![[SSS notes]]\n",
+        "[[Other|about SSS]]\n",
+        "[see SSS] later\n",
+        "[[broken SSS\n",
+        "<span title='SSS'>\n",
+        "# SSS\n",
+        "| a | SSS |\n",
+        "#SSS and SSS-2 and xSSS and SSS.md and a/SSS\n",
+    ],
+)
+def test_no_suggestion_inside_protected_text(tmp_path, text):
+    assert suggest(tmp_path, text, "SSS") == []
+
+
+@pytest.mark.parametrize(
+    "text", ["- SSS\n", "    - SSS nested\n", "- [ ] ask SSS\n", "a `x` SSS\n", "(SSS)\n"]
+)
+def test_suggestion_in_ordinary_text(tmp_path, text):
+    [hit] = suggest(tmp_path, text, "SSS")
+    assert hit.fixed == text.replace("SSS", "[[SSS]]")
+
+
+@pytest.mark.parametrize("link", ["[[SSS]]", "[[sss|it]]", "![[SSS]]", "[[Notes/SSS#a]]"])
+def test_already_linked_note_is_left(tmp_path, link):
+    assert suggest(tmp_path, f"SSS and {link}\n", "SSS") == []
+
+
+def test_no_suggestion_to_itself_or_to_a_shared_name(tmp_path):
+    assert suggest(tmp_path, "SSS\n", rel="Notes/SSS.md") == []
+    assert suggest(tmp_path / "b", "CVNLP\n", "Notes/CVNLP.md", "Lists/CVNLP.md") == []
+
+
+def test_longer_title_claims_its_text(tmp_path):
+    text = "Project Ideas 2026\n"
+    [hit] = suggest(tmp_path, text, "Project Ideas", "Project Ideas 2026")
+    assert hit.fixed == "[[Project Ideas 2026]]\n"
+    own = "Notes/Project Ideas 2026.md"
+    assert suggest(tmp_path / "b", text, "Project Ideas", rel=own) == []
+
+
+def test_assistant_is_no_source_and_only_memory_is_a_target(tmp_path):
+    assert suggest(tmp_path, "SSS\n", "SSS", rel="Assistant/Memory/People/Mum.md") == []
+    assert suggest(tmp_path / "b", "CS50\n", "Assistant/Sessions/CS50.md") == []
+    assert suggest(tmp_path / "c", "CS50\n", "Assistant/Memory/Places/CS50.md")
+
+
+def test_conflict_copies_are_no_target(tmp_path):
+    name = "A (conflict, Mac 2026-12-01 1010)"
+    assert suggest(tmp_path, f"{name}\n", name) == []

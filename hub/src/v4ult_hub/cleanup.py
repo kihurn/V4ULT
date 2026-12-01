@@ -15,9 +15,10 @@ from typing import Literal
 from pydantic import BaseModel
 
 from v4ult_hub import vaultio
+from v4ult_hub.autolink import _AFTER, _BEFORE, _LINK_SYNTAX, _LINKS, _MIN_NAME, _PROTECTED
 from v4ult_hub.documents import checkboxes
 from v4ult_hub.indexer import is_conflict, is_ignored
-from v4ult_hub.notes import extract_links, fold_name, link_stem, visible
+from v4ult_hub.notes import extract_links, fold_name, link_stem, strip_links, visible
 
 Kind = Literal["reminder_mismatch", "broken_link", "link_suggestion", "empty_note", "sync_conflict"]
 
@@ -34,6 +35,20 @@ _BLOCKS = re.compile(  # may span paragraphs; unclosed, it runs to the end
 # An escaped character, or a code span.
 _CODE = re.compile(r"\\[^\n]|(`+).*?(?:(?<!`)\1(?!`)|$)", re.DOTALL)
 _BLANK_LINES = re.compile(r"\n[ \t\r\0]*(?=\n)")
+# Where a suggestion must not go, besides code: autolink's set, math, and what stands
+# in brackets, a link destination included.
+_NO_LINK = re.compile(
+    _PROTECTED.pattern  # first: its code span refers to group 1
+    + r"|\\[^\n]|\$[^$\n]+\$"
+    + r"|\]\((?:[^()\n]|\([^()\n]*\))*\)?"
+    + rf"|{_LINKS.pattern}|\[[^\[\]\n]*\]",
+    re.DOTALL,
+)
+# Whole lines left alone: headings (links point at them), table rows (a "|" would split
+# a cell), indented code and reference definitions.
+_SKIP_LINE = re.compile(
+    r"\s{0,3}#{1,6}(?:\s|$)|.*\||(?: {4}| {0,3}\t)(?!\s*(?:[-*+]|\d+[.)])\s)|\s*\[[^\]]*\]:"
+)
 
 
 class Item(BaseModel):
@@ -170,7 +185,7 @@ def check_note(rel: str, text: str, names: Names) -> list[Found]:
     if original != rel:
         return [Found(_item("sync_conflict", rel, f"conflict copy of {original}", False))]
     found = _broken_links(rel, text, names)
-    if fold_name(rel.split("/")[0]) == "assistant":
+    if _is_assistant(rel):
         return found
     _, _, head, body = vaultio.split_note(text)
     try:
@@ -181,6 +196,81 @@ def check_note(rel: str, text: str, names: Names) -> list[Found]:
         found += _reminder_mismatch(rel, text, meta)
     elif "status" not in meta and _is_empty(rel, body):
         found.append(Found(_item("empty_note", rel, "no text", True)))
+        return found
+    return found + _link_suggestions(rel, text, names)
+
+
+def _is_assistant(rel: str) -> bool:
+    return fold_name(rel.split("/")[0]) == "assistant"
+
+
+def _qualifies(stem: str) -> bool:
+    """Two words or more, a digit, or a capital after the first letter."""
+    return (
+        len(stem) >= _MIN_NAME
+        and visible(stem) == stem
+        and not _LINK_SYNTAX.search(stem)
+        and not stem.lower().endswith(".md")
+        and (
+            len(stem.split()) > 1
+            or any(char.isdigit() for char in stem)
+            or any(char.isupper() for char in stem[1:])
+        )
+    )
+
+
+def _suggestable(path: str) -> bool:
+    if _COPY.search(path):
+        return False
+    return not _is_assistant(path) or path.startswith("Assistant/Memory/")
+
+
+def _linked(text: str) -> set[str]:
+    """The names every link or embed in ``text`` points at."""
+    targets = (
+        link.lstrip("!").strip("[]").split("|")[0].split("#")[0].rstrip("\\").strip()
+        for link in _LINKS.findall(text)
+    )
+    return {fold_name(link_stem(target)) for target in targets}
+
+
+def _link_suggestions(rel: str, text: str, names: Names) -> list[Found]:
+    chars = list(_prose(text, _NO_LINK))
+    for start, line in _lines(text):
+        rest = _LINKS.sub("", line)
+        if _SKIP_LINE.match(line) or "[[" in rest or "]]" in rest:  # or a half-typed link
+            _blank(chars, start, start + len(line))
+    prose = "".join(chars)
+    folded, linked = text.casefold(), _linked(text)
+    taken: list[tuple[int, int]] = []
+    found = []
+    # Longest first: a longer title claims its text even if it cannot be suggested.
+    for paths in sorted(names.stems.values(), key=lambda p: -len(PurePosixPath(p[0]).stem)):
+        stem = PurePosixPath(paths[0]).stem
+        if not _qualifies(stem) or stem.casefold() not in folded:
+            continue
+        # A name two notes share would not say which is meant.
+        wanted = (
+            len(paths) == 1
+            and paths[0] != rel
+            and _suggestable(paths[0])
+            and fold_name(stem) not in linked
+        )
+        for match in re.finditer(_BEFORE + re.escape(stem) + _AFTER, prose, re.IGNORECASE):
+            start, end = match.span()
+            if any(start < stop and begin < end for begin, stop in taken):
+                continue
+            taken.append((start, end))
+            if not wanted:
+                continue
+            shown = text[start:end]
+            link = f"[[{stem}]]" if shown == stem else f"[[{stem}|{shown}]]"
+            fixed = text[:start] + link + text[end:]
+            # The text must read as before: only brackets were added.
+            if strip_links(fixed) == strip_links(text):
+                detail = f"{stem} -> {paths[0]}"
+                found.append(Found(_item("link_suggestion", rel, detail, True), fixed))
+                wanted = False
     return found
 
 
