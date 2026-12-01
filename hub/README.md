@@ -291,11 +291,29 @@ worker picks up the new files, and no hub restart is needed unless `hub/` change
 
 ## Push reminders
 
-An open note in `Tasks/` (`status` not `done`) with `remind: YYYY-MM-DDTHH:MM`
-(Asia/Kuala_Lumpur) sends a Web Push notification to every subscribed dashboard at that time.
+An open note in `Tasks/` (`status` not `done`) sends Web Push notifications to every
+subscribed dashboard: at its `remind: YYYY-MM-DDTHH:MM` time (Asia/Kuala_Lumpur), and on the
+schedule below from its `due` (a date, or a date and time). Its `category` is `deadline` or
+`event`; without one a task is an `event`. `status: done` stops all of them.
+
+### Notification schedule
+
+Calendar items and tasks share it. All times are Asia/Kuala_Lumpur.
+
+- `deadline`: at 08:00 7, 3 and 2 days before the due day, then every 2 hours from 08:00 to
+  22:00 on that day and after it until completed, up to 3 days after it is overdue. A timed
+  one is overdue from its time, an all-day one when its (last) day ends. Nothing is sent from
+  23:00 to 08:00. What was already overdue at the first sync (calendar) or the first check
+  (tasks) is not nagged.
+- `event`: a timed one 1 hour before, at any hour; an all-day one at 20:00 the day before its
+  (first) day.
+- A task's `remind` goes at its time, also at night. A scheduled push in the same minute is
+  not sent a second time.
+
+### Delivery
 
 - Checked once a minute. Each time is sent once; changing `remind` makes a new reminder.
-  Renaming a note within six hours of its reminder sends it again.
+  Renaming a note within six hours of a push sends it again.
 - After downtime, reminders up to 6 hours old still go out. Older ones are dropped.
 - A failed send is retried each minute, 30 times at most. A subscription the push service
   reports as gone (404/410) is removed.
@@ -347,18 +365,12 @@ the dashboard listener only.
 The hub reads iCloud Calendar over CalDAV and never writes to it. Every calendar the account
 can read is synced every 15 minutes, 30 days back to 90 days ahead.
 
-- Categories, first match wins: `holiday` (the calendar's name contains "holiday"), `urgent`
-  (the title contains "urgent", or starts or ends with "!"), `deadline` (a word of the title
-  is due, deadline, submit, submission, assignment, quiz, test, exam, midterm, final, project
-  or report), else `event`.
-- `deadline` and `urgent` notify by default and nag: 1 day before, every 2 hours from 12
-  hours before, and every 2 hours for 3 days after, until marked complete. No nags from 23:00
-  to 08:00 (Asia/Kuala_Lumpur); what fell in the night goes once at 08:00. A timed item is
-  due, and then overdue, when it starts. An all-day one counts from the start of its last day
-  (the first nag is at 08:00 the day before) and is overdue when that day ends. What was
-  already overdue at the first sync is not nagged.
-- `event` and `holiday` are silent until switched on: an event 30 minutes before (all-day:
-  08:00 that day), a holiday at 08:00 that day.
+- Categories are `event` and `deadline`. An item in a calendar whose name contains "holiday"
+  is an `event`. Else it is a `deadline` if its title contains "urgent", starts or ends with
+  "!", or has the word due, deadline, submit, submission, assignment, quiz, test, exam,
+  midterm, final, project or report; else an `event`. Choices stored as `urgent` or `holiday`
+  become `deadline` and `event` when the hub starts.
+- Both notify unless switched off, on the [notification schedule](#notification-schedule).
 - Category and notification choices hold for every occurrence, completion for one. A moved
   occurrence counts as new.
 - Agents read it with the MCP tool `calendar_events` or `GET /vault/v1/calendar`; the
@@ -378,7 +390,7 @@ On the dashboard listener, with its owner check:
 | `PATCH /app/v1/calendar/{key}` | `category`, `notify`, `completed`, each optional | the event |
 | `POST /app/v1/calendar/sync` | none | 202; ignored within 60 s of the last try |
 
-`category` is `holiday`, `event`, `deadline`, `urgent` or `auto`; `notify` is `true`, `false`
+`category` is `event`, `deadline` or `auto`; `notify` is `true`, `false`
 or `"auto"`. `auto` removes your choice, so the rules decide again.
 
 Enable (once, on the laptop, as `kihurn`), with an app-specific password made at
