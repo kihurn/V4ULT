@@ -205,10 +205,13 @@ details.group[open]>summary svg{transform:rotate(90deg)}
 @media(min-width:768px){.toast{bottom:calc(18px + var(--safe-bottom) + 72px)}}
 
 /* A new build is waiting while a note is open: tapping closes the note, then reloads. */
-.update-pill{position:fixed;z-index:12;left:50%;top:calc(var(--safe-top) + 10px);transform:translateX(-50%);min-height:36px;padding:0 16px;border-radius:999px;font-size:14px;font-weight:600;color:var(--text);white-space:nowrap;animation:pill-in 200ms var(--ease-out)}
+.update-pill{position:fixed;z-index:12;left:50%;top:calc(var(--vv-top,0px) + var(--safe-top) + 70px);transform:translateX(-50%);min-height:36px;padding:0 16px;border-radius:999px;font-size:14px;font-weight:600;color:var(--text);white-space:nowrap;animation:pill-in 200ms var(--ease-out)}
 .update-pill:active{transform:translateX(-50%) scale(.96)}
 @keyframes pill-in{from{opacity:0;transform:translate(-50%,-8px)}}
 @media(prefers-reduced-motion:reduce){.update-pill{animation:none}}
+/* Under the note's header, and gone while its formatting actions are up: a tap meant for them must not reload. */
+html:has(.note-tools[data-on]) .update-pill{display:none}
+@media(min-width:768px){.update-pill{top:calc(var(--safe-top) + 10px)}}
 
 /* Phone, note open: a fixed screen as tall as the visible viewport. The bar never leaves it, and the text is
    the only thing that scrolls, so iOS has no page to push up when the keyboard opens. */

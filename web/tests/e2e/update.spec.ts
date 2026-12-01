@@ -88,3 +88,34 @@ test('a new build waits for the open note, then loads; on a list screen it loads
   expect(await runningScript(page)).toBe(fourth)
   expect(await page.evaluate(() => (window as { stale?: boolean }).stale)).toBeUndefined()
 })
+
+test('on a phone the pill never covers the formatting actions', async ({ browser }, info) => {
+  test.setTimeout(90_000)
+  const context = await browser.newContext({ baseURL: info.project.use.baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+  await context.route(/fonts\.(googleapis|gstatic)\.com/, (route) => route.abort())
+  const page = await context.newPage()
+  await page.goto('/')
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null)
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Notes' }).tap()
+  await page.getByRole('button', { name: 'New note' }).tap()
+  await expect(page.locator('.cm-content')).toBeFocused()
+  await page.keyboard.type('Under the pill')
+  build(changed) // the other kind of build than dist holds now: a new hash
+  await foreground(page)
+  await expect(page.locator('.note-tools[data-on]')).toBeVisible()
+  const pill = page.locator('.update-pill') // a hidden pill has no role to find it by
+  await expect(pill).toHaveCount(1, { timeout: 30_000 })
+  // Editing: the pill is out of the way, and every action gets its own tap.
+  await expect(pill).toBeHidden()
+  for (const button of await page.locator('.note-tools button').all()) {
+    const box = (await button.boundingBox())!
+    const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('button')?.textContent ?? '', [box.x + box.width / 2, box.y + box.height / 2])
+    expect(hit).toBe(await button.textContent())
+  }
+  // Done: the pill comes back, below the header.
+  await page.getByRole('button', { name: 'Done' }).tap()
+  await expect(pill).toBeVisible()
+  const bar = (await page.locator('.note-bar').boundingBox())!
+  expect((await pill.boundingBox())!.y).toBeGreaterThanOrEqual(bar.y + bar.height)
+  await context.close()
+})
