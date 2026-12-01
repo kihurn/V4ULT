@@ -34,6 +34,7 @@ log = logging.getLogger(__name__)
 MAX_CHARS = 100_000  # more would keep the desktop busy far longer than anyone waits
 CHUNK_CHARS = 2500  # one model slip then costs a small part of the note
 _CONNECT_S = 3.0  # a desktop that is off should be reported at once
+_ROUTE_BUDGET_S = 170.0  # the web app gives up at 180 s
 _OFF = "Desktop is off, try later"
 
 # Marks count only where Markdown reads them as marks: "-5", "2.50" and "a_b" are words.
@@ -288,6 +289,9 @@ def format_text(
     text: str,
     ask: Callable[[str], str | None],
     guard: Callable[[list[str], list[str]], bool] = lambda before, after: True,
+    *,
+    budget_s: float = float("inf"),
+    clock: Callable[[], float] = time.monotonic,
 ) -> Result:
     """The changes ``ask`` proposes for ``text`` that keep its words.
 
@@ -299,11 +303,19 @@ def format_text(
     start = body_start(lines)
     body = lines[start:]
     result = Result()
+    started, longest = clock(), 0.0
     for first, end in _chunks(body, protected(body)):
         old = body[first:end]
         if not any(_tokens(old)[0]):
             continue
+        asked = clock()
+        # shortcut: the rest of a very long note is left out and the reply does not say so;
+        # ask for parts in parallel, or add a flag to the API, if notes grow past this.
+        if asked - started + longest > budget_s:
+            log.warning("format: out of time, line %d onwards not done", start + first + 1)
+            break
         answer = ask("\n".join(old))
+        longest = max(longest, clock() - asked)
         if answer is None:
             continue
         new = _answer_lines(answer)
@@ -434,7 +446,7 @@ def format_router(settings: HubSettings, route_class: type[APIRoute]) -> APIRout
         if len(body.text) > MAX_CHARS:
             raise HTTPException(413, "note too long to clean up")
         try:
-            result = format_text(body.text, model.ask)
+            result = format_text(body.text, model.ask, budget_s=_ROUTE_BUDGET_S)
         except OllamaUnavailable:
             raise HTTPException(503, _OFF) from None
         log.info("format: %d change(s), %d refused", len(result.changes), result.rejected)

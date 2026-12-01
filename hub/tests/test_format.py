@@ -318,6 +318,18 @@ def test_any_ticked_subset_keeps_every_word():
     assert all(a.end_line <= b.start_line for a, b in itertools.pairwise(changes))
 
 
+def test_a_budget_stops_before_a_part_that_would_not_finish_in_time():
+    text = "\n\n".join(f"para {i} " + "word " * 60 for i in range(40))
+    now = [0.0]
+
+    def slow(chunk):
+        now[0] += 50
+        return chunk.replace("para", "## para")
+
+    result = fmt.format_text(text, slow, budget_s=170, clock=lambda: now[0])
+    assert now[0] == 150 and 0 < len(result.changes) < 40
+
+
 # -- Ollama
 
 
