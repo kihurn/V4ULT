@@ -1,56 +1,199 @@
-/* App shell and screens: graphite glass widgets, calm editor surface, iPhone safe areas. */
+/* App shell and screens: graphite cards on ink, a calm editor, iPhone safe areas first. */
 .pixel-background{position:fixed;inset:0;z-index:-1;pointer-events:none}
 .pixel-background canvas{display:block;width:100%;height:100%}
-.app{max-width:1120px;margin:auto;min-height:100svh;padding:calc(12px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(110px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left))}
-.app.note-open{padding-bottom:calc(64px + env(safe-area-inset-bottom))}
-.app.note-open .bottom-nav{display:none}
-.app-top{position:sticky;top:0;z-index:5;padding-bottom:12px}
-.search{display:flex;align-items:center;gap:10px;padding:0 16px;border-radius:16px;min-height:44px}
-.search input{flex:1;min-width:0;margin:0;padding:0;background:none;border:0;box-shadow:none;color:inherit;outline:none;font-size:16px}
+.app{max-width:1180px;margin:auto;min-height:100svh;padding:0 calc(16px + var(--safe-right)) calc(112px + var(--safe-bottom)) calc(16px + var(--safe-left))}
+.app.note-open{padding-bottom:calc(24px + var(--safe-bottom))}
+.app.note-open .bottom-nav,.app.note-open .app-top{display:none}
+
+/* Sticky search: its own band covers the status bar, so rows never scroll under the clock. */
+.app-top{position:sticky;top:0;z-index:5;margin:0 -16px;padding:calc(var(--safe-top) + 8px) 16px 10px;background:linear-gradient(var(--ink) 72%,#16171900)}
+.search{display:flex;align-items:center;gap:8px;padding:0 6px 0 14px;border-radius:14px;min-height:42px;background:#ffffff0f;box-shadow:inset 0 0 0 1px var(--hairline);color:var(--text-dim);transition:background-color 150ms ease}
+.search:focus-within{background:#ffffff16;color:var(--text);box-shadow:inset 0 0 0 1px #ffffff2e}
+.search input{flex:1;min-width:0;min-height:42px;margin:0;padding:0;background:none;border:0;box-shadow:none;color:var(--text);outline:none;font-size:16px}
 .search input:focus-visible{outline:none}
-.search:focus-within{outline:2px solid #f2f1ee;outline-offset:-2px}
-.screen,.notes{display:flex;flex-direction:column;gap:14px;animation:screen-in 180ms var(--ease-out) both}
-@keyframes screen-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
-.screen-title{height:30px;margin:6px 0}
+.search input::-webkit-search-cancel-button{display:none}
+.search-clear{min-height:36px;width:36px;border-radius:10px;background:none;color:var(--text-dim);display:inline-flex;align-items:center;justify-content:center;transition:transform 140ms var(--ease-out)}
+.search-clear:active{transform:scale(.9)}
+
+/* Screens enter with a short fade; tab switches are frequent, so there is no travel. */
+.screen,.notes{display:flex;flex-direction:column;gap:22px;padding-top:6px;animation:screen-in 160ms var(--ease-out)}
+@keyframes screen-in{from{opacity:0;transform:translateY(4px)}}
+.screen-head{display:flex;flex-direction:column;gap:8px;padding:6px 4px 0}
+.screen-title{height:26px;margin:0;color:var(--text)}
 .screen-title .dot-text{display:block;height:100%;max-width:none}
 .screen-title .dot-text svg{display:block;height:100%;width:auto;max-width:none}
-.widget{padding:18px 20px;display:flex;flex-direction:column;gap:10px}
-.widget .eyebrow{margin:0}
-.banner{border:1px solid #f2f1ee33}
+.screen-sub{font-size:14px;color:var(--text-dim);display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-height:20px}
+.sync-dot{width:7px;height:7px;border-radius:50%;background:var(--text);box-shadow:0 0 8px #fff5;flex-shrink:0}
+.sync-dot.offline,.sync-dot.denied{background:transparent;box-shadow:inset 0 0 0 1.5px var(--text-dim)}
+.sync-dot.pending,.sync-dot.syncing{background:var(--text-dim);box-shadow:none}
+
+/* Grouped lists: a label above a card of rows with hairline dividers. */
+.group{display:flex;flex-direction:column;gap:8px}
+.group-label{font-size:13px;font-weight:600;color:var(--text-dim);padding:0 6px;display:flex;justify-content:space-between;align-items:baseline}
+.group-label .count{font-weight:500;color:var(--text-faint);font-variant-numeric:tabular-nums}
+.group-label.danger{color:var(--danger)}
+.card{padding:4px}
 .rows{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
-.row{display:flex;align-items:center;gap:12px;width:100%;min-height:44px;padding:8px 10px;background:none;border-radius:12px;text-align:left}
+.rows>li{position:relative}
+.rows>li+li:before{content:'';position:absolute;top:0;left:16px;right:16px;height:1px;background:var(--hairline);pointer-events:none}
+.rows>li.with-lead+li.with-lead:before{left:56px}
+.row{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;padding:10px 12px;background:none;border-radius:var(--radius-row);text-align:left;color:var(--text);transition:background-color 120ms ease}
+.row:active{background:#ffffff0d}
 .row.active{background:#ffffff14}
-.row-main{display:flex;flex-direction:column;min-width:0;flex:1;gap:2px;overflow-wrap:anywhere}
-.preview{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}
-.empty{padding:12px 10px}
-.pane-head,.note-bar{display:flex;align-items:center;gap:12px;justify-content:space-between}
-.pane-head h2,.note-title{font-size:20px;font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ghost{background:none;min-height:44px;padding:0 14px;border-radius:13px;color:var(--text-unit)}
-.back{align-self:flex-start;padding-left:0}
+.row-main{display:flex;flex-direction:column;min-width:0;flex:1;gap:3px}
+.row-title{font-size:16px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row-meta{font-size:13px;color:var(--text-dim);display:flex;gap:6px;min-width:0;align-items:baseline}
+.row-meta .preview{flex:1;min-width:0}
+.row-time{flex-shrink:0;color:var(--text-faint);font-variant-numeric:tabular-nums}
+.row-lead{width:28px;display:inline-flex;justify-content:center;color:var(--text-dim);flex-shrink:0}
+.row-end{color:var(--text-faint);display:inline-flex;align-items:center;gap:6px;font-size:14px;font-variant-numeric:tabular-nums;flex-shrink:0}
+.preview{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip{display:inline-block;font-size:11px;font-weight:500;padding:2px 7px;border-radius:6px;background:#ffffff10;color:var(--text-unit);white-space:nowrap}
+.empty{padding:14px 16px;color:var(--text-dim);font-size:15px}
+.notice{padding:14px 16px;display:flex;flex-direction:column;gap:6px;font-size:15px;line-height:1.45}
+.banner{box-shadow:inset 0 0 0 1px #f2f1ee38,0 18px 40px -24px #000c}
+
+/* Notes: phone screens push and pop; wide screens show three columns. */
+.pane-bar{display:flex;align-items:center;gap:8px;justify-content:space-between;min-height:44px}
+.pane-title{font-size:28px;font-weight:700;letter-spacing:-.02em;padding:0 4px;overflow-wrap:anywhere}
+.back{display:inline-flex;align-items:center;gap:2px;background:none;min-height:44px;padding:0 10px 0 0;border-radius:12px;color:var(--text-unit);font-size:16px;transition:opacity 120ms ease}
+.back:active{opacity:.55}
+.ghost{background:none;min-height:44px;padding:0 14px;border-radius:12px;color:var(--text-unit);transition:background-color 120ms ease}
+.ghost:active{background:#ffffff0f}
 .three{flex-direction:row;align-items:flex-start;gap:16px}
 .col{min-width:0}
 .notes:not(.three) .col:not([hidden]){display:flex;flex-direction:column;gap:14px}
-.three .col{overflow-y:auto;max-height:calc(100svh - 150px)}
-.three .col-folders{flex:0 0 200px}.three .col-list{flex:0 0 300px}.three .col-note{flex:1;padding:16px 20px;min-height:60svh}
-.note-view{display:flex;flex-direction:column;gap:8px}
-.note-body{max-width:70ch;width:100%}
-.note-body .cm-editor{min-height:50svh}
+.notes[data-dir=forward]:not(.three):not(.stack) .col:not([hidden]){animation:push-in 220ms var(--ease-out)}
+.notes[data-dir=back]:not(.three):not(.stack) .col:not([hidden]){animation:pop-back 200ms var(--ease-out)}
+@keyframes push-in{from{opacity:0;transform:translateX(24px)}}
+@keyframes pop-back{from{opacity:0;transform:translateX(-16px)}}
+.three .col{overflow-y:auto;max-height:calc(100svh - 160px - var(--safe-top));overscroll-behavior:contain;display:flex;flex-direction:column;gap:14px}
+.three .col-folders{flex:0 0 220px}.three .col-list{flex:0 0 320px}
+.three .col-note{flex:1;padding:12px 28px 28px;min-height:calc(100svh - 160px - var(--safe-top))}
+.col-note>.empty{margin:auto;text-align:center}
+.three .pane-title{font-size:22px}
+.note-view{display:flex;flex-direction:column;gap:4px;min-height:100%}
+.note-bar{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:52px;position:sticky;top:0;z-index:4;background:linear-gradient(var(--ink) 78%,#16171900);margin:0 -4px;padding:calc(var(--safe-top) + 4px) 4px 8px}
+.three .note-bar .back{display:none}
+.three .note-bar{position:static;background:none;margin:0;padding-top:4px}
+.note-title{font-size:15px;font-weight:600;color:var(--text-unit);text-align:center;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.note-bar-end{display:flex;justify-content:flex-end;min-width:44px}
+.note-body{max-width:68ch;width:100%;margin:0 auto;padding:0 4px}
+.note-body .cm-content{min-height:60svh}
+.three .note-body{margin:0}
+
 .menu-wrap{position:relative}
-.menu{position:absolute;right:0;top:48px;z-index:10;display:flex;flex-direction:column;padding:6px;min-width:150px;animation:screen-in 120ms var(--ease-out) both}
-.menu button{background:none;text-align:left;min-height:44px;padding:0 14px;border-radius:10px}
-.error-line{font-size:13px;color:#f0a5a0}
-.field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-dim)}
-.field.grow{flex:1 1 100%}
-.field input{margin:0;background:#ffffff10;border:0;box-shadow:none;border-radius:12px;padding:0 12px;color:var(--text);font-size:16px}
-.quick-add{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;padding:16px}
-.dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
-.reminder{padding:0 10px 0 0;min-height:44px}
-.tick{flex:0 0 44px;width:44px;height:44px;min-height:44px;border-radius:12px;background:none;display:inline-flex;align-items:center;justify-content:center}
-.tick:before{content:'';width:22px;height:22px;border-radius:7px;border:1.5px solid var(--text-dim);position:absolute}
-.tick{position:relative}
+.menu{position:absolute;right:0;top:50px;z-index:10;display:flex;flex-direction:column;padding:6px;min-width:180px;border-radius:16px;transform-origin:top right;animation:menu-in 150ms var(--ease-out)}
+@keyframes menu-in{from{opacity:0;transform:scale(.95)}}
+.menu button{background:none;text-align:left;min-height:44px;padding:0 12px;border-radius:10px;display:flex;align-items:center;gap:10px;font-size:16px}
+.menu button:active{background:#ffffff14}
+.menu .danger{color:var(--danger)}
+.error-line{font-size:14px;color:var(--danger);padding:0 6px}
+
+/* Reminders */
+.quick-add{display:flex;flex-direction:column;gap:2px;padding:6px}
+.quick-line{display:flex;align-items:center;gap:8px}
+.quick-line input{margin:0;border:0;background:none;padding:0 10px;min-height:46px;font-size:16px}
+.quick-line input:focus-visible{outline:none}
+.quick-add:focus-within{box-shadow:inset 0 1px 0 #ffffff12,inset 0 0 0 1px #ffffff2e,0 18px 40px -24px #000c}
+.quick-when{display:flex;gap:8px;padding:0 4px 4px 4px;flex-wrap:wrap}
+.when{display:inline-flex;align-items:center;gap:6px;background:#ffffff0b;border-radius:10px;padding:0 4px 0 10px;color:var(--text-dim);font-size:14px;box-shadow:inset 0 0 0 1px var(--hairline)}
+.when input{margin:0;border:0;background:none;padding:0 6px 0 0;min-height:38px;width:auto;font-size:16px;color:var(--text-unit);color-scheme:dark}
+.when input:focus-visible{outline:none}
+.when:focus-within{box-shadow:inset 0 0 0 1px #ffffff40}
+.when input:disabled{opacity:.45}
+.add{width:40px;height:40px;min-height:40px;border-radius:12px;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;background:var(--accent);color:#151516;transition:transform 140ms var(--ease-out),opacity 150ms ease}
+.add:active:not(:disabled){transform:scale(.92)}
+.add:disabled{opacity:.25;cursor:default}
+.reminder{display:flex;align-items:center;gap:2px;padding-left:2px}
+.tick{position:relative;flex:0 0 44px;width:44px;height:44px;min-height:44px;border-radius:12px;background:none;display:inline-flex;align-items:center;justify-content:center;transition:transform 120ms var(--ease-out)}
+.tick:active{transform:scale(.88)}
+.tick:before{content:'';position:absolute;width:22px;height:22px;border-radius:50%;border:1.5px solid var(--text-faint)}
 .tick.on:before{background:var(--text);border-color:var(--text)}
 .tick svg{position:relative;color:var(--ink)}
-.reminder-open{background:none;text-align:left;min-height:44px;padding:0;justify-content:center}
-.struck{text-decoration:line-through;color:var(--text-dim)}
-details.widget summary{cursor:pointer;min-height:44px;display:flex;align-items:center}
-@media(max-width:767px){.three{flex-direction:column}}
+.reminder-open{flex:1;min-width:0;min-height:52px;padding:10px 12px 10px 4px;background:none;text-align:left;border-radius:var(--radius-row);display:flex;flex-direction:column;justify-content:center;gap:3px;transition:background-color 120ms ease}
+.reminder-open:active{background:#ffffff0d}
+.when-overdue{color:var(--danger)}
+.struck{text-decoration:line-through;text-decoration-color:var(--text-faint);color:var(--text-dim)}
+details.group>summary{list-style:none;cursor:pointer;min-height:44px;display:flex;align-items:center;gap:6px;border-radius:12px}
+details.group>summary::-webkit-details-marker{display:none}
+details.group>summary svg{transition:transform 180ms var(--ease-out)}
+details.group[open]>summary svg{transform:rotate(90deg)}
+.dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+.field{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--text-dim)}
+.field input{margin:0;background:#ffffff10;border:0;border-radius:12px;padding:0 12px;color:var(--text);font-size:16px}
+
+/* Formatting bar: rides on the keyboard, moved by a transform only. */
+.format-bar{position:fixed;left:0;right:0;bottom:0;z-index:20;height:44px;display:flex;align-items:center;gap:4px;padding:0 calc(8px + var(--safe-right)) 0 calc(8px + var(--safe-left));background:#242528;box-shadow:inset 0 1px 0 var(--hairline);will-change:transform}
+.format-bar button{width:44px;height:36px;min-height:36px;border-radius:11px;background:none;display:inline-flex;align-items:center;justify-content:center;color:var(--text);transition:transform 120ms var(--ease-out),background-color 120ms ease}
+.format-bar button:active{transform:scale(.9);background:#ffffff14}
+.format-bar .spacer{flex:1}
+
+@media(min-width:768px){
+.app{padding-left:calc(24px + var(--safe-left));padding-right:calc(24px + var(--safe-right))}
+.app-top{margin:0 -24px;padding-left:24px;padding-right:24px}
+.app-top .search{max-width:720px;margin:0 auto}
+.screen{max-width:720px;width:100%;margin:0 auto}
+}
+@media(hover:hover) and (pointer:fine){
+.row:hover,.reminder-open:hover{background:#ffffff09}
+.row.active:hover{background:#ffffff14}
+.menu button:hover{background:#ffffff10}
+.ghost:hover{background:#ffffff0b}
+}
+.menu-scrim{position:fixed;inset:0;z-index:9}
+/* Without a keyboard on screen the bar sits on the home indicator, clear of it. */
+@media(max-width:767px){.note-body{padding-bottom:72px}}
+/* A pushed screen starts 24px to the right: it must not widen the page, or iOS zooms and pans sideways. */
+.app-main{overflow-x:clip}
+.disclosure{display:inline-flex;align-items:center;gap:4px}
+
+/* Phone, note open: the note lies over the list, which waits underneath where it was (iOS push). */
+.notes.stack:not(.three) .col-list{position:fixed;z-index:0;top:var(--under-top);left:0;right:0;padding:0 calc(16px + var(--safe-right)) 0 calc(16px + var(--safe-left));transform:translateX(-25%);pointer-events:none}
+.push-scrim{position:fixed;inset:0;z-index:1;background:#000;opacity:.35;pointer-events:none}
+/* Full bleed, and the stack clips its own overflow: the page must not widen while the note slides. */
+.app.note-open .app-main{overflow-x:visible}
+.notes.stack:not(.three){padding-top:0;margin:0 calc(-16px - var(--safe-right)) 0 calc(-16px - var(--safe-left));overflow-x:clip}
+.notes.stack:not(.three) .col-note{position:relative;z-index:2;padding:0 calc(16px + var(--safe-right)) 0 calc(16px + var(--safe-left));min-height:100svh;background:var(--ink);box-shadow:-12px 0 32px -8px #0009}
+.notes.stack[data-dir=push] .col-note{animation:note-in 320ms var(--ease-drawer)}
+.notes.stack[data-dir=push] .col-list{animation:under-out 320ms var(--ease-drawer)}
+.notes.stack[data-dir=push] .push-scrim{animation:fade-in 320ms var(--ease-drawer)}
+.notes.stack.leaving .col-note{animation:note-out 260ms var(--ease-drawer) forwards}
+.notes.stack.leaving .col-list{animation:under-in 260ms var(--ease-drawer) forwards}
+.notes.stack.leaving .push-scrim{animation:fade-out 260ms var(--ease-drawer) forwards}
+.notes.leaving .col-note{pointer-events:none}
+@keyframes note-in{from{transform:translateX(100%)}}
+@keyframes note-out{to{transform:translateX(100%)}}
+@keyframes under-out{from{transform:none}}
+@keyframes under-in{to{transform:none}}
+@keyframes fade-out{to{opacity:0}}
+/* Starts under the note bar, so the back button keeps its whole target. */
+.edge-swipe{position:fixed;z-index:6;left:0;top:calc(var(--safe-top) + 60px);bottom:0;width:calc(18px + var(--safe-left));touch-action:none}
+
+/* Phone note list: a bar that picks up the title as the large one scrolls under it, and a compose button. */
+@media(max-width:767px){
+.app:has(.note-list-pane.phone) .app-top{position:relative}
+.note-list-pane.phone .pane-bar{position:sticky;top:0;z-index:4;margin:0 -16px;padding:calc(var(--safe-top) + 2px) 16px 6px;background:linear-gradient(var(--ink) 80%,#16171900)}
+.notes.stack .note-list-pane.phone .pane-bar{position:static}
+}
+.pane-bar-title{flex:1;text-align:center;font-size:16px;font-weight:600;opacity:0;transform:translateY(4px);transition:opacity 150ms ease,transform 150ms var(--ease-out);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pane-bar.collapsed .pane-bar-title{opacity:1;transform:none}
+.three .pane-bar-title{display:none}
+.compose{position:fixed;z-index:9;right:calc(20px + var(--safe-right));bottom:calc(10px + max(var(--safe-bottom),6px) + 76px);width:56px;height:56px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:var(--text);transition:transform 140ms var(--ease-out)}
+.compose:active{transform:scale(.92)}
+.notes.stack .compose{display:none}
+
+/* Swipe a note row left for Delete. */
+.rows>li.swipe{overflow:hidden;border-radius:var(--radius-row);touch-action:pan-y}
+.swipe-face{position:relative;background:var(--card);border-radius:var(--radius-row)}
+.swipe:not(.reveal) .swipe-delete{visibility:hidden}
+.swipe-delete{position:absolute;top:0;right:0;bottom:0;width:88px;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;background:#c8433a;color:#fff;font-size:12px;font-weight:600;border-radius:0 var(--radius-row) var(--radius-row) 0}
+
+/* Notes list sections by date, Apple Notes style, and the undo toast for a swiped delete. */
+.date-groups{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:20px}
+.date-label{font-size:15px;font-weight:700;color:var(--text);padding:0 6px}
+.toast{position:fixed;z-index:11;left:50%;bottom:calc(10px + max(var(--safe-bottom),6px) + 76px);transform:translateX(-50%);display:flex;align-items:center;gap:16px;padding:6px 6px 6px 18px;border-radius:16px;font-size:15px;white-space:nowrap;animation:toast-in 200ms var(--ease-out)}
+.toast button{min-height:40px;padding:0 14px;border-radius:11px;background:#ffffff14;font-weight:600;color:var(--text);transition:transform 120ms var(--ease-out)}
+.toast button:active{transform:scale(.95)}
+@keyframes toast-in{from{opacity:0;transform:translate(-50%,8px)}}
+@media(min-width:768px){.toast{bottom:calc(18px + var(--safe-bottom) + 72px)}}

@@ -1,2 +1,16 @@
-/* Ferro-inspired materials; responsive app layout instead of a scaled demo stage. */
-:root{--ink:#161719;--text:#f2f1ee;--text-unit:rgba(242,241,238,.85);--text-dim:rgba(242,241,238,.56);--accent:#f2f1ee;--glass-tint:rgba(22,23,25,.78);--radius:26px;--glass-blur:28px;--shadow:rgba(0,0,0,.38);--font:'Inter',system-ui,sans-serif;--ease-out:cubic-bezier(.23,1,.32,1)}
+/* Ferro-inspired materials: graphite on ink, off-white text and accents. */
+:root{
+--ink:#161719;
+--card:#1e1f22;--card-raised:#26272a;--card-press:#2a2b2f;
+--hairline:rgba(242,241,238,.08);--edge:rgba(242,241,238,.1);
+--text:#f2f1ee;--text-unit:rgba(242,241,238,.85);--text-dim:rgba(242,241,238,.6);--text-faint:rgba(242,241,238,.56);
+--accent:#f2f1ee;--danger:#f0a5a0;
+--chrome:rgba(32,33,36,.72);--glass-tint:rgba(22,23,25,.78);--glass-blur:24px;
+--radius:22px;--radius-row:14px;
+--shadow:rgba(0,0,0,.38);
+--font:'Inter',system-ui,sans-serif;
+--ease-out:cubic-bezier(.23,1,.32,1);--ease-drawer:cubic-bezier(.32,.72,0,1);
+/* A variable so screenshots can stand in for a notch. */
+--safe-top:env(safe-area-inset-top);--safe-bottom:env(safe-area-inset-bottom);
+--safe-left:env(safe-area-inset-left);--safe-right:env(safe-area-inset-right)
+}

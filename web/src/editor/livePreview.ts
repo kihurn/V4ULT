@@ -3,6 +3,7 @@ import type { SyntaxNode } from '@lezer/common'
 import { type EditorState, type Extension, type Range, StateEffect, StateField } from '@codemirror/state'
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from '@codemirror/view'
 import { CHECKBOX } from './checkbox'
+import { keyboard } from './keyboard'
 
 const hide = Decoration.replace({})
 const dim = Decoration.mark({ class: 'cm-mark-dim' })
@@ -97,6 +98,21 @@ function build(state: EditorState, expanded: boolean) {
     deco: Decoration.set([Decoration.replace({ widget: new PropsWidget(body), block: true }).range(0, end)]),
   }
 }
+
+// ---- title ----
+
+/** Like Apple Notes, the first line after the properties reads as the title. A line class only: no text changes. */
+const titleLine = Decoration.line({ class: 'cm-title' })
+function titleDeco(state: EditorState): DecorationSet {
+  const end = frontmatterEnd(state)
+  const n = end === null ? 1 : state.doc.lineAt(end).number + 1
+  return n > state.doc.lines ? Decoration.none : Decoration.set([titleLine.range(state.doc.line(n).from)])
+}
+const title = StateField.define<DecorationSet>({
+  create: titleDeco,
+  update: (deco, tr) => (tr.docChanged ? titleDeco(tr.state) : deco),
+  provide: (f) => EditorView.decorations.from(f),
+})
 
 // ---- checkboxes ----
 
@@ -237,36 +253,40 @@ const marks = ViewPlugin.fromClass(
 const theme = EditorView.baseTheme({
   '&': { color: 'var(--text)', backgroundColor: 'transparent', fontFamily: 'var(--font)', fontSize: '17px' },
   '&.cm-focused': { outline: 'none' },
-  '.cm-scroller': { fontFamily: 'var(--font)', lineHeight: '1.6' },
-  '.cm-content': { caretColor: 'var(--text)', padding: '12px 0' },
-  '.cm-cursor': { borderLeftColor: 'var(--text)' },
+  '.cm-scroller': { fontFamily: 'var(--font)', lineHeight: '1.6', overflowX: 'hidden' },
+  '.cm-content': { caretColor: 'var(--text)', padding: '8px 0 32px' },
+  '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': { background: 'rgba(242,241,238,.22)' },
+  '.cm-cursor': { borderLeftColor: 'var(--text)', borderLeftWidth: '2px' },
   '.cm-mark-dim': { color: 'var(--text-dim)' },
-  '.cm-h': { fontWeight: '650', lineHeight: '1.3' },
-  '.cm-h1': { fontSize: '1.7em' },
-  '.cm-h2': { fontSize: '1.4em' },
+  '.cm-title': { fontSize: '1.65em', fontWeight: '700', lineHeight: '1.25', letterSpacing: '-.02em', paddingBottom: '.15em' },
+  '.cm-title.cm-h': { fontSize: '1.65em' },
+  '.cm-h': { fontWeight: '650', lineHeight: '1.3', letterSpacing: '-.015em' },
+  '.cm-h1': { fontSize: '1.6em' },
+  '.cm-h2': { fontSize: '1.35em' },
   '.cm-h3': { fontSize: '1.2em' },
-  '.cm-strong': { fontWeight: '700' },
+  '.cm-strong': { fontWeight: '650' },
   '.cm-em': { fontStyle: 'italic' },
   '.cm-code': { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: '.92em', background: 'rgba(242,241,238,.08)', borderRadius: '4px' },
   '.cm-link, .cm-wikilink': { color: 'var(--text)', textDecoration: 'underline', textDecorationColor: 'var(--text-dim)', textUnderlineOffset: '3px' },
   '.cm-wikilink': { cursor: 'pointer' },
   '.cm-check': {
     display: 'inline-block', width: '1.05em', height: '1.05em', verticalAlign: '-.15em', marginRight: '.1em',
-    border: '1.5px solid var(--text-dim)', borderRadius: '5px', cursor: 'pointer', boxSizing: 'border-box',
+    border: '1.5px solid var(--text-faint)', borderRadius: '50%', cursor: 'pointer', boxSizing: 'border-box',
   },
   '.cm-check-on': { background: 'var(--text)', borderColor: 'var(--text)' },
+  '.cm-line:has(.cm-check-on)': { color: 'var(--text-dim)' },
   '.cm-check svg': {
-    display: 'block', width: '100%', height: '100%', fill: 'none', stroke: 'var(--ink)', strokeWidth: '2.5',
+    display: 'block', width: '100%', height: '100%', padding: '2px', boxSizing: 'border-box', fill: 'none', stroke: 'var(--ink)', strokeWidth: '3',
     strokeLinecap: 'round', strokeLinejoin: 'round',
   },
   '.cm-props': {
-    margin: '4px 0 8px', padding: '8px 12px', border: '1px solid rgba(242,241,238,.14)', borderRadius: '12px',
+    margin: '4px 0 10px', padding: '8px 12px', background: 'var(--card)', boxShadow: 'inset 0 0 0 1px var(--edge)', borderRadius: '12px',
     fontSize: '.85em', color: 'var(--text-unit)', cursor: 'pointer',
   },
-  '.cm-props-head': { color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '.08em', fontSize: '.8em' },
+  '.cm-props-head': { color: 'var(--text-dim)', fontWeight: '600', fontSize: '.9em' },
   '.cm-props-key': { color: 'var(--text-dim)', marginRight: '.6em' },
-  '.cm-quote': { borderLeft: '3px solid var(--text-dim)', paddingLeft: '12px', color: 'var(--text-unit)' },
-  '.cm-codeblock': { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: '.9em', background: 'rgba(242,241,238,.06)' },
+  '.cm-quote': { color: 'var(--text-dim)', fontStyle: 'italic' },
+  '.cm-codeblock': { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: '.88em', background: 'var(--card)', padding: '0 10px' },
   '.cm-fm-line': { color: 'var(--text-dim)', fontSize: '.85em' },
 })
 
@@ -274,8 +294,11 @@ const theme = EditorView.baseTheme({
 export function livePreview(onOpenLink: (target: string) => void): Extension {
   return [
     frontmatter,
+    title,
     marks,
     theme,
+    // The cursor stays clear of the sticky note bar and of the keyboard with its formatting bar.
+    EditorView.scrollMargins.of(() => ({ top: 72, bottom: keyboard.inset + 24 })),
     EditorView.domEventHandlers({
       mousedown(e, view) {
         const el = (e.target as HTMLElement).closest?.('.cm-wikilink') as HTMLElement | null

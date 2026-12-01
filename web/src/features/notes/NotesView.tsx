@@ -1,10 +1,12 @@
-import { useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { DotText } from '../../components/DotText'
 import type { LocalDoc, Store } from '../../sync/db'
 import { nameFromFirstLine } from '../../sync/names'
 import { Folders } from './Folders'
 import { NoteList } from './NoteList'
 import { NoteView } from './NoteView'
+import { folderLabel, folderOf } from './notes'
+import { settle, useSwipeBack } from './swipeBack'
 
 const query = typeof matchMedia === 'function' ? matchMedia('(min-width: 768px)') : null
 /** Three columns from 768px up. */
@@ -33,16 +35,63 @@ type Props = {
   onChanged: () => void
 }
 
+const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+
 export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLink, onChanged }: Props) {
   const wide = useWide()
   const shown = wide ? (folder ?? 'Notes') : folder
   const doc = open ? docs.find((d) => d.path === open) : undefined
-  const back = () => setOpen(null)
+  const [leaving, setLeaving] = useState(false)
+  const listCol = useRef<HTMLDivElement>(null)
+  const noteCol = useRef<HTMLDivElement>(null)
+  const scrim = useRef<HTMLDivElement>(null)
+  // Phone, note open: the note lies over the list, which stays where it was and comes back scrolled the same.
+  const stack = !wide && !!doc
+  const under = useRef({ scroll: 0, top: 0 })
+  const remember = () => {
+    if (!wide && listCol.current) under.current = { scroll: scrollY, top: listCol.current.getBoundingClientRect().top }
+  }
+
+  // Phone back slides the note away first; it closes (and a draft is named or dropped) once it is gone.
+  const back = () => {
+    if (wide || reduced() || !noteCol.current) return setOpen(null)
+    settle([noteCol.current, listCol.current, scrim.current]) // a push still running leaves from where it is
+    setLeaving(true)
+  }
+  useEffect(() => {
+    if (!leaving) return
+    const el = noteCol.current
+    const done = () => (setLeaving(false), setOpen(null))
+    const end = (e: AnimationEvent) => e.target === el && done()
+    const timer = setTimeout(done, 400) // in case no animation ends
+    el?.addEventListener('animationend', end)
+    return () => (clearTimeout(timer), el?.removeEventListener('animationend', end))
+  }, [leaving, setOpen])
+
+  const wasStack = useRef(stack)
+  useLayoutEffect(() => {
+    const was = wasStack.current
+    wasStack.current = stack
+    if (wide || was === stack) return
+    // Columns start clean: a gesture or an interrupted push leaves inline styles behind.
+    for (const el of [listCol.current, noteCol.current]) for (const k of ['transform', 'transition', 'opacity']) el?.style.removeProperty(k)
+    if (stack) {
+      scrollTo(0, 0)
+    } else {
+      // Back in the list, scrolled where it was.
+      scrollTo(0, under.current.scroll)
+      under.current = { scroll: 0, top: 0 }
+    }
+  }, [stack, wide])
+
+  const edge = useSwipeBack(stack && !leaving, { note: noteCol, list: listCol, scrim }, () => setOpen(null))
+
   const note = doc && (
     <NoteView
       key={doc.path}
       doc={doc}
       store={store}
+      backLabel={folderLabel(folderOf(doc.path))}
       onBack={back}
       onOpenLink={onOpenLink}
       onMoved={setOpen}
@@ -53,36 +102,53 @@ export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLin
     <NoteList
       docs={docs}
       folder={shown}
-      open={open}
-      onOpen={setOpen}
-      onNew={async () => setOpen(await createNote(store, shown))}
+      // On a phone the list is covered while a note is open: `open` would only keep a blank draft listed.
+      open={wide ? open : null}
+      store={store}
+      compose={!wide}
+      onOpen={(path) => (remember(), setLeaving(false), setOpen(path))}
+      onNew={async () => (remember(), setOpen(await createNote(store, shown)))}
+      onBack={wide ? undefined : () => setFolder(null)}
+      onChanged={onChanged}
     />
   )
   const folders = <Folders docs={docs} current={shown} onPick={(f) => (setFolder(f), setOpen(null))} />
 
+  // Phone screens push forward and pop back; the first render and wide layouts do not move. A note opening
+  // from the list pushes over it (`push`); its close has animated already, so nothing moves again.
+  const depth = note ? 2 : list ? 1 : 0
+  const step = (from: number) =>
+    from === 1 && depth === 2 ? 'push' : from === 2 && depth === 1 ? 'none' : depth > from ? 'forward' : 'back'
+  const [moved, setMoved] = useState({ depth, dir: 'none' })
+  if (moved.depth !== depth) setMoved({ depth, dir: step(moved.depth) })
+  const dir = moved.depth === depth ? moved.dir : step(moved.depth)
+
   // One tree for both layouts: crossing 768px must not remount the open note, as that closes it.
-  // Narrow, only one column shows at a time.
+  // Narrow, one column shows at a time, except the list lying under an open note.
   return (
-    <div className={`notes ${wide ? 'three' : ''}`}>
+    <div
+      className={`notes ${wide ? 'three' : ''} ${stack ? 'stack' : ''} ${leaving ? 'leaving' : ''}`}
+      data-dir={dir}
+      style={stack ? ({ '--under-top': `${under.current.top}px` } as CSSProperties) : undefined}
+    >
       <div className="col col-folders" hidden={!wide && (!!note || !!list)}>
         {!wide && (
-          <h1 className="screen-title">
-            <DotText text="Notes" />
-          </h1>
+          <header className="screen-head">
+            <h1 className="screen-title">
+              <DotText text="Notes" />
+            </h1>
+          </header>
         )}
         {folders}
       </div>
-      <div className="col col-list" hidden={!wide && (!!note || !list)}>
-        {!wide && (
-          <button type="button" className="ghost back" onClick={() => setFolder(null)}>
-            ‹ Folders
-          </button>
-        )}
+      <div ref={listCol} className="col col-list" hidden={!wide && !list} inert={stack} aria-hidden={stack || undefined}>
         {list}
       </div>
-      <div className={`col col-note ${wide ? 'glass' : ''}`} hidden={!wide && !note}>
-        {note ?? <p className="muted empty">Pick a note.</p>}
+      {stack && <div ref={scrim} className="push-scrim" aria-hidden="true" />}
+      <div ref={noteCol} className={`col col-note ${wide ? 'glass' : ''}`} hidden={!wide && !note}>
+        {note ?? <p className="empty">Pick a note, or start one with the pen.</p>}
       </div>
+      {stack && !leaving && <div ref={edge} className="edge-swipe" aria-hidden="true" />}
     </div>
   )
 }
