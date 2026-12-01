@@ -108,10 +108,10 @@ it('asks to run again when the note changed under the preview', async () => {
   expect(cm().state.doc.toString()).toBe('xa\nb\n')
 })
 
-it('says the desktop is off on a 503', async () => {
-  reply(503, { detail: 'unreachable' })
+it('says clean up failed on a server error', async () => {
+  reply(503, { detail: 'unavailable' })
   await cleanUp()
-  expect(host.querySelector('[role=alert]')!.textContent).toBe('Desktop is off, try later')
+  expect(host.querySelector('[role=alert]')!.textContent).toBe('Clean up failed (503).')
 })
 
 it('says a note with no changes is already tidy', async () => {
