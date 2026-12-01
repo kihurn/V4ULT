@@ -43,6 +43,11 @@ def _iso(value: object) -> str | None:
     return value if isinstance(value, str) and _ISO_DATE.match(value) else None
 
 
+def _stem(target: str) -> str:
+    """The casefolded filename a link target names."""
+    return target.rsplit("/", 1)[-1].casefold().removesuffix(".md")
+
+
 def _folder_sql(column: str, folder: str) -> tuple[str, list[str]]:
     # Not LIKE: it ignores ASCII case and treats "_" and "%" as wildcards.
     prefix = folder.rstrip("/") + "/"
@@ -81,7 +86,7 @@ class Store:
         # Vectors from another model or size are useless, and vec0 has a fixed size.
         # meta keeps the old model until the next upsert, so the indexer can see the change.
         if (self.stored_embed_model(), self._meta("dim")) != (self._embed_model, str(self._dim)):
-            for table in ("vec_chunks", "chunks_fts", "chunks", "notes"):
+            for table in ("vec_chunks", "chunks_fts", "chunks", "notes", "links"):
                 self._db.execute(f"DROP TABLE IF EXISTS {table}")
         self._db.executescript(f"""
             CREATE TABLE IF NOT EXISTS notes(
@@ -92,6 +97,9 @@ class Store:
             CREATE TABLE IF NOT EXISTS chunks(
                 id INTEGER PRIMARY KEY, path TEXT, heading TEXT, text TEXT, links TEXT);
             CREATE INDEX IF NOT EXISTS chunks_path ON chunks(path);
+            CREATE TABLE IF NOT EXISTS links(source TEXT, stem TEXT, target TEXT);
+            CREATE INDEX IF NOT EXISTS links_stem ON links(stem);
+            CREATE INDEX IF NOT EXISTS links_source ON links(source);
             CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
                 heading, text, content='chunks', content_rowid='id',
                 tokenize='unicode61 remove_diacritics 2');
@@ -101,6 +109,17 @@ class Store:
         # "dim" must describe the table just created, even if nothing is ever upserted.
         with self._db:
             self._db.execute("INSERT OR REPLACE INTO meta VALUES ('dim', ?)", (str(self._dim),))
+            # Rebuilt at every start from what the chunks hold: an index made before this
+            # table, or touched by such a hub since, needs no re-embedding.
+            self._db.execute("DELETE FROM links")
+            for path, links in self._db.execute("SELECT path, links FROM chunks").fetchall():
+                self._add_links(path, json.loads(links))
+
+    def _add_links(self, source: str, targets: list[str]) -> None:
+        self._db.executemany(
+            "INSERT INTO links VALUES (?,?,?)",
+            [(source, _stem(target), target) for target in targets],
+        )
 
     def _meta(self, key: str) -> str | None:
         with self._lock:
@@ -141,6 +160,7 @@ class Store:
                     "INSERT INTO vec_chunks(rowid, embedding) VALUES (?,?)",
                     (chunk_id, sqlite_vec.serialize_float32(vector)),
                 )
+                self._add_links(note.note_path, chunk.links)
             self._db.execute(
                 "INSERT OR REPLACE INTO meta VALUES ('embed_model', ?)", (self._embed_model,)
             )
@@ -159,6 +179,7 @@ class Store:
         ids = self._db.execute("SELECT id FROM chunks WHERE path = ?", (note_path,)).fetchall()
         self._db.executemany("DELETE FROM vec_chunks WHERE rowid = ?", ids)
         self._db.execute("DELETE FROM chunks WHERE path = ?", (note_path,))
+        self._db.execute("DELETE FROM links WHERE source = ?", (note_path,))
         self._db.execute("DELETE FROM notes WHERE path = ?", (note_path,))
 
     def _query(self, sql: str, params: list | tuple = ()) -> list[tuple]:
@@ -217,14 +238,24 @@ class Store:
 
     def resolve_link(self, target: str) -> str | None:
         """Match by filename; a note at exactly the linked path wins over its namesakes."""
-        stem = target.rsplit("/", 1)[-1].casefold().removesuffix(".md")
         rows = self._query(
             # shortcut: lower() folds ASCII only, so a non-ASCII folder must match case.
             "SELECT path FROM notes WHERE stem = ? "
             "ORDER BY lower(path) = lower(?) DESC, path LIMIT 1",
-            (stem, target.lower().removesuffix(".md") + ".md"),
+            (_stem(target), target.lower().removesuffix(".md") + ".md"),
         )
         return rows[0][0] if rows else None
+
+    def backlinks(self, note_path: str) -> list[str]:
+        """Other notes holding a link that ``resolve_link`` sends to ``note_path``, sorted."""
+        rows = self._query(
+            "SELECT DISTINCT source, target FROM links WHERE stem = ? AND source != ? "
+            "ORDER BY source",
+            (PurePosixPath(note_path).stem.casefold(), note_path),
+        )
+        # Many links share a spelling: resolve each once.
+        resolved = {target: self.resolve_link(target) for target in {t for _, t in rows}}
+        return list(dict.fromkeys(s for s, target in rows if resolved[target] == note_path))
 
     def resolve_entity(self, folder: str, name: str) -> str | None:
         """A note directly in ``folder`` named ``name``, else one listing it as an alias."""

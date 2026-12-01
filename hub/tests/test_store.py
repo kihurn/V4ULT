@@ -264,3 +264,49 @@ def test_resolve_link_path_case_insensitive(store):
     for target in ("people/dad", "PEOPLE/DAD.MD", "People/dad.md"):
         assert store.resolve_link(target) == "People/Dad.md"
     assert store.resolve_link("dad") == "A/Dad.md"
+
+
+# -- backlinks
+
+
+def test_backlinks_follow_resolve_link(store):
+    add(store, "People/Mum.md", "Mum, and [[Mum]] herself")
+    add(store, "z.md", "see [[mum|my mum]]")
+    add(store, "a.md", "# One\n[[People/Mum]]\n## Two\n[[Mum]]\n")
+    add(store, "other.md", "[[Dad]]")
+    assert store.backlinks("People/Mum.md") == ["a.md", "z.md"]  # once each, never itself
+    assert store.backlinks("People/Dad.md") == []
+
+
+def test_backlinks_go_to_the_note_the_link_resolves_to(store):
+    add(store, "A/Dad.md", "x")
+    add(store, "B/Dad.md", "x")
+    add(store, "bare.md", "[[Dad]]")
+    add(store, "pathed.md", "[[B/Dad]]")
+    assert store.backlinks("A/Dad.md") == ["bare.md"]
+    assert store.backlinks("B/Dad.md") == ["pathed.md"]
+
+
+def test_backlinks_follow_edits_and_deletes(store):
+    add(store, "Mum.md", "x")
+    add(store, "a.md", "[[Mum]]")
+    add(store, "a.md", "no link now")
+    assert store.backlinks("Mum.md") == []
+    add(store, "a.md", "[[Mum]]")
+    store.delete_note("a.md")
+    assert store.backlinks("Mum.md") == []
+
+
+@pytest.mark.parametrize("stale", ["DROP TABLE links", "DELETE FROM links"])
+def test_backlinks_rebuilt_from_an_older_index(tmp_path, stale):
+    path = tmp_path / "index.sqlite"
+    old = Store(path, EMB.dim, EMB.name)
+    add(old, "Mum.md", "x")
+    add(old, "a.md", "[[Mum]]")
+    with old._db:  # as the previous hub leaves it: chunks hold links, no usable table
+        old._db.execute(stale)
+        if "DELETE" in stale:  # rows older code never cleared
+            old._db.execute("INSERT INTO links VALUES ('gone.md', 'mum', 'Mum')")
+    old._db.close()
+    new = Store(path, EMB.dim, EMB.name)
+    assert new.backlinks("Mum.md") == ["a.md"] and new.count_notes() == 2
