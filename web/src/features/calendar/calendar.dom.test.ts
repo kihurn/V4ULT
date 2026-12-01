@@ -1,0 +1,213 @@
+// @vitest-environment jsdom
+import { act, createElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { CalendarEvent } from '../../lib/api'
+import type { Store } from '../../sync/db'
+import { Reminders } from '../reminders/RemindersView'
+import { Today } from '../today/Today'
+import { useCalendar } from './useCalendar'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const event = (uid: string, start: string, more: Partial<CalendarEvent> = {}): CalendarEvent => ({
+  key: `${uid}/${start}`,
+  uid,
+  title: uid,
+  start,
+  end: null,
+  all_day: start.length === 10,
+  location: null,
+  calendar: 'Uni',
+  category: 'event',
+  notify: false,
+  nag: false,
+  completed: false,
+  ...more,
+})
+const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
+
+// A hub in miniature: it keeps what it is told.
+let events: CalendarEvent[]
+let hubError: string | null
+let calls: { url: string; method: string; body: unknown }[]
+let route: ((method: string) => Response | undefined) | undefined
+let host: HTMLElement
+let root: Root
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(2026, 11, 1, 12, 0))
+  // jsdom has no modal dialogs.
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true
+  }
+  localStorage.clear()
+  events = [
+    event('Lecture', '2026-12-01T14:00:00', { location: 'Hall 2' }),
+    event('Essay', '2026-12-01T23:59:00', { category: 'deadline', notify: true, nag: true }),
+    event('Fee', '2026-11-29', { category: 'urgent' }),
+    event('Trip', '2026-12-05'),
+    event('Seminar', '2026-12-08T10:00:00', { uid: 'Lecture', title: 'Seminar' }),
+  ]
+  hubError = null
+  calls = []
+  route = undefined
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    const method = init.method!
+    const body = init.body && JSON.parse(init.body as string)
+    calls.push({ url, method, body })
+    const forced = route?.(method)
+    if (forced) return forced
+    if (method === 'GET') return reply({ synced_at: '2026-12-01T11:45:00+08:00', error: hubError, events })
+    const key = decodeURIComponent(url.slice('/app/v1/calendar/'.length))
+    const target = events.find((e) => e.key === key)!
+    const { completed, ...shared } = body as Partial<CalendarEvent>
+    events = events.map((e) =>
+      e.uid !== target.uid ? e : { ...e, ...shared, ...(e.key === key && completed !== undefined && { completed }) },
+    )
+    return reply(events.find((e) => e.key === key))
+  })
+  host = document.body.appendChild(document.createElement('div'))
+  root = createRoot(host)
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+const sync = { state: 'synced', pending: 0, conflicts: [], tooLarge: [], denied: false, lastSynced: null } as never
+const none = () => {}
+function Screen({ view }: { view: 'today' | 'reminders' }) {
+  const calendar = useCalendar()
+  return view === 'today'
+    ? createElement(Today, { docs: [], sync, calendar, onTick: none, onOpen: none })
+    : createElement(Reminders, {
+        docs: [],
+        store: {} as Store,
+        calendar,
+        onTick: none,
+        onOpen: none,
+        onChanged: none,
+      })
+}
+
+const mount = (view: 'today' | 'reminders') => act(async () => root.render(createElement(Screen, { view })))
+const section = (name: string) => host.querySelector(`section[aria-label="${name}"]`)
+const titles = (el: Element | null) => [...(el?.querySelectorAll('.row-title') ?? [])].map((t) => t.textContent)
+const button = (name: string, within: ParentNode = host) =>
+  [...within.querySelectorAll('button')].find((b) =>
+    (b.getAttribute('aria-label') ?? b.textContent ?? '').startsWith(name),
+  )!
+const click = (name: string, within?: ParentNode) => act(async () => button(name, within).click())
+const patches = () => calls.filter((c) => c.method === 'PATCH')
+const dialog = () => host.querySelector('dialog')!
+const fold = () => host.querySelector('details')
+
+it("shows today's events on Today, with time, category and the event sheet", async () => {
+  await mount('today')
+  const list = section('Calendar')!
+  expect(titles(list)).toEqual(['Lecture', 'Essay'])
+  expect(list.textContent).toContain('14:00')
+  expect([...list.querySelectorAll('.chip')].map((c) => c.textContent)).toEqual(['event', 'deadline'])
+  expect(section('Due')!.textContent).toContain('No reminders due today.')
+  await click('Lecture', list)
+  expect(dialog().textContent).toContain('Hall 2')
+  expect(dialog().textContent).toContain('Uni')
+  expect(button('Mark complete', dialog())).toBeUndefined()
+})
+
+it('marks a deadline complete from Reminders, and undoes it', async () => {
+  await mount('reminders')
+  const group = () => section('Deadlines')
+  expect(titles(group())).toEqual(['Fee', 'Essay'])
+  expect(host.textContent).not.toContain('Nothing to do')
+  await click('Tick Fee')
+  expect(patches()[0]).toEqual({
+    url: '/app/v1/calendar/Fee%2F2026-11-29',
+    method: 'PATCH',
+    body: { completed: true },
+  })
+  expect(titles(group())).toEqual(['Essay'])
+  expect(titles(fold())).toEqual(['Fee'])
+  await click('Untick Fee')
+  expect(patches()[1].body).toEqual({ completed: false })
+  expect(titles(group())).toEqual(['Fee', 'Essay'])
+  expect(fold()).toBeNull()
+})
+
+it('sends a category override and the notification switch from the sheet', async () => {
+  await mount('today')
+  await click('Lecture', section('Calendar')!)
+  await click('deadline', dialog())
+  expect(patches()[0].body).toEqual({ category: 'deadline' })
+  expect(button('deadline', dialog()).getAttribute('aria-pressed')).toBe('true')
+  expect(button('Mark complete', dialog())).toBeDefined()
+  // Every occurrence of the uid changed, this day's and the next week's.
+  const saved = JSON.parse(localStorage.getItem('v4ult.calendar')!).events as CalendarEvent[]
+  expect(saved.filter((e) => e.uid === 'Lecture').map((e) => e.category)).toEqual(['deadline', 'deadline'])
+  await click('Notifications', dialog())
+  expect(patches()[1].body).toEqual({ notify: true })
+  expect(dialog().querySelector('[role=switch]')!.getAttribute('aria-checked')).toBe('true')
+})
+
+it('puts a change back when the hub refuses it, and says so', async () => {
+  await mount('reminders')
+  route = (method) => (method === 'PATCH' ? reply({ detail: 'no' }, 500) : undefined)
+  await click('Tick Fee')
+  expect(titles(section('Deadlines'))).toEqual(['Fee', 'Essay'])
+  expect(host.querySelector('[role=alert]')!.textContent).toBe('Not saved. Try again.')
+})
+
+it('shows the last loaded list read only when offline', async () => {
+  await mount('reminders')
+  act(() => root.unmount())
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+  vi.stubGlobal('fetch', async () => {
+    throw new TypeError('offline')
+  })
+  root = createRoot(host)
+  await mount('reminders')
+  expect(titles(section('Deadlines'))).toEqual(['Fee', 'Essay'])
+  expect(host.textContent).toContain('Offline. Last loaded calendar, read only.')
+  expect(button('Tick Fee').disabled).toBe(true)
+  await act(async () => host.querySelector<HTMLButtonElement>('.reminder-open')!.click())
+  const controls = [...dialog().querySelectorAll<HTMLButtonElement>('.event-sheet button')]
+  expect(controls.length).toBe(6)
+  expect(controls.every((b) => b.disabled)).toBe(true)
+})
+
+it('goes read only when a change cannot reach the hub', async () => {
+  await mount('reminders')
+  vi.stubGlobal('fetch', async () => {
+    throw new TypeError('gone')
+  })
+  await click('Tick Fee')
+  expect(titles(section('Deadlines'))).toEqual(['Fee', 'Essay'])
+  expect(button('Tick Fee').disabled).toBe(true)
+  expect(host.textContent).toContain('Offline.')
+})
+
+it.each([
+  ['not configured', 'Calendar not connected'],
+  ['bad password', 'Calendar sync failed: bad password'],
+])('says plainly when the hub reports "%s"', async (error, said) => {
+  hubError = error
+  events = []
+  await mount('today')
+  expect(section('Calendar')!.textContent).toContain(said)
+  expect(section('Calendar')!.textContent).not.toContain('Nothing in the calendar')
+})
+
+it.each([
+  [401, 'The hub refused this device.'],
+  [404, 'Calendar not connected'],
+  [500, 'Calendar could not be loaded.'],
+])('explains an HTTP %i from the hub', async (status, said) => {
+  route = () => reply({}, status)
+  await mount('today')
+  expect(section('Calendar')!.textContent).toContain(said)
+})

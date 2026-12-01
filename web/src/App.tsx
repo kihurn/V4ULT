@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Assistant } from "./features/assistant/Assistant";
+import { useCalendar } from "./features/calendar/useCalendar";
 import { Cleanup } from "./features/cleanup/Cleanup";
 import { Notes, createNote, useWide } from "./features/notes/NotesView";
 import { finalizeNote, folderOf, isAssistant, useDocs } from "./features/notes/notes";
@@ -20,6 +21,7 @@ import "./styles/screens.css";
 export default function App() {
   const sync = useSync();
   const docs = useDocs();
+  const calendar = useCalendar();
   const wide = useWide();
   const [store, setStore] = useState<Store | null>(null);
   const [tab, setTab] = useState<Tab>("today");
@@ -107,7 +109,7 @@ export default function App() {
           {query.trim() ? (
             <SearchResults query={query} docs={docs} onOpen={openNote} />
           ) : tab === "today" ? (
-            <Today docs={docs} sync={sync} onTick={tick} onOpen={openNote} />
+            <Today docs={docs} sync={sync} calendar={calendar} onTick={tick} onOpen={openNote} />
           ) : tab === "notes" ? (
             <Notes
               docs={docs}
@@ -120,7 +122,14 @@ export default function App() {
               onChanged={sync.syncNow}
             />
           ) : tab === "reminders" ? (
-            <Reminders docs={docs} store={store} onTick={tick} onOpen={openNote} onChanged={sync.syncNow} />
+            <Reminders
+              docs={docs}
+              store={store}
+              calendar={calendar}
+              onTick={tick}
+              onOpen={openNote}
+              onChanged={sync.syncNow}
+            />
           ) : tab === "assistant" ? (
             <Assistant docs={docs} store={store} open={open} setOpen={setOpen} onOpenLink={openLink} />
           ) : (

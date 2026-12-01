@@ -1,0 +1,126 @@
+// The hub's read-only copy of the iCloud calendar: which events show where, and the copy kept for offline reading.
+import { ApiError, type CalendarChange, type CalendarData, type CalendarEvent } from '../../lib/api'
+import { localDay } from '../reminders/reminders'
+
+/** A date alone is a local day: `new Date('2026-12-01')` would be UTC midnight. */
+const parse = (iso: string) => new Date(iso.length === 10 ? `${iso}T00:00:00` : iso)
+
+export type Span = { first: string; last: string; start: Date; end: Date }
+
+/** The local days an event covers. `end` is exclusive, so an event ending at midnight stops the day before. */
+export function span(event: CalendarEvent): Span {
+  // All-day dates are taken as written, whatever time or offset comes with them.
+  const read = (iso: string) => parse(event.all_day ? iso.slice(0, 10) : iso)
+  const start = read(event.start)
+  const end = event.end ? read(event.end) : start
+  const first = localDay(start)
+  const last = localDay(new Date(Math.max(start.getTime(), end.getTime() - 1)))
+  return { first, last, start, end }
+}
+
+const byStart = (a: CalendarEvent, b: CalendarEvent) =>
+  span(a).start.getTime() - span(b).start.getTime() ||
+  Number(b.all_day) - Number(a.all_day) ||
+  a.title.localeCompare(b.title)
+
+export function eventsOn(events: CalendarEvent[], day: string): CalendarEvent[] {
+  return events.filter((e) => span(e).first <= day && day <= span(e).last).sort(byStart)
+}
+
+export const needsDone = (event: CalendarEvent) => event.category === 'deadline' || event.category === 'urgent'
+
+/** A timed deadline is overdue once its start has passed; an all-day one once its last day has. */
+export function isOverdue(event: CalendarEvent, now = new Date()): boolean {
+  if (event.completed || !needsDone(event)) return false
+  const { start, last } = span(event)
+  return event.all_day ? last < localDay(now) : start.getTime() < now.getTime()
+}
+
+/** Deadlines and urgent items, oldest first, so what is overdue leads. */
+export function deadlines(events: CalendarEvent[]): { open: CalendarEvent[]; done: CalendarEvent[] } {
+  const due = events.filter(needsDone).sort(byStart)
+  return { open: due.filter((e) => !e.completed), done: due.filter((e) => e.completed) }
+}
+
+export const clock = (d: Date) =>
+  `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+
+/** The time of an event as one of `day`'s rows. */
+export function timeOn(event: CalendarEvent, day: string): string {
+  const { first, last, start, end } = span(event)
+  if (event.all_day || (first < day && day < last)) return 'All day'
+  if (first < day) return `Until ${clock(end)}`
+  return clock(start)
+}
+
+const dayName = (day: string) =>
+  new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })
+
+/** The full date and time, for the event sheet. */
+export function fullWhen(event: CalendarEvent): string {
+  const { first, last, start, end } = span(event)
+  if (event.all_day) return `${dayName(first)}${first === last ? '' : ` to ${dayName(last)}`} · All day`
+  if (first !== last) return `${dayName(first)} ${clock(start)} to ${dayName(localDay(end))} ${clock(end)}`
+  return `${dayName(first)} · ${clock(start)}${end > start ? `–${clock(end)}` : ''}`
+}
+
+/** What a change looks like before the hub answers: `completed` is one occurrence's, the rest the whole uid's. */
+export function applyChange(events: CalendarEvent[], target: CalendarEvent, change: CalendarChange): CalendarEvent[] {
+  const { completed, ...shared } = change
+  return events.map((e) => {
+    if (e.uid !== target.uid) return e
+    const own = e.key === target.key && completed !== undefined ? { completed } : {}
+    return { ...e, ...shared, ...own }
+  })
+}
+
+/** The hub's answer: its category and notification settings go to every occurrence of the uid. */
+export function mergeEvent(events: CalendarEvent[], updated: CalendarEvent): CalendarEvent[] {
+  const { category, notify, nag } = updated
+  return events.map((e) =>
+    e.key === updated.key ? updated : e.uid === updated.uid ? { ...e, category, notify, nag } : e,
+  )
+}
+
+/** The window the hub syncs: 30 days back to 90 days ahead. */
+export function windowOf(today: string): [string, string] {
+  const at = (days: number) => {
+    const d = new Date(`${today}T00:00:00`)
+    d.setDate(d.getDate() + days)
+    return d.toISOString()
+  }
+  return [at(-30), at(91)]
+}
+
+/** The same rule as sync: no network, a captive portal's HTML, a timeout, or a proxy without a hub. */
+export function isOffline(error: unknown): boolean {
+  if (navigator.onLine === false) return true
+  if (error instanceof ApiError) return [502, 503, 504].includes(error.status)
+  return ['TypeError', 'SyntaxError', 'TimeoutError', 'AbortError'].includes((error as Error)?.name)
+}
+
+export function failure(error: unknown, otherwise: string): string {
+  if (!(error instanceof ApiError)) return otherwise
+  if (error.status === 401 || error.status === 403)
+    return 'The hub refused this device. Sign in to Tailscale and reload.'
+  return otherwise
+}
+
+const CACHE = 'v4ult.calendar'
+
+export function savedCalendar(): CalendarData | null {
+  try {
+    const saved = JSON.parse(localStorage.getItem(CACHE) ?? 'null') as CalendarData | null
+    return saved && Array.isArray(saved.events) ? saved : null
+  } catch {
+    return null
+  }
+}
+
+export function saveCalendar(data: CalendarData) {
+  try {
+    localStorage.setItem(CACHE, JSON.stringify(data))
+  } catch (error) {
+    console.error(error) // a full store only costs the offline copy
+  }
+}

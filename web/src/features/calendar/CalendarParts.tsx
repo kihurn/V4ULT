@@ -1,0 +1,104 @@
+import { Check } from 'lucide-react'
+import type { CalendarEvent } from '../../lib/api'
+import { whenLabel } from '../../lib/when'
+import { clock, isOverdue, span, timeOn } from './calendar'
+import type { Calendar } from './useCalendar'
+
+export const CategoryChip = ({ category }: { category: CalendarEvent['category'] }) => (
+  <span className={`chip cat-${category}`}>{category}</span>
+)
+
+/** What is wrong with the calendar, said plainly; nothing when all is well. */
+export function CalendarNotice({ calendar }: { calendar: Calendar }) {
+  const { offline, loaded, syncError, loadError, saveError } = calendar
+  const notConnected = syncError === 'not configured'
+  return (
+    <>
+      {offline && (
+        <p className="calendar-note" role="status">
+          {loaded ? 'Offline. Last loaded calendar, read only.' : 'Offline. No calendar loaded on this device yet.'}
+        </p>
+      )}
+      {!offline && loadError && (
+        <p className="error-line" role="alert">
+          {loadError}
+        </p>
+      )}
+      {!loadError && notConnected && <p className="calendar-note">Calendar not connected</p>}
+      {!loadError && syncError && !notConnected && (
+        <p className="error-line" role="alert">
+          Calendar sync failed: {syncError}
+        </p>
+      )}
+      {saveError && (
+        <p className="error-line" role="alert">
+          {saveError}
+        </p>
+      )}
+    </>
+  )
+}
+
+/** One of today's events. */
+export function EventRow({
+  event,
+  today,
+  onShow,
+}: {
+  event: CalendarEvent
+  today: string
+  onShow: (key: string) => void
+}) {
+  return (
+    <li>
+      <button type="button" className="row" onClick={() => onShow(event.key)}>
+        <span className="row-main">
+          <span className={`row-title ${event.completed ? 'struck' : ''}`}>{event.title}</span>
+          <span className="row-meta">
+            <span className={isOverdue(event) ? 'when-overdue' : ''}>{timeOn(event, today)}</span>
+            <CategoryChip category={event.category} />
+          </span>
+        </span>
+      </button>
+    </li>
+  )
+}
+
+/** A calendar deadline among the tasks: the tick marks it complete. */
+export function DeadlineRow({
+  event,
+  today,
+  calendar,
+  onShow,
+}: {
+  event: CalendarEvent
+  today: string
+  calendar: Calendar
+  onShow: (key: string) => void
+}) {
+  const { first, start } = span(event)
+  // The same wording as a task's date: whenLabel reads the time out of a `remind` value.
+  const when = whenLabel(first, event.all_day ? '' : `${first}T${clock(start)}`, today)
+  return (
+    <li className="reminder">
+      <button
+        type="button"
+        className={`tick ${event.completed ? 'on' : ''}`}
+        role="checkbox"
+        aria-checked={event.completed}
+        aria-label={`${event.completed ? 'Untick' : 'Tick'} ${event.title}`}
+        disabled={calendar.offline || calendar.pending.has(event.uid)}
+        onClick={() => void calendar.change(event, { completed: !event.completed })}
+      >
+        {event.completed && <Check size={14} strokeWidth={3} aria-hidden="true" />}
+      </button>
+      <button type="button" className="reminder-open" onClick={() => onShow(event.key)}>
+        <span className={`row-title ${event.completed ? 'struck' : ''}`}>{event.title}</span>
+        <span className="row-meta">
+          <span className={isOverdue(event) ? 'when-overdue' : ''}>{when.text}</span>
+          <CategoryChip category={event.category} />
+        </span>
+      </button>
+    </li>
+  )
+}

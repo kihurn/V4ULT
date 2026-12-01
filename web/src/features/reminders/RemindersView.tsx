@@ -1,6 +1,10 @@
 import { Check, ChevronRight, Plus } from 'lucide-react'
 import { useMemo, useState, type FormEvent } from 'react'
 import { DotText } from '../../components/DotText'
+import { deadlines, isOverdue } from '../calendar/calendar'
+import { CalendarNotice, DeadlineRow } from '../calendar/CalendarParts'
+import { useEventSheet } from '../calendar/EventSheet'
+import type { Calendar } from '../calendar/useCalendar'
 import { whenLabel } from '../../lib/when'
 import type { LocalDoc, Store } from '../../sync/db'
 import { nameFromFirstLine } from '../../sync/names'
@@ -54,12 +58,14 @@ const SECTIONS = [
 export function Reminders({
   docs,
   store,
+  calendar,
   onTick,
   onOpen,
   onChanged,
 }: {
   docs: LocalDoc[]
   store: Store
+  calendar: Calendar
   onTick: (item: Reminder) => void
   onOpen: (path: string) => void
   onChanged: () => void
@@ -71,6 +77,8 @@ export function Reminders({
   const [date, setDate] = useState('')
   const [time, setTime] = useState('')
   const [error, setError] = useState('')
+  const due = deadlines(calendar.events)
+  const { show, sheet } = useEventSheet(calendar)
 
   async function add(event: FormEvent) {
     event.preventDefault()
@@ -121,6 +129,20 @@ export function Reminders({
         </div>
       </form>
       {error && <p className="error-line">{error}</p>}
+      <CalendarNotice calendar={calendar} />
+      {due.open.length > 0 && (
+        <section className="group" aria-label="Deadlines">
+          <h2 className={`group-label ${due.open.some((e) => isOverdue(e)) ? 'danger' : ''}`}>
+            Deadlines
+            <span className="count">{due.open.length}</span>
+          </h2>
+          <ul className="rows glass card" data-live={live}>
+            {due.open.map((event) => (
+              <DeadlineRow key={event.key} event={event} today={today} calendar={calendar} onShow={show} />
+            ))}
+          </ul>
+        </section>
+      )}
       {SECTIONS.map(([key, label]) =>
         groups[key].length ? (
           <section key={key} className="group" aria-label={label}>
@@ -136,7 +158,7 @@ export function Reminders({
           </section>
         ) : null,
       )}
-      {!SECTIONS.some(([key]) => groups[key].length) && <p className="empty">Nothing to do. Add one above.</p>}
+      {!SECTIONS.some(([key]) => groups[key].length) && !due.open.length && <p className="empty">Nothing to do. Add one above.</p>}
       {groups.done.length > 0 && (
         <details className="group">
           <summary className="group-label">
@@ -153,6 +175,23 @@ export function Reminders({
           </ul>
         </details>
       )}
+      {due.done.length > 0 && (
+        <details className="group">
+          <summary className="group-label">
+            <span className="disclosure">
+              <ChevronRight size={14} aria-hidden="true" />
+              Completed deadlines
+            </span>
+            <span className="count">{due.done.length}</span>
+          </summary>
+          <ul className="rows glass card" data-live={live}>
+            {due.done.map((event) => (
+              <DeadlineRow key={event.key} event={event} today={today} calendar={calendar} onShow={show} />
+            ))}
+          </ul>
+        </details>
+      )}
+      {sheet}
     </div>
   )
 }
