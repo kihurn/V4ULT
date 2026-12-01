@@ -8,7 +8,7 @@ import type { Calendar } from '../calendar/useCalendar'
 import { whenLabel } from '../../lib/when'
 import type { LocalDoc, Store } from '../../sync/db'
 import { nameFromFirstLine } from '../../sync/names'
-import { groupReminders, reminderText, useToday, type Reminder } from './reminders'
+import { groupReminders, localDay, reminderText, useToday, type Reminder } from './reminders'
 import { useLive } from '../../lib/presence'
 
 export function ReminderRow({
@@ -83,6 +83,12 @@ export function Reminders({
   const [error, setError] = useState('')
   const due = deadlines(calendar.events)
   const upcoming = upcomingByDay(calendar.events, today)
+  const [allDays, setAllDays] = useState(false)
+  // Two weeks, today included, until asked for the rest.
+  const horizon = new Date(`${today}T12:00:00`)
+  horizon.setDate(horizon.getDate() + 13)
+  const lastShown = localDay(horizon)
+  const shown = allDays ? upcoming : upcoming.filter(([day]) => day <= lastShown)
   const { show, sheet } = useEventSheet(calendar)
 
   async function add(event: FormEvent) {
@@ -134,7 +140,7 @@ export function Reminders({
         </div>
       </form>
       {error && <p className="error-line">{error}</p>}
-      <CalendarNotice calendar={calendar} sheetOpen={sheet !== null} />
+      {calendar.loaded && <CalendarNotice calendar={calendar} sheetOpen={sheet !== null} />}
       {due.open.length > 0 && (
         <section className="group" aria-label="Deadlines">
           <h2 className={`group-label ${due.open.some((e) => isOverdue(e)) ? 'danger' : ''}`}>
@@ -164,13 +170,20 @@ export function Reminders({
         ) : null,
       )}
       {!SECTIONS.some(([key]) => groups[key].length) && !due.open.length && <p className="empty">Nothing to do. Add one above.</p>}
-      {upcoming.length > 0 && (
+      {(!calendar.loaded || upcoming.length > 0) && (
         <section className="group" aria-label="Calendar">
           <h2 className="group-label">
             Calendar
-            <span className="count">{upcoming.reduce((n, [, list]) => n + list.length, 0)}</span>
+            {upcoming.length > 0 && (
+              <span className="count">{upcoming.reduce((n, [, list]) => n + list.length, 0)}</span>
+            )}
           </h2>
-          {upcoming.map(([day, list]) => (
+          {!calendar.loaded && <CalendarNotice calendar={calendar} sheetOpen={sheet !== null} />}
+          {!calendar.loaded && !calendar.offline && !calendar.loadError && (
+            <p className="calendar-note">Loading calendar…</p>
+          )}
+          {upcoming.length > 0 && !shown.length && <p className="empty">Nothing in the next 14 days.</p>}
+          {shown.map(([day, list]) => (
             <div key={day} className="day">
               <h3 className={`day-label ${day === today ? 'today' : ''}`}>
                 {day === today ? `Today · ${dayName(day)}` : dayName(day)}
@@ -182,6 +195,11 @@ export function Reminders({
               </ul>
             </div>
           ))}
+          {shown.length < upcoming.length && (
+            <button type="button" className="ghost" onClick={() => setAllDays(true)}>
+              Show more
+            </button>
+          )}
         </section>
       )}
       {groups.done.length > 0 && (

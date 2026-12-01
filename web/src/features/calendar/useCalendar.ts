@@ -115,6 +115,7 @@ export function useCalendar() {
     events: data?.events ?? [],
     loaded: data !== null,
     syncError: data?.error ?? '',
+    syncedAt: data?.synced_at ?? null,
     offline,
     loadError,
     saveError,

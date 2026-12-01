@@ -25,9 +25,12 @@ export function rangeLabel(monday: string): string {
   }).formatRange(new Date(`${monday}T00:00:00Z`), new Date(`${sunday}T00:00:00Z`))
 }
 
-/** Whether the whole week lies in what the hub syncs: 30 days back to 90 ahead. */
-export const inSyncedRange = (monday: string, today: string) =>
-  monday >= addDays(today, -30) && addDays(monday, 6) <= addDays(today, 90)
+/** How much of the week lies in what the hub had synced on `synced`: 30 days back to 90 ahead. */
+export function coverage(monday: string, synced: string): 'all' | 'part' | 'none' {
+  const [from, to, sunday] = [addDays(synced, -30), addDays(synced, 90), addDays(monday, 6)]
+  if (monday >= from && sunday <= to) return 'all'
+  return sunday < from || monday > to ? 'none' : 'part'
+}
 
 /** +1 for a swipe to the next week, -1 for the previous, 0 for a tap or a scroll. */
 export const swipeStep = (dx: number, dy: number) =>
@@ -38,7 +41,10 @@ export type DayItem = { time: string } & (
   | { task: Reminder; event?: undefined }
 )
 
-/** A day's events and tasks (due or reminding that day) by time; all-day and untimed ones lead. */
+/** The one day a task shows on: where it reminds, else where it is due. A finished one only where it was due. */
+const taskDay = (r: Reminder) => (r.done ? r.due : /^\d{4}-\d\d-\d\d/.exec(r.remind)?.[0] || r.due)
+
+/** A day's events and tasks by time; all-day and untimed ones lead. */
 export function dayItems(events: CalendarEvent[], groups: Groups, day: string): DayItem[] {
   const fromEvents: DayItem[] = eventsOn(events, day).map((event) => {
     const { first, start } = span(event)
@@ -46,7 +52,7 @@ export function dayItems(events: CalendarEvent[], groups: Groups, day: string): 
   })
   const fromTasks: DayItem[] = Object.values(groups)
     .flat()
-    .filter((r) => r.due === day || r.remind.startsWith(day))
+    .filter((r) => taskDay(r) === day)
     .map((task) => ({ task, time: task.remind.startsWith(day) ? task.remind.slice(11, 16) : '' }))
   const title = (i: DayItem) => (i.event ?? i.task).title
   return [...fromEvents, ...fromTasks].sort((a, b) => a.time.localeCompare(b.time) || title(a).localeCompare(title(b)))

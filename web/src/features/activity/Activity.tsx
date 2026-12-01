@@ -9,10 +9,10 @@ import type { LocalDoc } from '../../sync/db'
 import type { SyncStatus } from '../../sync/useSync'
 import { blankDraft, displayTitle, isAssistant, preview } from '../notes/notes'
 import { ReminderRow } from '../reminders/RemindersView'
-import { groupReminders, stem, useToday, type Reminder } from '../reminders/reminders'
+import { groupReminders, localDay, stem, useToday, type Reminder } from '../reminders/reminders'
 import { plain } from '../search/searchLocal'
 import { useLive } from '../../lib/presence'
-import { addDays, dayItems, inSyncedRange, mondayOf, rangeLabel, swipeStep, weekDays, type DayItem } from './week'
+import { addDays, coverage, dayItems, mondayOf, rangeLabel, swipeStep, weekDays, type DayItem } from './week'
 
 type Props = {
   docs: LocalDoc[]
@@ -55,7 +55,11 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
   const [dir, setDir] = useState<'next' | 'prev'>()
   const monday = addDays(mondayOf(today), offset * 7)
   const current = offset === 0
-  const synced = inSyncedRange(monday, today)
+  // From when the shown list was synced, which an offline copy may be well behind.
+  const { syncedAt } = calendar
+  const covered = coverage(monday, typeof syncedAt === 'string' ? localDay(new Date(syncedAt)) : today)
+  const failed = calendar.syncError || calendar.loadError
+  const that = current ? 'this week' : 'that week'
   function go(to: number) {
     setDir(to > offset ? 'next' : 'prev')
     setOffset(to)
@@ -79,7 +83,7 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
     .map((day) => ({
       day,
       items: dayItems(calendar.events, groups, day).filter((i) =>
-        i.event ? !lateEvents.includes(i.event) : !lateTasks.includes(i.task),
+        i.event ? !lateEvents.some((late) => late.key === i.event.key) : !lateTasks.includes(i.task),
       ),
     }))
     .filter((d) => d.items.length > 0)
@@ -162,7 +166,7 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
           </button>
         </div>
         <CalendarNotice calendar={calendar} sheetOpen={sheet !== null} />
-        {calendar.loaded && !synced && (
+        {calendar.loaded && covered !== 'all' && (
           <p className="calendar-note">The calendar syncs 30 days back and 90 ahead. Events outside that are not shown.</p>
         )}
         {/* Keyed by week: each one slides in from the side it was asked for. */}
@@ -192,9 +196,17 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
               <Rows>{items.map((item) => row(item, day))}</Rows>
             </section>
           ))}
-          {/* "Nothing" would be wrong before the calendar is in, while it fails to sync, or outside what it syncs. */}
-          {!days.length && !lateCount && calendar.loaded && !calendar.syncError && synced && (
-            <p className="empty">Nothing {current ? 'this week' : 'that week'}.</p>
+          {/* "Nothing" would be wrong while the calendar fails, before it is in, or outside what it synced. */}
+          {!days.length && !lateCount && (
+            <>
+              {failed ? (
+                <p className="empty">No items to show for {that}. Events may be missing until the calendar syncs.</p>
+              ) : calendar.loaded && covered === 'all' ? (
+                <p className="empty">Nothing {that}.</p>
+              ) : calendar.loaded && covered === 'part' ? (
+                <p className="empty">Nothing in the synced part of {that}.</p>
+              ) : null}
+            </>
           )}
         </div>
       </div>

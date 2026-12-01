@@ -30,6 +30,7 @@ const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body)
 
 // A hub in miniature: it keeps what it is told.
 let events: CalendarEvent[]
+let syncedAt: string
 let hubError: string | null
 let calls: { url: string; method: string; body: unknown }[]
 let route: ((method: string) => Response | undefined) | undefined
@@ -53,6 +54,7 @@ beforeEach(() => {
     event('Seminar', '2026-12-08T10:00:00', { uid: 'Lecture', title: 'Seminar' }),
   ]
   hubError = null
+  syncedAt = '2026-12-01T11:45:00+08:00'
   calls = []
   route = undefined
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
@@ -61,7 +63,7 @@ beforeEach(() => {
     calls.push({ url, method, body })
     const forced = route?.(method)
     if (forced) return forced
-    if (method === 'GET') return reply({ synced_at: '2026-12-01T11:45:00+08:00', error: hubError, events })
+    if (method === 'GET') return reply({ synced_at: syncedAt, error: hubError, events })
     const key = decodeURIComponent(url.slice('/app/v1/calendar/'.length))
     const target = events.find((e) => e.key === key)!
     const { completed, ...shared } = body as Partial<CalendarEvent>
@@ -188,7 +190,20 @@ it('says when a week is outside what the calendar syncs', async () => {
   await mount('activity')
   for (let i = 0; i < 5; i++) await click('Previous week')
   expect(week().textContent).toContain('syncs 30 days back')
+  expect(week().textContent).toContain('Nothing in the synced part of that week.')
+  await click('Previous week')
   expect(week().textContent).not.toContain('Nothing')
+})
+
+it('judges the synced range by when the list was synced, not by today', async () => {
+  syncedAt = '2026-09-01T08:00:00+08:00' // an old copy: it reaches to 30 November
+  events = []
+  await mount('activity')
+  expect(week().textContent).toContain('syncs 30 days back')
+  expect(week().textContent).toContain('Nothing in the synced part of this week.')
+  for (let i = 0; i < 10; i++) await click('Previous week')
+  expect(week().textContent).not.toContain('syncs 30 days back')
+  expect(week().textContent).toContain('Nothing that week.')
 })
 
 it('lists every upcoming event in Reminders, by day, and opens its sheet', async () => {
@@ -199,11 +214,28 @@ it('lists every upcoming event in Reminders, by day, and opens its sheet', async
     dayName('2026-12-05'),
     dayName('2026-12-08'),
   ])
-  expect(titles(list)).toEqual(['Lecture', 'Essay', 'Trip', 'Seminar']) // Fee is past: it nags under Deadlines
+  expect(titles(list)).toEqual(['Lecture', 'Trip', 'Seminar']) // Essay is under Deadlines only
   await click('Trip', list)
   await click('deadline', dialog())
   expect(patches()[0].body).toEqual({ category: 'deadline' })
   expect(titles(section('Deadlines'))).toEqual(['Fee', 'Essay', 'Trip'])
+  expect(titles(section('Calendar'))).toEqual(['Lecture', 'Seminar'])
+})
+
+it('shows two weeks of the calendar in Reminders, then the rest on request', async () => {
+  events.push(event('Edge', '2026-12-14'), event('Far', '2026-12-15'))
+  await mount('reminders')
+  expect(titles(section('Calendar'))).toEqual(['Lecture', 'Trip', 'Seminar', 'Edge'])
+  await click('Show more', section('Calendar')!)
+  expect(titles(section('Calendar'))).toEqual(['Lecture', 'Trip', 'Seminar', 'Edge', 'Far'])
+  expect(button('Show more')).toBeUndefined()
+})
+
+it('says why there is no calendar in Reminders when none is loaded', async () => {
+  route = () => reply({}, 500)
+  await mount('reminders')
+  expect(section('Calendar')!.textContent).toContain('Calendar could not be loaded.')
+  expect(host.querySelectorAll('[role=alert]')).toHaveLength(1)
 })
 
 it('sends a category override and the notification switch from the sheet', async () => {
@@ -320,6 +352,7 @@ it.each([
   events = []
   await mount('activity')
   expect(week().textContent).toContain(said)
+  expect(week().textContent).toContain('Events may be missing')
   expect(week().textContent).not.toContain('Nothing')
 })
 

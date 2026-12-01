@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import type { CalendarEvent } from '../../lib/api'
 import { upcomingByDay } from '../calendar/calendar'
 import { groupReminders, localDay } from '../reminders/reminders'
-import { addDays, dayItems, inSyncedRange, mondayOf, rangeLabel, swipeStep, weekDays } from './week'
+import { addDays, coverage, dayItems, mondayOf, rangeLabel, swipeStep, weekDays } from './week'
 
 // The user's days. Set before any Date is made; the first test fails loudly if it did not take.
 process.env.TZ = 'Asia/Kuala_Lumpur'
@@ -65,17 +65,22 @@ it('merges tasks and events by time, untimed first', () => {
     task('Nudge', 'remind: 2026-12-02T08:00'), // no due date
     task('Both', 'due: 2026-12-04\nremind: 2026-12-02T18:00'),
     task('Done', 'status: done\ndue: 2026-12-02'),
+    task('Finished', 'status: done\ndue: 2026-12-04\nremind: 2026-12-02T07:00'),
   ]
   const events = [event('Lecture', '2026-12-02T10:00:00'), event('Fair', '2026-12-02')]
   expect(names(events, docs, '2026-12-02')).toEqual(['Anytime', 'Done', 'Fair', 'Nudge', 'Lecture', 'Noon', 'Both'])
-  expect(names(events, docs, '2026-12-04')).toEqual(['Both'])
+  // Once each: 'Both' reminds on the 2nd, so not again when due. A finished task stays on its due day.
+  expect(names(events, docs, '2026-12-04')).toEqual(['Finished'])
 })
 
-it('knows which weeks the calendar sync covers', () => {
-  expect(inSyncedRange('2026-11-02', '2026-12-01')).toBe(true)
-  expect(inSyncedRange('2026-10-26', '2026-12-01')).toBe(false) // begins more than 30 days back
-  expect(inSyncedRange('2027-02-22', '2026-12-01')).toBe(true)
-  expect(inSyncedRange('2027-03-01', '2026-12-01')).toBe(false) // ends more than 90 days ahead
+it('knows how much of a week the calendar sync covers', () => {
+  const of = (monday: string) => coverage(monday, '2026-12-01') // 1 Nov to 1 Mar
+  expect(of('2026-11-02')).toBe('all')
+  expect(of('2026-10-26')).toBe('part') // ends on the first synced day
+  expect(of('2026-10-19')).toBe('none')
+  expect(of('2027-02-22')).toBe('all')
+  expect(of('2027-03-01')).toBe('part') // begins on the last synced day
+  expect(of('2027-03-08')).toBe('none')
 })
 
 it('reads only a clearly sideways swipe as a week step', () => {
@@ -91,10 +96,12 @@ it('groups upcoming events by day, one row each', () => {
     event('Running', '2026-11-28', '2026-12-04'), // began earlier: shown under today, once
     event('Past', '2026-11-30T09:00:00'),
     event('Early', '2026-12-01T08:00:00'),
-    event('Done', '2026-12-09', null, { category: 'deadline', completed: true }),
+    event('Done', '2026-12-09', null, { completed: true }),
+    event('Essay', '2026-12-09', null, { category: 'deadline' }),
+    event('Fee', '2026-12-09', null, { category: 'urgent' }),
   ]
   expect(upcomingByDay(events, '2026-12-01').map(([day, list]) => [day, list.map((e) => e.title)])).toEqual([
     ['2026-12-01', ['Running', 'Early']],
-    ['2026-12-09', ['Done', 'Later']],
+    ['2026-12-09', ['Later']],
   ])
 })
