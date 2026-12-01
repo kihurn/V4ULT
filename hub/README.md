@@ -181,6 +181,23 @@ outside the repository, in `~/.local/share/v4ult-hub/eval/questions.jsonl` on th
 V4ULT_HUB_TOKEN="$(sed -n 's/^V4ULT_HUB_TOKEN=//p' /etc/v4ult-hub.env)"   .venv/bin/python scripts/eval_recall.py --questions ~/.local/share/v4ult-hub/eval/questions.jsonl
 ```
 
+## Vault chat test
+
+`scripts/vault_chat.py` is a desktop chat in which a local Ollama model answers from the vault.
+It only reads: search, get note and related notes. On the desktop, in `hub/`, with Ollama
+running and `V4ULT_HUB_TOKEN` set as under [The token](#the-token):
+
+```sh
+uv run python scripts/vault_chat.py --show-tools
+```
+
+An empty line ends the chat. `--model NAME` picks another tool-capable model and `--ask
+"question"` answers once. `--eval questions.jsonl` takes the question file of the retrieval check
+and reports, per question, which expected notes the tool calls fetched, which were opened and
+which the answer cites (it names the path or the file name). It does not judge the answer:
+`--out FILE` writes the answers for that. They quote the vault, so keep the file outside the
+repository.
+
 ## Contract test and benchmark
 
 Both write to or load the hub they point at, so run them against a bench instance, not the live
