@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pydantic import field_validator
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -21,6 +21,10 @@ class HubSettings(BaseSettings):
     dashboard_host: str = "127.0.0.1"
     dashboard_owner: str | None = None  # a Tailscale login; unset, there is no dashboard
     dashboard_static: Path | None = None
+    # Web Push (scripts/gen_vapid_keys.py). Without both keys there are no notifications.
+    vapid_public_key: str | None = None
+    vapid_private_key: SecretStr | None = None
+    vapid_subject: str = "mailto:hub@example.com"  # push services require a contact
 
     @field_validator("dashboard_static", mode="before")
     @classmethod
