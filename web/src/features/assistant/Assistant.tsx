@@ -1,5 +1,6 @@
 import { ChevronRight, FileText } from 'lucide-react'
 import { DotText } from '../../components/DotText'
+import { About } from './About'
 import type { LocalDoc, Store } from '../../sync/db'
 import { NoteView } from '../notes/NoteView'
 import { isAssistant } from '../notes/notes'
@@ -57,6 +58,7 @@ export function Assistant({
         ))}
         {!list.length && <li className="empty">Nothing here yet.</li>}
       </ul>
+      <About />
     </div>
   )
 }
