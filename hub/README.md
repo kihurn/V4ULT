@@ -327,6 +327,19 @@ Then subscribe from the installed app on the phone and send a test notification.
 working pair the push routes answer 503 and the rest of the hub runs as before; the reason is
 in `journalctl -u v4ult-hub`. A new pair ends every subscription, so subscribe again.
 
+## Cleanup
+
+Every night at 03:00 local time, and when the dashboard asks, the hub checks the vault for tasks
+whose `status` disagrees with their first checkbox, `[[links]]` that lead nowhere, notes that
+mention another note's title without linking it, empty notes and conflict copies. Nothing in the
+vault changes until an item is ticked. Applying one reads the note again and answers `stale` if
+the item no longer holds or someone edited the note in the last 5 seconds. A deleted empty note
+goes to `.trash/`. A run missed while the hub was off is not made up.
+
+The report and the dismissed ids are in `cleanup/` in the data directory; delete
+`dismissed.json` there to see dismissed items again. The routes are under `/app/v1/cleanup` on
+the dashboard listener only.
+
 ## Known contract gap
 
 The contract defines no request or response model for `POST /v1/lexicon`. The hub accepts and
