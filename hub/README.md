@@ -144,6 +144,40 @@ sudo systemctl start v4ult-hub
 Do not delete the rest of that directory. Session transcripts (`transcripts/`) and writes still
 waiting to be applied (`deferred.jsonl`, `lexicon_pending.jsonl`) cannot be rebuilt.
 
+## Links
+
+- Search with `expand_links` also brings in the notes the hits link to, then the notes that
+  link to the hits, marked `via_link`, up to `2 * k` hits.
+- `related_notes` (MCP) and `GET /vault/v1/related?path=...` list one note's links, backlinks
+  and links that name no note.
+- When the memory writer adds or replaces a fact under `Assistant/`, it links the names (file
+  name or alias, three characters or more) of notes in `Assistant/Memory/`. A name that two of
+  them share, or that a bare link would send to another note, stays plain. Links do not count
+  when facts are compared. Notes outside `Assistant/` are never edited.
+
+To link facts written earlier, on the laptop. The first command is a dry run that prints the
+diff and writes nothing:
+
+```sh
+cd ~/v4ult/hub
+.venv/bin/python scripts/backfill_links.py --vault ~/vault
+```
+
+Read the diff, then add `--apply`. A note changed in the last 5 seconds is skipped and listed;
+run it again for those. The script sees only file times, not when Syncthing delivered a file,
+so run it while nobody is editing the memory notes.
+
+## Retrieval check
+
+`scripts/eval_recall.py` asks a running hub a set of questions and reports recall@k with and
+without `expand_links`. It only reads. Questions about the real vault are private and live
+outside the repository, in `~/.local/share/v4ult-hub/eval/questions.jsonl` on the laptop;
+`scripts/eval_example/` is a synthetic vault and question file.
+
+```sh
+V4ULT_HUB_TOKEN="$(sed -n 's/^V4ULT_HUB_TOKEN=//p' /etc/v4ult-hub.env)"   .venv/bin/python scripts/eval_recall.py --questions ~/.local/share/v4ult-hub/eval/questions.jsonl
+```
+
 ## Contract test and benchmark
 
 Both write to or load the hub they point at, so run them against a bench instance, not the live
