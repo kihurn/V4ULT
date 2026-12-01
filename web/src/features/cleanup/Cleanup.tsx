@@ -1,6 +1,205 @@
+import { Check, Info, RefreshCw, X } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { DotText } from '../../components/DotText'
+import * as api from '../../lib/api'
+import { useLive } from '../../lib/presence'
+import type { LocalDoc } from '../../sync/db'
+import { stem } from '../reminders/reminders'
+import {
+  applyResults,
+  checkedLine,
+  groupItems,
+  isOffline,
+  mergeReport,
+  originalOf,
+  savedReport,
+  saveReport,
+  type Item,
+  type Report,
+} from './report'
 
-export function Cleanup() {
+const POLL_MS = 2500
+const RETRY_MS = 15_000
+
+const failure = (error: unknown) =>
+  error instanceof api.ApiError && (error.status === 401 || error.status === 403)
+    ? 'The hub refused this device. Sign in to Tailscale and reload.'
+    : 'The hub could not do that. Try again.'
+
+export function Cleanup({
+  docs,
+  onOpen,
+  onChanged,
+}: {
+  docs: LocalDoc[]
+  onOpen: (path: string) => void
+  /** A fix may have changed the vault: pull it now, before the note is edited here. */
+  onChanged: () => void
+}) {
+  const live = useLive()
+  const [report, setReport] = useState<Report | null>(savedReport)
+  const [offline, setOffline] = useState(() => navigator.onLine === false)
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  // Bumped by every change made here, so a list asked for before it cannot bring removed items back.
+  const epoch = useRef(0)
+
+  useEffect(() => {
+    if (report) saveReport(report)
+  }, [report])
+
+  const fail = useCallback((e: unknown) => {
+    if (isOffline(e)) setOffline(true)
+    else setError(failure(e))
+  }, [])
+
+  const load = useCallback(async () => {
+    const asked = epoch.current
+    try {
+      const next = await api.getCleanup()
+      if (asked !== epoch.current) return
+      setOffline(false)
+      setReport((prev) => mergeReport(prev, next))
+    } catch (e) {
+      if (asked === epoch.current) fail(e)
+    }
+  }, [fail])
+
+  useEffect(() => {
+    const disconnected = () => setOffline(true)
+    const front = () => void (document.visibilityState === 'visible' && load())
+    void load()
+    window.addEventListener('online', load)
+    window.addEventListener('offline', disconnected)
+    document.addEventListener('visibilitychange', front)
+    return () => {
+      window.removeEventListener('online', load)
+      window.removeEventListener('offline', disconnected)
+      document.removeEventListener('visibilitychange', front)
+    }
+  }, [load])
+
+  const running = !!report?.running && !offline
+  useEffect(() => {
+    if (!running && !offline) return
+    // Offline too: one slow answer must not leave the tab locked while the network is up.
+    const timer = setInterval(() => void load(), running ? POLL_MS : RETRY_MS)
+    return () => clearInterval(timer)
+  }, [running, offline, load])
+
+  const items = report?.items ?? []
+  const locked = offline || busy || running
+  // Only what is still listed, fixable and without a problem stays ticked.
+  const chosen = items.filter((i) => i.fixable && !i.problem && selected.has(i.id)).map((i) => i.id)
+
+  /** One change to the hub at a time. After a failure the list is read again: the hub may have done some of it. */
+  async function act(work: () => Promise<void>) {
+    setBusy(true)
+    setError('')
+    epoch.current++
+    try {
+      await work()
+    } catch (e) {
+      fail(e)
+      if (!isOffline(e)) await load()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const run = () =>
+    act(async () => {
+      await api.runCleanup()
+      epoch.current++
+      setReport((prev) => ({ generated_at: null, items: [], ...prev, running: true }))
+      await load()
+    })
+
+  const apply = () =>
+    act(async () => {
+      let results: api.CleanupResult[]
+      try {
+        results = await api.applyCleanup(chosen)
+      } catch (e) {
+        onChanged() // some may have been applied before the answer was lost
+        throw e
+      }
+      epoch.current++
+      setReport((prev) => prev && applyResults(prev, results))
+      setSelected(new Set())
+      if (results.some((r) => r.status === 'applied')) onChanged()
+    })
+
+  const dismiss = (ids: string[]) =>
+    act(async () => {
+      await api.dismissCleanup(ids)
+      epoch.current++
+      setReport((prev) => prev && { ...prev, items: prev.items.filter((i) => !ids.includes(i.id)) })
+    })
+
+  const toggle = (id: string) =>
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (!next.delete(id)) next.add(id)
+      return next
+    })
+
+  const have = new Set(docs.map((d) => d.path))
+
+  function row(item: Item) {
+    const original = originalOf(item.path)
+    // Sync leaves Syncthing's conflict files out: their original is what can be opened here.
+    const target = [item.path, original].find((path) => have.has(path))
+    const other = target === item.path && have.has(original) ? original : ''
+    const on = chosen.includes(item.id)
+    const name = item.title || stem(item.path)
+    return (
+      <li key={item.id} className="reminder suggestion">
+        {item.fixable ? (
+          <button
+            type="button"
+            className={`tick ${on ? 'on' : ''}`}
+            role="checkbox"
+            aria-checked={on}
+            aria-label={`Select ${name}`}
+            disabled={locked || !!item.problem}
+            onClick={() => toggle(item.id)}
+          >
+            {on && <Check size={14} strokeWidth={3} aria-hidden="true" />}
+          </button>
+        ) : (
+          <span className="row-lead info-lead">
+            <Info size={19} strokeWidth={1.75} aria-hidden="true" />
+          </span>
+        )}
+        <div className="suggestion-main">
+          <button type="button" className="reminder-open" disabled={!target} onClick={() => target && onOpen(target)}>
+            <span className="row-title">{name}</span>
+            {item.detail && <span className="suggestion-detail">{item.detail}</span>}
+            {item.problem && <span className="suggestion-problem">{item.problem}</span>}
+            {!target && <span className="suggestion-detail">Not on this phone</span>}
+            {target && target !== item.path && <span className="suggestion-detail">Opens the original note</span>}
+          </button>
+          {other && (
+            <button type="button" className="ghost suggestion-other" onClick={() => onOpen(other)}>
+              Open original
+            </button>
+          )}
+        </div>
+        <button
+          type="button"
+          className="dismiss"
+          aria-label={`Dismiss ${name}`}
+          disabled={locked}
+          onClick={() => void dismiss([item.id])}
+        >
+          <X size={16} aria-hidden="true" />
+        </button>
+      </li>
+    )
+  }
+
   return (
     <div className="screen">
       <header className="screen-head">
@@ -8,8 +207,56 @@ export function Cleanup() {
           <DotText text="Cleanup" />
         </h1>
         <p className="screen-sub">Suggestions from the nightly vault check, to tick and apply.</p>
+        <div className="check-line">
+          <p className="screen-sub" role="status">
+            {running ? 'Checking the vault…' : report ? checkedLine(report.generated_at) : offline ? 'Offline' : 'Loading…'}
+          </p>
+          <button type="button" className="run" disabled={locked} onClick={() => void run()}>
+            <RefreshCw size={15} className={running ? 'spin' : ''} aria-hidden="true" />
+            {running ? 'Running' : 'Run now'}
+          </button>
+        </div>
       </header>
-      <p className="empty">Coming with the nightly check.</p>
+      {offline && (
+        <div className="glass card banner">
+          <p className="notice">
+            {report ? 'Offline. This is the last loaded list, read only.' : 'Offline. No list has been loaded on this device yet.'}
+          </p>
+        </div>
+      )}
+      {error && (
+        <p className="error-line" role="alert">
+          {error}
+        </p>
+      )}
+      {groupItems(items).map((group) => (
+        <section key={group.label} className="group" aria-label={group.label}>
+          <h2 className="group-label">
+            {group.label}
+            <span className="count">{group.items.length}</span>
+          </h2>
+          <ul className="rows glass card" data-live={live}>
+            {group.items.map(row)}
+          </ul>
+        </section>
+      ))}
+      {report && !items.length && !running && (
+        <p className="empty">{report.generated_at === null ? 'Run a check to see suggestions.' : 'Nothing to clean up.'}</p>
+      )}
+      {chosen.length > 0 && !offline && (
+        <>
+          {/* Room to scroll the last row out from under the bar. */}
+          <div className="action-space" aria-hidden="true" />
+          <div className="action-bar chrome">
+            <button type="button" className="ghost" disabled={locked} onClick={() => void dismiss(chosen)}>
+              Dismiss
+            </button>
+            <button type="button" className="primary" disabled={locked} onClick={() => void apply()}>
+              {busy ? 'Working…' : `Apply selected (${chosen.length})`}
+            </button>
+          </div>
+        </>
+      )}
     </div>
   )
 }

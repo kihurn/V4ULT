@@ -73,3 +73,17 @@ export async function deleteDoc(path: string, baseVersion: string): Promise<void
 }
 export const search = async (query: string, options: SearchOptions = {}) =>
   (await json<{ hits: SearchHit[] }>(request('search', 'POST', { query, ...options }))).hits
+
+export type CleanupItem = { id: string; kind: string; path: string; title: string; detail: string; fixable: boolean }
+export type CleanupReport = { generated_at: string | number | null; running: boolean; items: CleanupItem[] }
+export type CleanupResult = { id: string; status: 'applied' | 'stale' | 'failed'; detail: string }
+
+export const getCleanup = () => json<CleanupReport>(request('cleanup'))
+export async function runCleanup(): Promise<void> {
+  await request('cleanup/run', 'POST')
+}
+export const applyCleanup = async (ids: string[]) =>
+  (await json<{ results: CleanupResult[] }>(request('cleanup/apply', 'POST', { ids }))).results
+export async function dismissCleanup(ids: string[]): Promise<void> {
+  await request('cleanup/dismiss', 'POST', { ids })
+}
