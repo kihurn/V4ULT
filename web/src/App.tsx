@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
+import { flushSync } from "react-dom";
 import { Assistant } from "./features/assistant/Assistant";
 import { Cleanup } from "./features/cleanup/Cleanup";
 import { Notes, createNote, useWide } from "./features/notes/NotesView";
-import { folderOf, isAssistant, useDocs } from "./features/notes/notes";
+import { finalizeNote, folderOf, isAssistant, useDocs } from "./features/notes/notes";
 import { Reminders } from "./features/reminders/RemindersView";
 import { stem, type Reminder } from "./features/reminders/reminders";
 import { SearchBox, SearchResults } from "./features/search/SearchBox";
@@ -10,6 +11,7 @@ import { Today } from "./features/today/Today";
 import { Dialog } from "./components/Dialog";
 import { Navigation, type Tab } from "./components/Navigation";
 import { PixelBackground } from "./components/PixelBackground";
+import { useAppUpdate } from "./lib/appUpdate";
 import type { Store } from "./sync/db";
 import { getStore, useSync } from "./sync/useSync";
 import "./styles/screens.css";
@@ -24,6 +26,13 @@ export default function App() {
   const [open, setOpen] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [missing, setMissing] = useState<string | null>(null);
+  const [updating, setUpdating] = useState(false);
+  // A note shows in an editor: a new build waits for it to close.
+  const editorOpen =
+    !query.trim() &&
+    open !== null &&
+    ((tab === "notes" && !isAssistant(open)) || (tab === "assistant" && isAssistant(open)));
+  const updateReady = useAppUpdate(editorOpen || updating);
 
   useEffect(() => {
     // Before any note opens: drafts left open by an app that was killed are closed now.
@@ -69,6 +78,15 @@ export default function App() {
   const noteOpen =
     !wide && open !== null && ((tab === "notes" && !isAssistant(open)) || (tab === "assistant" && isAssistant(open)));
 
+  /** Closes the note as back does (the editor flushes, a draft is named or dropped), then loads the new build. */
+  async function update() {
+    const path = open!;
+    flushSync(() => (setUpdating(true), setOpen(null)));
+    await new Promise((resolve) => setTimeout(resolve, 0)); // the editor's flush is queued before what follows
+    await finalizeNote(store!, path).catch(console.error);
+    location.reload();
+  }
+
   return (
     <>
       <PixelBackground />
@@ -108,6 +126,11 @@ export default function App() {
           }}
         />
       </div>
+      {updateReady && editorOpen && (
+        <button type="button" className="update-pill chrome" onClick={update}>
+          Update ready
+        </button>
+      )}
       {missing && (
         <Dialog title="No such note" onClose={() => setMissing(null)}>
           <p>There is no note called “{missing}”. Create it?</p>

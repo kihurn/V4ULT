@@ -11,11 +11,13 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
-    // The injected registerSW.js only registers. Never import `virtual:pwa-register`: with autoUpdate it
-    // reloads the page on `controlling` and drops the last second of editor text. Never lazy-load the
-    // editor chunk: `cleanupOutdatedCaches` would delete it under a running page.
+    // src/lib/appUpdate.ts registers the worker and reloads only with no editor open. Never import
+    // `virtual:pwa-register`: with autoUpdate it reloads the page on `controlling` and drops the last second
+    // of editor text. Never lazy-load the editor chunk: `cleanupOutdatedCaches` would delete it under a
+    // running page.
     VitePWA({
       registerType: 'autoUpdate',
+      injectRegister: false,
       includeManifestIcons: false, // the globs below already precache them
       manifest: {
         name: 'V4ULT',
