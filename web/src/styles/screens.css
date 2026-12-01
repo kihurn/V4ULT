@@ -317,4 +317,6 @@ dialog.modal[data-closing]{animation:sheet-out 200ms var(--ease-out) forwards}
 .action-bar{position:fixed;z-index:9;left:calc(16px + var(--safe-left));right:calc(16px + var(--safe-right));bottom:calc(var(--nav-base) + var(--nav-height) + 12px);display:flex;align-items:center;gap:8px;padding:6px;border-radius:20px;transition:opacity 200ms var(--ease-out),transform 200ms var(--ease-out)}
 .action-bar .primary{flex:1;font-variant-numeric:tabular-nums}
 @starting-style{.action-bar{opacity:0;transform:translateY(8px)}}
+/* An undo toast sits above the bar, not on it. */
+.app:has(.action-bar) .toast{margin-bottom:68px}
 @media(min-width:768px){.action-bar{left:50%;right:auto;width:420px;margin-left:-210px;bottom:calc(18px + var(--safe-bottom) + 72px)}}

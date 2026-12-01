@@ -1,5 +1,6 @@
 import { Check, Info, RefreshCw, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { Dialog } from '../../components/Dialog'
 import { DotText } from '../../components/DotText'
 import * as api from '../../lib/api'
 import { useLive } from '../../lib/presence'
@@ -42,11 +43,24 @@ export function Cleanup({
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // The ids a bulk dismiss is asking about.
+  const [confirming, setConfirming] = useState<string[] | null>(null)
   // Bumped by every change made here, so a list asked for before it cannot bring removed items back.
   const epoch = useRef(0)
 
   useEffect(() => {
     if (report) saveReport(report)
+  }, [report])
+
+  // A tick lasts only while its item is listed and can be applied, and never into a new check.
+  const checked = useRef(report?.generated_at)
+  useEffect(() => {
+    const fresh = checked.current !== report?.generated_at
+    checked.current = report?.generated_at
+    setSelected((prev) => {
+      const keep = fresh ? [] : (report?.items ?? []).filter((i) => i.fixable && !i.problem && prev.has(i.id)).map((i) => i.id)
+      return keep.length === prev.size ? prev : new Set(keep)
+    })
   }, [report])
 
   const fail = useCallback((e: unknown) => {
@@ -60,6 +74,7 @@ export function Cleanup({
       const next = await api.getCleanup()
       if (asked !== epoch.current) return
       setOffline(false)
+      setError('')
       setReport((prev) => mergeReport(prev, next))
     } catch (e) {
       if (asked === epoch.current) fail(e)
@@ -101,8 +116,8 @@ export function Cleanup({
     try {
       await work()
     } catch (e) {
-      fail(e)
       if (!isOffline(e)) await load()
+      fail(e) // after the read, which clears errors
     } finally {
       setBusy(false)
     }
@@ -248,7 +263,8 @@ export function Cleanup({
           {/* Room to scroll the last row out from under the bar. */}
           <div className="action-space" aria-hidden="true" />
           <div className="action-bar chrome">
-            <button type="button" className="ghost" disabled={locked} onClick={() => void dismiss(chosen)}>
+            <button type="button" className="ghost" disabled={locked} onClick={() => (chosen.length > 1 ? setConfirming(chosen) : void dismiss(chosen))}
+            >
               Dismiss
             </button>
             <button type="button" className="primary" disabled={locked} onClick={() => void apply()}>
@@ -256,6 +272,27 @@ export function Cleanup({
             </button>
           </div>
         </>
+      )}
+      {confirming && (
+        <Dialog title={`Dismiss ${confirming.length} suggestions?`} onClose={() => setConfirming(null)}>
+          <p>They will not be suggested again.</p>
+          <div className="dialog-actions">
+            <button type="button" className="ghost" onClick={() => setConfirming(null)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="primary"
+              disabled={locked}
+              onClick={() => {
+                setConfirming(null)
+                void dismiss(confirming)
+              }}
+            >
+              Dismiss
+            </button>
+          </div>
+        </Dialog>
       )}
     </div>
   )

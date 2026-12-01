@@ -34,6 +34,10 @@ let host: HTMLElement
 let root: Root
 
 beforeEach(() => {
+  // jsdom has no modal dialogs.
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true
+  }
   localStorage.clear()
   calls = []
   route = () => report()
@@ -116,6 +120,44 @@ it('keeps the ticks and says so when apply fails', async () => {
   await click('Apply selected')
   expect(host.querySelector('[role=alert]')?.textContent).toContain('Try again')
   expect(button('Select Alpha').getAttribute('aria-checked')).toBe('true')
+})
+
+it('asks before dismissing more than one ticked item', async () => {
+  await mount()
+  route = () => reply(null, 204)
+  await click('Select Alpha')
+  await click('Select Beta')
+  const bar = () => host.querySelector<HTMLButtonElement>('.action-bar .ghost')!
+  await act(async () => bar().click())
+  expect(host.querySelector('dialog')?.textContent).toContain('Dismiss 2 suggestions?')
+  expect(calls).toHaveLength(1)
+  await act(async () => host.querySelector<HTMLButtonElement>('dialog .primary')!.click())
+  expect(calls.at(-1)).toEqual({ url: '/app/v1/cleanup/dismiss', body: { ids: ['Alpha', 'Beta'] } })
+  expect(host.querySelector('dialog')).toBeNull()
+})
+
+it('clears a failed read once one succeeds, and drops ticks on a new check', async () => {
+  await mount()
+  await click('Select Alpha')
+  const front = () => act(async () => void document.dispatchEvent(new Event('visibilitychange')))
+  route = () => reply(null, 500)
+  await front()
+  expect(host.querySelector('[role=alert]')).not.toBeNull()
+  route = () => reply({ generated_at: 2000, running: false, items })
+  await front()
+  expect(host.querySelector('[role=alert]')).toBeNull()
+  expect(button('Select Alpha').getAttribute('aria-checked')).toBe('false')
+})
+
+it('does not tick an item again when it comes back to the list', async () => {
+  await mount()
+  await click('Select Alpha')
+  const front = () => act(async () => void document.dispatchEvent(new Event('visibilitychange')))
+  route = () => report(items.slice(1))
+  await front()
+  route = () => report()
+  await front()
+  expect(button('Select Alpha').getAttribute('aria-checked')).toBe('false')
 })
 
 it('dismisses one item, including one with no fix', async () => {
