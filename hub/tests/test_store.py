@@ -310,3 +310,17 @@ def test_backlinks_rebuilt_from_an_older_index(tmp_path, stale):
     old._db.close()
     new = Store(path, EMB.dim, EMB.name)
     assert new.backlinks("Mum.md") == ["a.md"] and new.count_notes() == 2
+
+
+@pytest.mark.parametrize("bad", ["not json", "5", "[5]", None, '{"a": 1}'])
+def test_a_bad_links_row_does_not_stop_the_store_opening(tmp_path, caplog, bad):
+    path = tmp_path / "index.sqlite"
+    old = Store(path, EMB.dim, EMB.name)
+    add(old, "Mum.md", "x")
+    add(old, "a.md", "[[Mum]]")
+    add(old, "bad.md", "[[Mum]] too")
+    with old._db:
+        old._db.execute("UPDATE chunks SET links = ? WHERE path = 'bad.md'", (bad,))
+    old.close()
+    new = Store(path, EMB.dim, EMB.name)
+    assert new.backlinks("Mum.md") == ["a.md"] and "bad.md" in caplog.text

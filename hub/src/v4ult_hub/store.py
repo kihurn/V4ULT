@@ -4,6 +4,7 @@ The index is disposable: the vault is the source of truth.
 """
 
 import json
+import logging
 import re
 import sqlite3
 import threading
@@ -15,6 +16,7 @@ import sqlite_vec
 from v4ult_hub.notes import ParsedNote, fold_name, jsonable, link_stem
 
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -108,9 +110,14 @@ class Store:
             # table, or touched by such a hub since, needs no re-embedding.
             self._db.execute("DELETE FROM links")
             for path, links in self._db.execute("SELECT path, links FROM chunks").fetchall():
-                self._add_links(path, json.loads(links))
+                try:
+                    self._add_links(path, json.loads(links))
+                except (ValueError, TypeError, AttributeError):  # must not stop the hub
+                    _log.warning("ignoring unreadable links of %r", path)
 
     def _add_links(self, source: str, targets: list[str]) -> None:
+        if not isinstance(targets, list):
+            raise TypeError("links are not a list")
         self._db.executemany(
             "INSERT INTO links VALUES (?,?,?)",
             [(source, link_stem(target), target) for target in targets],
