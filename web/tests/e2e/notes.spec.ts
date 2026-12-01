@@ -65,6 +65,26 @@ test('a new note left empty leaves no row behind, not even for a frame', async (
   expect(await paths(request)).not.toContain('Notes/Untitled.md')
 })
 
+test('a new note left empty and swiped back from the edge leaves no row behind', async ({ page, request }) => {
+  await page.goto('/')
+  await openFolder(page)
+  await page.getByRole('button', { name: 'New note' }).click()
+  await expect(page.locator('.cm-content')).toBeVisible()
+  await page.waitForTimeout(400) // the push has finished
+  const list = () => page.locator('ul[aria-label="Notes"]').textContent()
+  // Drag from the left edge, past a third of the screen; the list underneath never shows the empty note.
+  await page.mouse.move(6, 420)
+  await page.mouse.down()
+  for (let x = 30; x <= 210; x += 30) await page.mouse.move(x, 420)
+  expect(await list()).not.toMatch(/New Note|Untitled/)
+  await page.mouse.up()
+  await expect(page.getByRole('list', { name: 'Notes' })).toBeVisible()
+  expect(await list()).not.toMatch(/New Note|Untitled/)
+  await page.waitForTimeout(1500)
+  expect(await list()).not.toMatch(/New Note|Untitled/)
+  expect((await paths(request)).filter((p) => p.startsWith('Notes/Untitled'))).toEqual([])
+})
+
 test('ticking a reminder writes status done and the box', async ({ page, request }) => {
   const put = await request.put('/app/v1/documents/Tasks/Buy milk.md', {
     data: { text: '---\ntype: task\nstatus: todo\ndue: 2020-01-01\n---\n- [ ] Buy milk\n', base_version: null },

@@ -2,7 +2,8 @@ import { ChevronLeft, SquarePen, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { LocalDoc, Store } from '../../sync/db'
 import { plain } from '../search/searchLocal'
-import { blankDraft, displayTitle, folderLabel, folderOf, preview } from './notes'
+import { blankDraft, displayTitle, folderLabel, folderOf, groupByDate, preview } from './notes'
+import { usePendingDelete } from './pendingDelete'
 
 export function NoteList({
   docs,
@@ -28,13 +29,15 @@ export function NoteList({
   onBack?: () => void
   onChanged: () => void
 }) {
+  const deleting = usePendingDelete(store, onChanged)
   const list = useMemo(
     () =>
       docs
-        .filter((d) => folderOf(d.path) === folder && (!blankDraft(d) || d.path === open))
+        .filter((d) => folderOf(d.path) === folder && (!blankDraft(d) || d.path === open) && d.path !== deleting.pending)
         .sort((a, b) => b.modified - a.modified),
-    [docs, folder, open],
+    [docs, folder, open, deleting.pending],
   )
+  const groups = useMemo(() => groupByDate(list), [list])
   const [swiped, setSwiped] = useState<string | null>(null)
   const bar = useRef<HTMLElement>(null)
   const title = useRef<HTMLHeadingElement>(null)
@@ -80,18 +83,18 @@ export function NoteList({
       <h2 ref={title} className="pane-title">
         {folderLabel(folder)}
       </h2>
-      <ul aria-label="Notes" className="rows glass card">
-        {list.map((doc) => (
+      <ul aria-label="Notes" className="date-groups">
+        {groups.map(({ label, docs: section }) => (
+          <li key={label} className="group">
+            <h3 className="group-label date-label">{label}</h3>
+            <ul className="rows glass card">
+        {section.map((doc) => (
           <SwipeRow
             key={doc.path}
-            enabled={compose && doc.path !== open}
+            enabled={compose && doc.path !== open && !doc.read_only}
             open={swiped === doc.path}
             setOpen={(on) => setSwiped(on ? doc.path : null)}
-            onDelete={async () => {
-              setSwiped(null)
-              await store.queueDelete(doc.path)
-              onChanged()
-            }}
+            onDelete={() => (setSwiped(null), deleting.remove(doc.path))}
           >
             <button
               type="button"
@@ -112,9 +115,20 @@ export function NoteList({
             </button>
           </SwipeRow>
         ))}
-        {!list.length && <li className="empty">No notes here yet. Tap the pen to write one.</li>}
+            </ul>
+          </li>
+        ))}
+        {!list.length && <li className="glass empty">No notes here yet. Tap the pen to write one.</li>}
       </ul>
       {compose && newNote}
+      {deleting.pending && (
+        <div className="toast chrome" role="status">
+          <span>Note deleted</span>
+          <button type="button" onClick={deleting.undo}>
+            Undo
+          </button>
+        </div>
+      )}
     </section>
   )
 }
@@ -138,11 +152,16 @@ function SwipeRow({
   const face = useRef<HTMLDivElement>(null)
   const drag = useRef<{ id: number; x: number; y: number; t: number; dx: number; horizontal: boolean | null } | null>(null)
   const moved = useRef(false)
+  const hide = useRef<ReturnType<typeof setTimeout>>(undefined)
   const at = (x: number, animate: boolean) => {
     const el = face.current
     if (!el) return
     el.style.transition = animate ? 'transform 220ms var(--ease-out)' : 'none'
     el.style.transform = x ? `translateX(${x}px)` : ''
+    // Delete shows only while the row is moved; it hides again once a close has finished.
+    clearTimeout(hide.current)
+    if (x) el.parentElement?.classList.add('reveal')
+    else hide.current = setTimeout(() => el.parentElement?.classList.remove('reveal'), animate ? 220 : 0)
   }
   useEffect(() => at(open ? -REVEAL : 0, true), [open])
   if (!enabled) return <li>{children}</li>
@@ -150,8 +169,9 @@ function SwipeRow({
     <li
       className="swipe"
       onPointerDown={(e) => {
+        // A swipe ends without a click, so a new press of any kind clears it: the next tap must not be eaten.
+        if (!drag.current) moved.current = false
         if (e.pointerType !== 'touch' || drag.current) return
-        moved.current = false
         drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, dx: 0, horizontal: null }
       }}
       onPointerMove={(e) => {
