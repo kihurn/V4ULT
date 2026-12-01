@@ -108,6 +108,21 @@ def extract_links(text: str) -> list[str]:
     return list(dict.fromkeys(t for t in targets if t))
 
 
+def link_stem(target: str) -> str:
+    """The casefolded filename a link target names."""
+    return target.rsplit("/", 1)[-1].casefold().removesuffix(".md")
+
+
+def strip_links(text: str) -> str:
+    """``text`` as it reads: ``[[target|alias]]`` is the alias, ``[[target]]`` the target."""
+
+    def shown(match: re.Match) -> str:
+        target, _, alias = match[1].partition("|")
+        return alias if alias.strip() else target.rstrip("\\")
+
+    return _LINK.sub(shown, text)
+
+
 def _split_chunks(body: str) -> tuple[list[Chunk], str | None]:
     chunks: list[Chunk] = []
     heading_only: list[Chunk] = []

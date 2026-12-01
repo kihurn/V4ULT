@@ -17,9 +17,10 @@ import yaml
 from va_contracts.hub import MemoryOp, NoteType, WriteMemoryResponse
 
 from v4ult_hub import vaultio
+from v4ult_hub.autolink import link_fact
 from v4ult_hub.config import HubSettings
 from v4ult_hub.indexer import Indexer
-from v4ult_hub.notes import fold_name
+from v4ult_hub.notes import fold_name, strip_links
 from v4ult_hub.store import Store
 
 log = logging.getLogger(__name__)
@@ -69,7 +70,20 @@ def entity_note_path(type: NoteType, entity: str) -> str:
 
 
 def normalize_fact(fact: str) -> str:
-    return _nfc(_nfc(fact).casefold()).strip().rstrip(".").strip()
+    """The form in which two facts are one. Links do not count: the writer adds them."""
+    return _nfc(_nfc(strip_links(fact)).casefold()).strip().rstrip(".").strip()
+
+
+def linked_fact(store: Store, vault: Path, fact: str, rel: str) -> str:
+    """``fact``, bound for the note ``rel``, with the entity notes it names linked."""
+
+    def usable(path: str) -> bool:
+        # Still there, and not a namesake elsewhere in the vault that the link would reach.
+        stem = PurePosixPath(path).stem
+        return (vault / path).is_file() and store.resolve_link(stem) == path
+
+    folders = [f"Assistant/Memory/{name}" for name in _FOLDERS.values()]
+    return link_fact(fact, store.entity_notes(folders), rel, usable)
 
 
 def outcome(write: Callable[[], bool], label: str) -> tuple[str, str]:
@@ -314,7 +328,7 @@ class MemoryWriter:
         """False means try again later."""
         path = self._vault / rel
         text, digest = vaultio.read_file(path)
-        new = self._merge(op, text)
+        new = self._merge(op, text, rel)
         if new is None:  # already as asked
             return True
         # Checked after the read: an edit before it shows up here, one after it in the hash.
@@ -339,11 +353,20 @@ class MemoryWriter:
             log.exception("changed %s but could not log it", rel)
         return True
 
-    def _merge(self, op: MemoryOp, text: str | None) -> str | None:
+    def _link(self, fact: str, rel: str) -> str:
+        try:
+            return linked_fact(self._store, self._vault, fact, rel)
+        except Exception:  # a link is a nicety: it must never cost the fact
+            log.exception("could not link a fact for %s", rel)
+            return fact
+
+    def _merge(self, op: MemoryOp, text: str | None, rel: str) -> str | None:
         """The note's new text, or None if it needs no change."""
         fact = one_line(op.fact)
-        if op.op != "delete" and not normalize_fact(fact):
-            raise Skip("empty fact")
+        if op.op != "delete":
+            if not normalize_fact(fact):
+                raise Skip("empty fact")
+            fact = self._link(fact, rel)
         if text is None:
             if op.op != "upsert":
                 raise Skip("old_fact not found")

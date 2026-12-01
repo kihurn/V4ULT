@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 
 import sqlite_vec
 
-from v4ult_hub.notes import ParsedNote, fold_name, jsonable
+from v4ult_hub.notes import ParsedNote, fold_name, jsonable, link_stem
 
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
@@ -41,11 +41,6 @@ def _iso(value: object) -> str | None:
     """An ISO date or datetime string, else None so it cannot break date filters."""
     value = jsonable(value)
     return value if isinstance(value, str) and _ISO_DATE.match(value) else None
-
-
-def _stem(target: str) -> str:
-    """The casefolded filename a link target names."""
-    return target.rsplit("/", 1)[-1].casefold().removesuffix(".md")
 
 
 def _folder_sql(column: str, folder: str) -> tuple[str, list[str]]:
@@ -118,7 +113,7 @@ class Store:
     def _add_links(self, source: str, targets: list[str]) -> None:
         self._db.executemany(
             "INSERT INTO links VALUES (?,?,?)",
-            [(source, _stem(target), target) for target in targets],
+            [(source, link_stem(target), target) for target in targets],
         )
 
     def _meta(self, key: str) -> str | None:
@@ -242,7 +237,7 @@ class Store:
             # shortcut: lower() folds ASCII only, so a non-ASCII folder must match case.
             "SELECT path FROM notes WHERE stem = ? "
             "ORDER BY lower(path) = lower(?) DESC, path LIMIT 1",
-            (_stem(target), target.lower().removesuffix(".md") + ".md"),
+            (link_stem(target), target.lower().removesuffix(".md") + ".md"),
         )
         return rows[0][0] if rows else None
 
@@ -284,6 +279,15 @@ class Store:
             if wanted in map(fold_name, json.loads(aliases)):
                 return path
         return None
+
+    def entity_notes(self, folders: list[str]) -> list[tuple[str, list[str]]]:
+        """``(path, aliases)`` of the notes directly in ``folders``."""
+        rows = self._query(
+            f"SELECT path, aliases FROM notes WHERE folder IN ({','.join('?' * len(folders))}) "
+            "ORDER BY path",
+            folders,
+        )
+        return [(path, json.loads(aliases)) for path, aliases in rows]
 
     def list_notes(
         self,

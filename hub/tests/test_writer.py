@@ -527,3 +527,148 @@ def test_queue_is_fsynced(env, monkeypatch):
     monkeypatch.setattr(os, "fsync", lambda fd: synced.append(fd) or real(fd))
     env.writer.apply([op("x")])
     assert synced
+
+
+# -- links: identity ignores them, and the writer adds them
+
+PLAIN = "Lives in Ipoh"
+TWINS = [PLAIN, "Lives in [[Ipoh]]", "Lives in [[Ipoh|ipoh]].", "lives in [[Ipoh\\|Ipoh]]"]
+
+
+def place(env, rel="Assistant/Memory/Places/Ipoh.md", text="---\ntype: place\n---\n# Ipoh\n"):
+    put(env, rel, text)
+    env.indexer.index_path(rel)
+
+
+def seeded(env, line):
+    put(env, MOM, f"# Mom\n- {line}\n- Other\n")
+
+
+@pytest.mark.parametrize("target", [True, False], ids=["linkable", "no-target"])
+@pytest.mark.parametrize("sent", TWINS)
+@pytest.mark.parametrize("stored", TWINS)
+def test_upsert_never_duplicates_a_linked_twin(env, stored, sent, target):
+    if target:
+        place(env)
+    seeded(env, stored)
+    before = read(env)
+    result = env.writer.apply([op(sent)])
+    assert (result.applied, result.skipped) == (1, [])
+    assert read(env) == before and changelog(env) == []
+
+
+@pytest.mark.parametrize("old", TWINS)
+@pytest.mark.parametrize("stored", TWINS)
+def test_replace_finds_a_linked_twin(env, stored, old):
+    place(env)
+    seeded(env, stored)
+    result = env.writer.apply([op("Moved to Melaka", kind="replace", old=old)])
+    assert (result.applied, result.skipped) == (1, [])
+    assert bullets(env) == ["- Moved to Melaka", "- Other"]
+
+
+@pytest.mark.parametrize("old", TWINS)
+@pytest.mark.parametrize("stored", TWINS)
+def test_delete_finds_a_linked_twin(env, stored, old):
+    place(env)
+    seeded(env, stored)
+    result = env.writer.apply([op("", kind="delete", old=old)])
+    assert (result.applied, result.skipped) == (1, [])
+    assert bullets(env) == ["- Other"]
+
+
+def test_delete_takes_both_twins(env):
+    put(env, MOM, "# Mom\n- Lives in Ipoh\n- Lives in [[Ipoh]]\n- Other\n")
+    env.writer.apply([op("", kind="delete", old=PLAIN)])
+    assert bullets(env) == ["- Other"]
+
+
+@pytest.mark.parametrize("twin", TWINS)
+def test_replace_never_leaves_a_fact_twice_across_twins(env, twin):
+    place(env)
+    put(env, MOM, f"# Mom\n- old\n- {twin}\n")
+    env.writer.apply([op(PLAIN, kind="replace", old="old")])
+    assert bullets(env) == [f"- {twin}"]
+
+
+def test_upsert_links_an_existing_entity(env):
+    place(env)
+    assert env.writer.apply([op(PLAIN)]).applied == 1
+    assert bullets(env) == ["- Lives in [[Ipoh]]"]
+    assert changelog(env)[-1].endswith(f"upsert person/Mom: {PLAIN} (source: otto/1)")
+    assert env.writer.apply([op(PLAIN)]).applied == 1  # Kira sends it again
+    assert bullets(env) == ["- Lives in [[Ipoh]]"] and len(changelog(env)) == 1
+    assert env.store.backlinks("Assistant/Memory/Places/Ipoh.md") == [MOM]
+
+
+def test_replace_links_the_new_fact(env):
+    place(env)
+    env.writer.apply([op("old")])
+    env.writer.apply([op("born in ipoh", kind="replace", old="old")])
+    assert bullets(env) == ["- born in [[Ipoh|ipoh]]"]
+
+
+def test_entities_written_in_one_batch_link(env):
+    env.writer.apply([op("Famous for coffee", type="place", entity="Ipoh"), op(PLAIN)])
+    assert bullets(env) == ["- Lives in [[Ipoh]]"]
+
+
+def test_profile_facts_link_but_nothing_links_to_the_profile(env):
+    place(env)
+    vaultio.seed_vault(env.vault)
+    env.indexer.index_path("Assistant/Profile.md")
+    env.now[0] += 10
+    env.writer.apply([op("From Ipoh", type="profile", entity="me"), op("Has a Profile")])
+    assert bullets(env, "Assistant/Profile.md") == ["- From [[Ipoh]]"]
+    assert bullets(env) == ["- Has a Profile"]
+
+
+def test_a_note_is_not_linked_to_itself(env):
+    env.writer.apply([op("Mom sings")])
+    env.writer.apply([op("Mom dances")])
+    assert bullets(env) == ["- Mom sings", "- Mom dances"]
+
+
+def test_user_notes_are_never_link_targets(env):
+    place(env, "Notes/Melaka.md")
+    env.writer.apply([op("Visited Melaka")])
+    assert bullets(env) == ["- Visited Melaka"]
+
+
+def test_a_name_a_user_note_would_capture_is_not_linked(env):
+    place(env)
+    place(env, "Archive/Ipoh.md")  # sorts first for a bare [[Ipoh]]? "Ar" < "As"
+    env.writer.apply([op(PLAIN)])
+    assert bullets(env) == [f"- {PLAIN}"]
+
+
+def test_a_deleted_entity_still_indexed_is_not_linked(env):
+    place(env)
+    (env.vault / "Assistant/Memory/Places/Ipoh.md").unlink()
+    env.writer.apply([op(PLAIN)])
+    assert bullets(env) == [f"- {PLAIN}"]
+
+
+def test_a_linking_failure_never_loses_the_fact(env, monkeypatch):
+    place(env)
+    monkeypatch.setattr(env.store, "entity_notes", lambda *_: 1 / 0)
+    assert env.writer.apply([op(PLAIN)]).applied == 1
+    assert bullets(env) == [f"- {PLAIN}"]
+
+
+def test_deferred_op_is_linked_when_applied(env):
+    place(env)
+    put(env, MOM, "# Mom\n", age=1)
+    env.writer.apply([op(PLAIN)])
+    assert queued(env) == [PLAIN]
+    env.now[0] += 10
+    assert env.writer.retry_deferred() == 1
+    assert bullets(env) == ["- Lives in [[Ipoh]]"]
+
+
+def test_writing_leaves_the_linked_note_untouched(env):
+    place(env)
+    ipoh = env.vault / "Assistant/Memory/Places/Ipoh.md"
+    before = ipoh.read_bytes()
+    env.writer.apply([op(PLAIN)])
+    assert ipoh.read_bytes() == before

@@ -938,3 +938,12 @@ def test_a_queued_change_is_dropped_if_its_name_has_become_ambiguous(env, caplog
     assert env.memory.retry_deferred() == 0
     assert queued(env) == [] and "name matches more than one note" in caplog.text
     assert [p.read_text(encoding="utf-8") for p in paths] == [_NOTE] * 2
+
+
+def test_checklist_items_match_across_links(env):
+    create(env, body="- [ ] Call [[Mum]]")
+    settle(env)
+    assert append(env, items=["call mum"]).status == "applied"
+    assert items(env) == [("Call [[Mum]]", False)]
+    assert check(env, "Call Mum").status == "applied"
+    assert "- [x] Call [[Mum]]" in read(env)
