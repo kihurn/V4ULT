@@ -35,16 +35,16 @@
 
 /* Grouped lists: a label above a card of rows with hairline dividers. */
 .group{display:flex;flex-direction:column;gap:8px}
-.group-label{font-size:13px;font-weight:600;color:var(--text-unit);padding:0 6px;display:flex;justify-content:space-between;align-items:baseline}
+.group-label{font-size:13px;font-weight:600;color:var(--text-unit);padding:0 14px;display:flex;justify-content:space-between;align-items:baseline}
 .group-label .count{font-weight:500;color:var(--text-faint);font-variant-numeric:tabular-nums}
 .group-label.danger{color:var(--danger)}
 .card{padding:4px}
 .rows{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
 .rows>li{position:relative}
 /* Above a swiping row's face, which would cover it. */
-.rows>li+li:before{content:'';position:absolute;z-index:1;top:0;left:16px;right:16px;height:1px;background:var(--hairline);pointer-events:none}
-.rows>li.with-lead+li.with-lead:before{left:56px}
-.row{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;padding:10px 12px;background:none;border-radius:var(--radius-row);text-align:left;color:var(--text);transition:background-color 120ms ease}
+.rows>li+li:before{content:'';position:absolute;z-index:1;top:0;left:14px;right:0;height:1px;background:var(--hairline);pointer-events:none}
+.rows>li.with-lead+li.with-lead:before{left:54px}
+.row{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;padding:10px 14px;background:none;border-radius:var(--radius-row);text-align:left;color:var(--text);transition:background-color 120ms ease}
 .row:active{background:#ffffff0d}
 .row.active{background:#ffffff14}
 .row-main{display:flex;flex-direction:column;min-width:0;flex:1;gap:3px}
@@ -190,14 +190,14 @@ details.group[open]>summary svg{transform:rotate(90deg)}
 .notes.stack .compose{display:none}
 
 /* Swipe a note row left for Delete. */
-.rows>li.swipe{overflow:hidden;border-radius:var(--radius-row);touch-action:pan-y}
-.swipe-face{position:relative;background:var(--card);border-radius:var(--radius-row)}
+.rows>li.swipe{overflow:hidden;touch-action:pan-y}
+.swipe-face{position:relative;background:var(--card)}
 .swipe:not(.reveal) .swipe-delete{visibility:hidden}
-.swipe-delete{position:absolute;top:0;right:0;bottom:0;width:88px;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;background:#c8433a;color:#fff;font-size:12px;font-weight:600;border-radius:0 var(--radius-row) var(--radius-row) 0}
+.swipe-delete{position:absolute;top:0;right:0;bottom:0;width:88px;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;background:#c8433a;color:#fff;font-size:12px;font-weight:600}
 
 /* Notes list sections by date, Apple Notes style, and the undo toast for a swiped delete. */
 .date-groups{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:20px}
-.date-label{font-size:15px;font-weight:700;color:var(--text);padding:0 6px}
+.date-label{font-size:15px;font-weight:700;color:var(--text);padding:0 14px}
 .toast{position:fixed;z-index:11;left:50%;bottom:calc(var(--nav-bottom) + var(--nav-height) + 12px);transform:translateX(-50%);display:flex;align-items:center;gap:16px;padding:6px 6px 6px 18px;border-radius:16px;font-size:15px;white-space:nowrap;animation:toast-in 200ms var(--ease-out)}
 .toast button{min-height:40px;padding:0 14px;border-radius:11px;background:#ffffff14;font-weight:600;color:var(--text);transition:transform 120ms var(--ease-out)}
 .toast button:active{transform:scale(.95)}
@@ -235,6 +235,12 @@ html:has(.note-tools[data-on]) .update-pill{display:none}
 .modal .folders .rows{background:none;box-shadow:none;padding:0}
 
 /* Note rows: the same two lines and the same height, preview or not. */
-.note-row{min-height:64px;padding:11px 14px}
+.note-row{min-height:64px;padding:11px 14px;border-radius:0}
 .note-row .row-main{gap:2px}
 .note-row .row-meta{min-height:18px}
+
+/* One card for every list: rows run edge to edge inside it, clipped to its corners, and its edge is drawn
+   above them, so opaque rows (a swiping note) cannot hide it. */
+.rows.glass{overflow:hidden;padding:0}
+.rows.glass:after{content:'';position:absolute;z-index:2;inset:0;border-radius:inherit;box-shadow:inset 0 1px 0 #ffffff12,inset 0 0 0 1px var(--edge);pointer-events:none}
+.rows.glass .row,.rows.glass .reminder-open{border-radius:0}
