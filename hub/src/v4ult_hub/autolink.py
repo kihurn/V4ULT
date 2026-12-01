@@ -75,7 +75,7 @@ def link_fact(
     """``fact`` with each named note linked once.
 
     ``notes`` holds ``(path, aliases)`` of the notes that may be linked, ``own`` is the note
-    the fact goes into, ``usable(path)`` says whether ``[[stem]]`` would reach ``path``.
+    the fact goes into, ``usable(path)`` says whether ``[[stem]]`` can only mean ``path``.
     """
     # The writer sends NFC. Anything else is left alone: normalising it would rewrite bytes.
     if not unicodedata.is_normalized("NFC", fact):

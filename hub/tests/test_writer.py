@@ -635,9 +635,11 @@ def test_user_notes_are_never_link_targets(env):
     assert bullets(env) == ["- Visited Melaka"]
 
 
-def test_a_name_a_user_note_would_capture_is_not_linked(env):
+# Before or after "Assistant/": Obsidian may pick either for a bare [[Ipoh]].
+@pytest.mark.parametrize("namesake", ["Archive/Ipoh.md", "Notes/ipoh.md"])
+def test_a_name_shared_with_a_user_note_is_not_linked(env, namesake):
     place(env)
-    place(env, "Archive/Ipoh.md")  # sorts first for a bare [[Ipoh]]? "Ar" < "As"
+    place(env, namesake)
     env.writer.apply([op(PLAIN)])
     assert bullets(env) == [f"- {PLAIN}"]
 

@@ -78,9 +78,11 @@ def linked_fact(store: Store, vault: Path, fact: str, rel: str) -> str:
     """``fact``, bound for the note ``rel``, with the entity notes it names linked."""
 
     def usable(path: str) -> bool:
-        # Still there, and not a namesake elsewhere in the vault that the link would reach.
+        # Still there, and the only note of that name: with a namesake anywhere in the
+        # vault, the hub or Obsidian could send a bare link to the other one.
         stem = PurePosixPath(path).stem
-        return (vault / path).is_file() and store.resolve_link(stem) == path
+        alone = store.resolve_link(stem) == path and store.count_stem(stem) == 1
+        return alone and (vault / path).is_file()
 
     folders = [f"Assistant/Memory/{name}" for name in _FOLDERS.values()]
     return link_fact(fact, store.entity_notes(folders), rel, usable)

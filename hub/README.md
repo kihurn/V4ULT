@@ -151,9 +151,9 @@ waiting to be applied (`deferred.jsonl`, `lexicon_pending.jsonl`) cannot be rebu
 - `related_notes` (MCP) and `GET /vault/v1/related?path=...` list one note's links, backlinks
   and links that name no note.
 - When the memory writer adds or replaces a fact under `Assistant/`, it links the names (file
-  name or alias, three characters or more) of notes in `Assistant/Memory/`. A name that two of
-  them share, or that a bare link would send to another note, stays plain. Links do not count
-  when facts are compared. Notes outside `Assistant/` are never edited.
+  name or alias, three characters or more) of notes in `Assistant/Memory/`. A name stays plain
+  if two of those notes share it, or if any other note in the vault has the same file name.
+  Links do not count when facts are compared. Notes outside `Assistant/` are never edited.
 
 To link facts written earlier, on the laptop. The first command is a dry run that prints the
 diff and writes nothing:

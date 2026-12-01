@@ -245,6 +245,10 @@ class Store:
         )
         return rows[0][0] if rows else None
 
+    def count_stem(self, stem: str) -> int:
+        """How many notes, in any folder, have this filename."""
+        return self._query("SELECT count(*) FROM notes WHERE stem = ?", (stem.casefold(),))[0][0]
+
     def note_meta(self, note_path: str) -> NoteMeta | None:
         rows = self._query(
             "SELECT path, title, type, created, updated FROM notes WHERE path = ?", (note_path,)
