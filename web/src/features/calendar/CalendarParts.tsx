@@ -15,7 +15,7 @@ export function CalendarNotice({ calendar }: { calendar: Calendar }) {
   return (
     <>
       {offline && (
-        <p className="calendar-note" role="status">
+        <p className="calendar-note">
           {loaded ? 'Offline. Last loaded calendar, read only.' : 'Offline. No calendar loaded on this device yet.'}
         </p>
       )}
