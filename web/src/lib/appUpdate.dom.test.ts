@@ -121,3 +121,11 @@ it('the first install taking control is not an update', () => {
   newBuild()
   expect(reload).toHaveBeenCalledTimes(1)
 })
+
+it('a first install that claimed the page before the app listened does not hide the next build', () => {
+  Object.defineProperty(sw, 'controller', { value: {}, configurable: true })
+  render(false, false)
+  newBuild()
+  expect(reload).toHaveBeenCalledTimes(1)
+  Object.defineProperty(sw, 'controller', { value: undefined, configurable: true })
+})

@@ -43,6 +43,8 @@ export function useAppUpdate(
 
   useEffect(() => {
     if (!sw) return
+    // The first install may have claimed the page before this listens: the next change is then a new build.
+    if (sw.controller) claimed.current = true
     const changed = () => {
       if (claimed.current) setReady(true)
       claimed.current = true
