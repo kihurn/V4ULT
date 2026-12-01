@@ -25,6 +25,9 @@ class HubSettings(BaseSettings):
     vapid_public_key: str | None = None
     vapid_private_key: SecretStr | None = None
     vapid_subject: str = "mailto:hub@example.com"  # push services require a contact
+    ollama_url: str = "http://10.10.10.1:11434"  # the desktop: the laptop has no GPU
+    ollama_model: str = "gemma4-hybridagent:latest"
+    ollama_timeout_s: float = 180.0  # per part of a note, a cold model load included
 
     @field_validator("dashboard_static", mode="before")
     @classmethod
