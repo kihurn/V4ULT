@@ -19,8 +19,8 @@ dependencies = [
     "cryptography",
     "requests",
     "caldav==3.7.0",
-    "icalendar",
-    "recurring-ical-events",
+    "icalendar>=7.3,<8",
+    "recurring-ical-events>=3.8,<4",
 ]
 
 [project.scripts]

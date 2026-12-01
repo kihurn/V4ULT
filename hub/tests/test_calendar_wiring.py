@@ -1,6 +1,7 @@
 """The iCloud client against a fake server, the routes, and how the service runs it all."""
 
 import asyncio
+import itertools
 import signal
 import socket
 import threading
@@ -236,6 +237,17 @@ def test_dashboard_refusals(hub):
     assert stranger.get("/app/v1/calendar").status_code == 403
 
 
+def test_dashboard_resets_a_choice(hub):
+    client = dashboard(hub)
+    url = f"/app/v1/calendar/{hub.calendar.listing()['events'][0]['key']}"
+    client.patch(url, json={"category": "event", "notify": True})
+    reset = client.patch(url, json={"category": "auto", "notify": "auto"})
+    assert reset.status_code == 200
+    assert (reset.json()["category"], reset.json()["notify"]) == ("deadline", True)
+    assert client.patch(url, json={"notify": "off"}).status_code == 422
+    assert client.patch(url, json={"completed": "auto"}).status_code == 422
+
+
 def test_sync_now(hub):
     woken = []
     hub.calendar.wake = lambda: woken.append(True)
@@ -299,7 +311,8 @@ def test_run_syncs_at_once_again_when_woken_and_stops(tmp_path):
         done.release()
         return []
 
-    calendar = ICloudCalendar(tmp_path / "c.sqlite", fetch, clock=NOW.timestamp)
+    later = itertools.count(NOW.timestamp(), 100)  # each look at the clock is later
+    calendar = ICloudCalendar(tmp_path / "c.sqlite", fetch, clock=lambda: next(later))
     stop = threading.Event()
     thread = threading.Thread(target=calendar.run, args=(stop,))
     thread.start()
@@ -309,7 +322,7 @@ def test_run_syncs_at_once_again_when_woken_and_stops(tmp_path):
         assert done.acquire(timeout=5)
     finally:
         stop.set()
-        calendar.wake()
+        calendar.wake(force=True)
         thread.join(5)
     assert not thread.is_alive()
 

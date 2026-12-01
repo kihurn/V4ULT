@@ -12,8 +12,9 @@ from v4ult_hub.vault_api import GuardedRoute
 class _Change(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    category: Literal[CATEGORIES] | None = None
-    notify: bool | None = None
+    # "auto" drops the user's choice: the rules decide again.
+    category: Literal[(*CATEGORIES, "auto")] | None = None
+    notify: bool | Literal["auto"] | None = None
     completed: bool | None = None
 
 

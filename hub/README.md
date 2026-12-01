@@ -323,7 +323,9 @@ can read is synced every 15 minutes, 30 days back to 90 days ahead.
 - `deadline` and `urgent` notify by default and nag: 1 day before, every 2 hours from 12
   hours before, and every 2 hours for 3 days after, until marked complete. No nags from 23:00
   to 08:00 (Asia/Kuala_Lumpur); what fell in the night goes once at 08:00. A timed item is
-  due when it starts, an all-day one when its last day ends.
+  due, and then overdue, when it starts. An all-day one counts from the start of its last day
+  (the first nag is at 08:00 the day before) and is overdue when that day ends. What was
+  already overdue at the first sync is not nagged.
 - `event` and `holiday` are silent until switched on: an event 30 minutes before (all-day:
   08:00 that day), a holiday at 08:00 that day.
 - Category and notification choices hold for every occurrence, completion for one. A moved
@@ -331,7 +333,22 @@ can read is synced every 15 minutes, 30 days back to 90 days ahead.
 - Agents read it with the MCP tool `calendar_events` or `GET /vault/v1/calendar`; the
   dashboard uses `/app/v1/calendar`. It is not part of note search.
 - Notifications need [Push reminders](#push-reminders) set up.
-- A failed sync keeps the last events and says so in the `error` field.
+- A failed sync keeps the last events and says so in the `error` field. After a refused
+  sign-in the wait doubles, from 15 minutes to at most 6 hours, until a sync works.
+- An event that repeats hourly or more often is skipped, and `error` says so.
+
+### Calendar API
+
+On the dashboard listener, with its owner check:
+
+| Route | Body or query | Answer |
+| --- | --- | --- |
+| `GET /app/v1/calendar` | `start`, `end` (ISO, optional) | `{synced_at, error, events}` |
+| `PATCH /app/v1/calendar/{key}` | `category`, `notify`, `completed`, each optional | the event |
+| `POST /app/v1/calendar/sync` | none | 202; ignored within 60 s of the last try |
+
+`category` is `holiday`, `event`, `deadline`, `urgent` or `auto`; `notify` is `true`, `false`
+or `"auto"`. `auto` removes your choice, so the rules decide again.
 
 Enable (once, on the laptop, as `kihurn`), with an app-specific password made at
 [account.apple.com](https://account.apple.com). This asks for both values and appends them to

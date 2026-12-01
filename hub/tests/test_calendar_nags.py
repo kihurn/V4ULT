@@ -107,11 +107,18 @@ def test_nothing_is_sent_in_quiet_hours_even_when_a_send_failed(env, phone):
 def test_all_day_deadlines_are_due_when_the_day_ends(env, phone):
     env.add(vevent(summary="Report due", start="20261203"))
     env.sync()
-    # Due at midnight after the 3rd: a day before is quiet, 12 hours before is noon.
-    assert phone.run(kl(1, 9), kl(3, 14, 5)) == [kl(3, 8), kl(3, 12), kl(3, 14)]
+    # Counted from the start of the 3rd: a day before is quiet, 12 hours before is noon.
+    assert phone.run(kl(1, 9), kl(3, 10, 5)) == [
+        kl(2, 8),
+        *[kl(2, hour) for hour in range(12, 23, 2)],
+        kl(3, 8),
+        kl(3, 10),
+    ]
+    assert {payload["title"] for _, payload in phone.sent} == {"Report due"}  # not yet over
     first = phone.sent[0][1]
     assert (first["title"], first["due"], first["remind"]) == ("Report due", "2026-12-03", "")
-    later = phone.run(kl(4, 8), kl(9, 0))
+    later = phone.run(kl(3, 22), kl(9, 0))
+    assert later[:2] == [kl(3, 22), kl(4, 8)]
     assert later[-1] == kl(6, 22)  # midnight on the 7th is quiet, and 08:00 is past three days
     assert phone.sent[-1][1]["title"] == "Overdue: Report due"
 
@@ -183,3 +190,35 @@ def test_a_failing_source_does_not_stop_the_reminders(env, phone, tmp_path):
     note = "---\ntype: task\nremind: 2026-12-01T09:00\n---\n"
     (tmp_path / "vault" / "Tasks" / "Pay.md").write_text(note, encoding="utf-8")
     assert phone.run(kl(1, 9), kl(1, 9)) == [kl(1, 9)]
+
+
+def test_a_longer_all_day_deadline_counts_from_its_last_day(env, phone):
+    env.add(vevent(summary="Project", start="20261203", end="20261206"))  # the 3rd to the 5th
+    env.sync()
+    assert phone.run(kl(1, 9), kl(4, 9)) == [kl(4, 8)]
+
+
+# -- what was already over when the calendar was first synced
+
+
+def test_the_first_sync_does_not_nag_what_was_already_over(env, phone):
+    env.add(vevent(uid="1", summary="Past due", start="20261130T140000"))
+    env.add(vevent(uid="2", summary="Past report", start="20261130"))
+    env.add(vevent(uid="3", summary="Essay due", start="20261201T140000"))
+    env.sync()  # on the 1st at 09:00
+    env.now += 86400
+    env.sync()  # a later sync does not move the line
+    env.calendar = env.new()
+    phone.push = phone.new()
+    phone.run(kl(1, 9), kl(2, 12))
+    assert {payload["title"] for _, payload in phone.sent} == {"Essay due", "Overdue: Essay due"}
+
+
+def test_a_failed_first_attempt_does_not_count_as_the_first_sync(env, phone):
+    env.add(vevent(summary="Essay due", start="20261201T140000"))
+    env.error = ConnectionError()
+    env.sync()
+    env.error = None
+    env.now = kl(2, 9).timestamp()
+    env.sync()
+    assert phone.run(kl(2, 10), kl(2, 12)) == []

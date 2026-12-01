@@ -121,7 +121,37 @@ def test_an_endless_rule_stays_inside_the_window():
 @pytest.mark.parametrize("frequency", ["SECONDLY", "MINUTELY", "HOURLY"])
 def test_a_flood_of_occurrences_is_refused(frequency):
     with pytest.raises(ValueError):
-        occurrences(ics(vevent(extra=f"RRULE:FREQ={frequency}")), *WINDOW)
+        occurrences(ics(vevent(extra=f"RRULE:FREQ={frequency};COUNT=2")), *WINDOW)
+
+
+def test_many_occurrences_a_day_are_kept_up_to_a_limit():
+    def daily(per_day):
+        hours = ",".join(str(hour) for hour in range(per_day))
+        return ics(vevent(start="20261101T000000", extra=f"RRULE:FREQ=DAILY;BYHOUR={hours}"))
+
+    assert len(starts(daily(20))) > 2000
+    with pytest.raises(ValueError):
+        occurrences(daily(24).replace("BYHOUR", "BYMINUTE=0,30;BYHOUR"), *WINDOW)
+
+
+@pytest.mark.parametrize("length", ["PT5H", "PT0S", "P0D"])
+def test_an_all_day_event_shorter_than_a_day_lasts_the_day(length):
+    (item,) = occurrences(ics(vevent(start="20261203", extra=f"DURATION:{length}")), *WINDOW)
+    assert (item.start, item.end) == (date(2026, 12, 3), date(2026, 12, 4))
+
+
+def test_a_repeating_all_day_event_with_a_short_duration():
+    rule = "DURATION:PT5H\r\nRRULE:FREQ=WEEKLY;COUNT=2"
+    found = occurrences(ics(vevent(start="20261203", extra=rule)), *WINDOW)
+    assert [(i.start, i.end) for i in found] == [
+        (date(2026, 12, 3), date(2026, 12, 4)),
+        (date(2026, 12, 10), date(2026, 12, 11)),
+    ]
+
+
+def test_an_all_day_event_keeps_a_longer_duration():
+    (item,) = occurrences(ics(vevent(start="20261203", extra="DURATION:P3D")), *WINDOW)
+    assert item.end == date(2026, 12, 6)
 
 
 def test_utc_floating_and_zoned_times_become_kuala_lumpur():
@@ -298,6 +328,21 @@ def test_notify_follows_the_chosen_category_until_set(env):
     assert env.calendar.change(key, category="deadline")["notify"] is True
 
 
+def test_auto_gives_a_choice_back_to_the_rules(env):
+    env.add(weekly())
+    key = env.sync()["events"][0]["key"]
+    env.calendar.change(key, category="holiday", notify=True, completed=True)
+    event = env.calendar.change(key, category="auto")
+    assert (event["category"], event["notify"], event["completed"]) == ("deadline", True, True)
+    env.calendar.change(key, category="holiday")
+    event = env.calendar.change(key, notify="auto")
+    assert (event["category"], event["notify"]) == ("holiday", False)
+    env.calendar.change(key, category="auto")
+    assert env.calendar._rows("SELECT * FROM overrides") == []
+    assert [e["category"] for e in env.calendar.listing()["events"]] == ["deadline"] * 2
+    assert env.calendar.change(key, category="auto", notify="auto")["notify"] is True
+
+
 def test_changing_an_unknown_event(env):
     assert env.calendar.change("0" * 32, completed=True) is None
 
@@ -366,3 +411,62 @@ def test_without_credentials(tmp_path):
     assert calendar.change("x", completed=True) is None
     assert list(calendar.due(NOW.timestamp())) == []
     assert not (tmp_path / "calendar.sqlite").exists()
+
+
+def test_an_event_repeating_hourly_is_named_in_the_error_and_the_rest_synced(env):
+    env.add(vevent(uid="h", extra="RRULE:FREQ=HOURLY;COUNT=3"))
+    env.add(vevent(uid="ok", summary="kept"))
+    result = env.sync()
+    assert result["error"] == ("sync incomplete: 1 event(s) repeating hourly or more often skipped")
+    assert env.titles() == ["kept"]
+    env.calendars["Home"].append("broken")
+    env.calendars["Uni"] = None
+    assert env.sync()["error"] == (
+        "sync incomplete: 1 calendar(s) and 1 event(s) could not be read; "
+        "1 event(s) repeating hourly or more often skipped"
+    )
+
+
+# -- how often it tries
+
+
+def refused():
+    return AuthorizationError(url="https://x", reason="no")
+
+
+def test_a_refused_sign_in_backs_off_to_six_hours_until_it_works(env):
+    waits = []
+    env.error = refused()
+    for _ in range(8):
+        env.calendar.sync()
+        waits.append(env.calendar.pause / 60)
+    assert waits == [15, 30, 60, 120, 240, 360, 360, 360]
+    assert env.calendar.listing()["error"].startswith("sign-in failed")
+    env.error = ConnectionError()
+    env.calendar.sync()
+    assert env.calendar.pause == 360 * 60  # no success yet
+    env.error = None
+    env.add(vevent())
+    env.calendar.sync()
+    assert env.calendar.pause == 15 * 60
+    env.error = refused()
+    env.calendar.sync()
+    assert env.calendar.pause == 15 * 60
+
+
+def test_a_manual_sync_within_a_minute_of_the_last_try_is_ignored(env):
+    woken = env.calendar._wake.is_set
+    env.calendar.wake()
+    assert woken()  # nothing tried yet
+    env.calendar._wake.clear()
+    env.error = refused()
+    env.calendar.sync()
+    env.now += 59
+    env.calendar.wake()
+    assert not woken()
+    env.calendar.wake(force=True)  # to stop
+    assert woken()
+    env.calendar._wake.clear()
+    env.now += 1
+    env.calendar.wake()
+    assert woken()

@@ -36,17 +36,20 @@ _HOST = re.compile(r"([a-z0-9-]+\.)*icloud\.com")
 _READS = ("GET", "OPTIONS", "PROPFIND", "REPORT")
 _TIMEOUT_S = 30
 _EVERY_S = 15 * 60.0
+# After a refused sign-in the wait doubles up to this: repeats can lock the Apple ID.
+_SLOWEST_S = 6 * 3600.0
+_AGAIN_S = 60.0  # a sync asked for sooner after the last try is ignored
 
 # Asia/Kuala_Lumpur has no daylight saving, and Windows has no zone database.
 _ZONE = timezone(timedelta(hours=8))
 _PAST = timedelta(days=30)
 _AHEAD = timedelta(days=90)
-_MOST = 500  # occurrences of one calendar object in the window; past that it is nonsense
+_MOST = 3000  # occurrences of one calendar object in the window; past that it is nonsense
 
 _HOUR = 3600.0
-# A deadline's nags, in seconds from when it is due: a day before, then every two hours
-# from twelve hours before to three days after.
-_SLOTS = (-24 * _HOUR, *(hour * _HOUR for hour in range(-12, 73, 2)))
+# A deadline's nags: a day before it is due, then every two hours from twelve hours before
+# until three days after it is overdue.
+_FIRST_NAG, _STEADY, _EVERY_NAG = -24 * _HOUR, -12 * _HOUR, 2 * _HOUR
 _LAST_NAG = 72 * _HOUR
 _QUIET_FROM, _QUIET_TO = 23, 8  # Kuala Lumpur hours without nags
 _EARLY = 30 * 60  # how long before an event its push goes
@@ -123,6 +126,10 @@ def icloud_fetch(user: str, password: str) -> Fetch:
     return fetch
 
 
+class _TooOften(ValueError):
+    """An event that repeats hourly or more often: too slow to expand, and not a plan."""
+
+
 @dataclass(frozen=True)
 class Occurrence:
     uid: str
@@ -163,9 +170,14 @@ def occurrences(text: str, start: datetime, end: datetime) -> list[Occurrence]:
     found = []
     parsed = icalendar.Calendar.from_ical(text)
     for part in parsed.walk("VEVENT"):
-        # Expanding these takes minutes before the count below could stop it.
-        if {"SECONDLY", "MINUTELY"} & set(part.get("RRULE", {}).get("FREQ", [])):
-            raise ValueError("repeats too often")
+        # Expanding these can take minutes before the count below could stop it.
+        if {"SECONDLY", "MINUTELY", "HOURLY"} & set(part.get("RRULE", {}).get("FREQ", [])):
+            raise _TooOften("repeats too often")
+        # All day with a length in hours: the expansion would make it a timed event.
+        start_of = part.get("DTSTART")
+        if "DURATION" in part and start_of and not isinstance(start_of.dt, datetime):
+            first, length = start_of.dt, part.pop("DURATION").dt
+            part.add("DTEND", max(first + length, first + timedelta(days=1)))
     events = recurring_ical_events.of(parsed)
     for number, event in enumerate(events.after(start)):
         begins = _local(event["DTSTART"].dt)
@@ -180,7 +192,9 @@ def occurrences(text: str, start: datetime, end: datetime) -> list[Occurrence]:
         elif "DURATION" in event:
             ends = begins + event["DURATION"].dt
         else:
-            ends = begins if isinstance(begins, datetime) else begins + timedelta(days=1)
+            ends = begins
+        if not isinstance(begins, datetime):  # all day: at least that day
+            ends = max(ends, begins + timedelta(days=1))
         title = str(event.get("SUMMARY", "")).strip()
         # An event without a UID is against the standard; its title and time stand in.
         uid = str(event.get("UID") or f"{title}\n{begins.isoformat()}")
@@ -256,23 +270,38 @@ def _after_quiet(stamp: float) -> float:
     return morning.timestamp()
 
 
-def _nag(deadline: float, now: float) -> float | None:
+def _nag(due: float, overdue: float, now: float) -> float | None:
     """When the latest nag due by now was to go. Earlier ones are never made up for."""
     if _quiet(datetime.fromtimestamp(now, _ZONE)):
         return None
-    times = (_after_quiet(deadline + slot) for slot in _SLOTS)
-    return max((at for at in times if at <= min(now, deadline + _LAST_NAG)), default=None)
+    last = overdue + _LAST_NAG
+    slots = [due + _FIRST_NAG]
+    slot = due + _STEADY
+    while slot <= last:
+        slots.append(slot)
+        slot += _EVERY_NAG
+    times = (_after_quiet(slot) for slot in slots)
+    return max((at for at in times if at <= min(now, last)), default=None)
 
 
-def _reminder(row: sqlite3.Row, event: dict, now: float) -> tuple[float, str] | None:
+def _overdue_from(row: sqlite3.Row) -> float:
+    """An all-day item is overdue when its last day ends, a timed one when it starts."""
+    return row["ends"] if row["all_day"] else row["starts"]
+
+
+def _reminder(
+    row: sqlite3.Row, event: dict, now: float, known_since: float
+) -> tuple[float, str] | None:
     """``(time, title)`` of the push this event has due, if any."""
     if event["nag"]:
-        # An all-day item is due when its last day ends.
-        deadline = row["ends"] if event["all_day"] else row["starts"]
-        at = _nag(deadline, now)
+        overdue = _overdue_from(row)
+        if overdue < known_since:  # over before the first sync: not news
+            return None
+        # An all-day item's nags count from the start of its last day.
+        at = _nag(overdue - 24 * _HOUR if event["all_day"] else overdue, overdue, now)
         if at is None:
             return None
-        return at, f"Overdue: {event['title']}" if at > deadline else event["title"]
+        return at, f"Overdue: {event['title']}" if at > overdue else event["title"]
     if event["all_day"] or event["category"] == "holiday":
         day = date.fromisoformat(event["start"][:10])
         at = (_instant(day) + timedelta(hours=_QUIET_TO)).timestamp()
@@ -294,6 +323,9 @@ class ICloudCalendar:
         self._lock = threading.RLock()  # the sync, the scheduler and the requests share it
         self._syncing = threading.Lock()
         self._wake = threading.Event()
+        self._tried: float | None = None  # when the last sync began
+        self._refusals = 0  # refused sign-ins since the last success
+        self.pause = _EVERY_S  # until the next sync, unless woken
         self._db = None
         if fetch is None:
             return
@@ -334,18 +366,23 @@ class ICloudCalendar:
         if not self.enabled:
             return
         with self._syncing:
+            self._tried = self._clock()
             try:
-                self._sync()
+                if self._sync():
+                    self._refusals, self.pause = 0, _EVERY_S
             except Exception as error:  # noqa: BLE001 - it is shown, and tried again
                 log.warning("calendar sync failed: %s", type(error).__name__)
                 if isinstance(error, AuthorizationError):
                     text = "sign-in failed: check the Apple ID and the app-specific password"
+                    self._refusals += 1
+                    doubled = _EVERY_S * 2 ** min(self._refusals - 1, 10)
+                    self.pause = min(doubled, _SLOWEST_S)
                 else:
                     text = f"sync failed ({type(error).__name__})"
                 self._failed(text)
 
     def run(self, stop: threading.Event) -> None:
-        """Sync now, then every 15 minutes or when woken, until ``stop``."""
+        """Sync now, then every ``pause`` seconds or when woken, until ``stop``."""
         while True:
             self._wake.clear()  # before the check, so no ``wake`` after it is lost
             if stop.is_set():
@@ -354,25 +391,30 @@ class ICloudCalendar:
                 self.sync()
             except Exception as error:  # noqa: BLE001 - such as a full disk: try again
                 log.error("could not store the calendar: %s", type(error).__name__)
-            self._wake.wait(_EVERY_S)
+            self._wake.wait(self.pause)
 
-    def wake(self) -> None:
-        """Have ``run`` sync now, or end if it was told to stop."""
+    def wake(self, force: bool = False) -> None:
+        """Have ``run`` sync now. Ignored within a minute of the last try, unless forced
+        (which is how ``run`` is told to look at ``stop``).
+        """
+        if not force and self._tried is not None and 0 <= self._clock() - self._tried < _AGAIN_S:
+            return
         self._wake.set()
 
     def _failed(self, text: str) -> None:
         with self._lock, self._db:
             self._note("error", text)
 
-    def _sync(self) -> None:
+    def _sync(self) -> bool:
+        """False if the answer was unusable."""
         now = datetime.fromtimestamp(self._clock(), _ZONE)
         start, end = now - _PAST, now + _AHEAD
         calendars = self._fetch(start, end)
         if not calendars:  # an account always has one: the answer is wrong, not empty
             self._failed("sync failed: no calendars found")
-            return
+            return False
         rows: dict[str, tuple] = {}
-        unread, bad = [], 0
+        unread, bad, often = [], 0, 0
         # In a fixed order, so an event in two calendars always shows under the same one.
         for calendar in sorted(calendars, key=lambda c: (c.name, c.id)):
             if calendar.objects is None:
@@ -381,6 +423,10 @@ class ICloudCalendar:
             for text in calendar.objects:
                 try:
                     found = occurrences(text, start, end)
+                except _TooOften:
+                    log.warning("calendar event not read: it repeats too often")
+                    often += 1
+                    continue
                 except Exception as error:  # noqa: BLE001 - one event must not stop the rest
                     log.warning("calendar event not read: %s", type(error).__name__)
                     bad += 1
@@ -405,11 +451,14 @@ class ICloudCalendar:
                         ),
                     )
         problems = []
-        if unread:
-            problems.append(f"{len(unread)} calendar(s)")
+        unreadable = [f"{len(unread)} calendar(s)"] if unread else []
         if bad:
-            problems.append(f"{bad} event(s)")
-        error = f"sync incomplete: {' and '.join(problems)} could not be read" if problems else None
+            unreadable.append(f"{bad} event(s)")
+        if unreadable:
+            problems.append(f"{' and '.join(unreadable)} could not be read")
+        if often:
+            problems.append(f"{often} event(s) repeating hourly or more often skipped")
+        error = f"sync incomplete: {'; '.join(problems)}" if problems else None
         with self._lock, self._db:
             keep = ",".join("?" * len(unread))
             self._db.execute(f"DELETE FROM events WHERE source NOT IN ({keep})", unread)
@@ -418,6 +467,10 @@ class ICloudCalendar:
             )
             self._note("synced_at", _text(now))
             self._note("error", error)
+            self._db.execute(
+                "INSERT OR IGNORE INTO meta VALUES ('first_synced_at', ?)", (_text(now),)
+            )
+        return True
 
     # -- reading and changing
 
@@ -449,12 +502,13 @@ class ICloudCalendar:
         self,
         key: str,
         category: str | None = None,
-        notify: bool | None = None,
+        notify: bool | str | None = None,
         completed: bool | None = None,
     ) -> dict | None:
         """The changed event, or None if there is no such event.
 
         ``category`` and ``notify`` hold for every occurrence, ``completed`` for this one.
+        None leaves a value as it is; ``"auto"`` gives it back to the rules.
         """
         if not self.enabled:
             return None
@@ -464,12 +518,17 @@ class ICloudCalendar:
                 return None
             with self._db:
                 if category is not None or notify is not None:
-                    self._db.execute(
-                        "INSERT INTO overrides VALUES (?,?,?) ON CONFLICT(uid) DO UPDATE SET "
-                        "category = coalesce(excluded.category, category), "
-                        "notify = coalesce(excluded.notify, notify)",
-                        (rows[0]["uid"], category, notify),
-                    )
+                    uid = rows[0]["uid"]
+                    chosen = [
+                        rows[0][name] if new is None else None if new == "auto" else new
+                        for name, new in (("category", category), ("notify", notify))
+                    ]
+                    if chosen == [None, None]:
+                        self._db.execute("DELETE FROM overrides WHERE uid = ?", (uid,))
+                    else:
+                        self._db.execute(
+                            "INSERT OR REPLACE INTO overrides VALUES (?,?,?)", (uid, *chosen)
+                        )
                 if completed:
                     self._db.execute("INSERT OR IGNORE INTO completed VALUES (?)", (key,))
                 elif completed is not None:
@@ -487,11 +546,15 @@ class ICloudCalendar:
             return
         # Nothing further out has anything due yet, and nothing older is still nagged.
         span = (now - 5 * 24 * _HOUR, now + 2 * 24 * _HOUR)
+        first = self._rows("SELECT value FROM meta WHERE key = 'first_synced_at'")
+        if not first:
+            return  # never synced: there is nothing stored
+        known_since = datetime.fromisoformat(first[0]["value"]).timestamp()
         for row in self._rows(_SELECT + " WHERE e.ends >= ? AND e.starts <= ?", span):
             event = _event(row)
             if not event["notify"] or event["completed"]:
                 continue
-            found = _reminder(row, event, now)
+            found = _reminder(row, event, now, known_since)
             if found is None:
                 continue
             at, title = found

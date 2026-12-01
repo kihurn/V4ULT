@@ -135,7 +135,7 @@ def main(argv: list[str] | None = None) -> None:
         http.run()
     finally:
         stop.set()
-        core.calendar.wake()
+        core.calendar.wake(force=True)
         for server in others.values():
             server.should_exit = True
         for thread in (*listeners, watcher, scheduler, syncer):
