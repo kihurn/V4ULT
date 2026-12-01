@@ -68,6 +68,20 @@ class VaultSearchRequest(BaseModel):
     expand_links: bool = False
 
 
+class RelatedNote(BaseModel):
+    path: str
+    title: str
+    type: str | None
+    snippet: str
+
+
+class RelatedResponse(BaseModel):
+    path: str
+    links: list[RelatedNote]
+    backlinks: list[RelatedNote]
+    unresolved: list[str]
+
+
 class DocumentOp(BaseModel):
     """One change to a document, as kept in the deferred queue."""
 

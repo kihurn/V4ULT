@@ -37,6 +37,7 @@ TOOLS = {
     "append_to_document",
     "check_item",
     "delete_document",
+    "related_notes",
 }
 FACT = {"op": "upsert", "type": "person", "entity": "Mom", "fact": "Likes ramen", "source": "t"}
 LIST = {"folder": "Lists", "title": "Groceries", "source": "t"}
@@ -545,3 +546,17 @@ def test_refused_host_and_origin_are_not_logged(env, caplog, header, status):
     res = post(env, headers=AUTH | {header: f"{MARK} zq"}, json=INITIALIZE)
     assert res.status_code == status
     assert MARK not in res.text and MARK not in caplog.text
+
+
+def test_related_notes_tool(env):
+    body = "see [[Profile]] [[Gone]]"
+    env.ok("create_document", folder="Notes", title="Trip", body=body, source="t")
+    assert env.ok("related_notes", note_path="Assistant/Profile.md") == {
+        "path": "Assistant/Profile.md",
+        "links": [],
+        "backlinks": [{"path": "Notes/Trip.md", "title": "Trip", "type": "notes", "snippet": body}],
+        "unresolved": [],
+    }
+    assert env.ok("related_notes", note_path="Notes/Trip.md")["unresolved"] == ["Gone"]
+    assert env.error("related_notes", note_path=f"../{MARK}.md").endswith("invalid request")
+    assert env.error("related_notes", note_path=f"{MARK}.md").endswith("not found")

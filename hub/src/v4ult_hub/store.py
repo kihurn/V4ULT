@@ -246,6 +246,17 @@ class Store:
         )
         return rows[0][0] if rows else None
 
+    def note_meta(self, note_path: str) -> NoteMeta | None:
+        rows = self._query(
+            "SELECT path, title, type, created, updated FROM notes WHERE path = ?", (note_path,)
+        )
+        return NoteMeta(*rows[0]) if rows else None
+
+    def links(self, note_path: str) -> list[str]:
+        """The link targets of a note as typed, unique, in the order they appear."""
+        rows = self._query("SELECT target FROM links WHERE source = ? ORDER BY rowid", (note_path,))
+        return list(dict.fromkeys(row[0] for row in rows))
+
     def backlinks(self, note_path: str) -> list[str]:
         """Other notes holding a link that ``resolve_link`` sends to ``note_path``, sorted."""
         rows = self._query(
