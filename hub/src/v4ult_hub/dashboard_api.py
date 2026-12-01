@@ -36,17 +36,27 @@ class _Route(GuardedRoute):
         return (422 if status == 400 else status), detail
 
 
+# Checked on every launch, so a home-screen app finds a new build. Hashed assets never change.
+_NO_CACHE = {"index.html", "sw.js", "registerSW.js", "manifest.webmanifest"}
+
+
 class _Spa(StaticFiles):
     """The built front end: a path that is no file is one of the app's own screens."""
 
     async def get_response(self, path: str, scope):
+        # ``path`` has this system's separators.
+        parts = Path(path).parts
         try:
-            return await super().get_response(path, scope)
+            response = await super().get_response(path, scope)
         except StarletteHTTPException as error:
-            # ``path`` has this system's separators.
-            if error.status_code != 404 or Path(path).parts[:1] == ("app",):
+            if error.status_code != 404 or parts[:1] == ("app",):
                 raise
-            return await super().get_response("index.html", scope)
+            response, parts = await super().get_response("index.html", scope), ()
+        if parts[:1] == ("assets",):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        elif not parts or parts[-1] in _NO_CACHE:  # no parts: the app's root or one of its screens
+            response.headers["Cache-Control"] = "no-cache"
+        return response
 
 
 def _router(core: HubCore) -> APIRouter:
