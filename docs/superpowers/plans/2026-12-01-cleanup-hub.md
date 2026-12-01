@@ -29,9 +29,9 @@ starts the nightly thread.
 
 ## Steps (TDD, one commit each)
 
-- [ ] 1. Checks: reminder mismatch, empty note, broken link, sync conflict.
-- [ ] 2. Check: link suggestions.
-- [ ] 3. Run, report store, dismiss.
-- [ ] 4. Apply fixes.
-- [ ] 5. Routes, nightly thread, README.
+- [x] 1. Checks: reminder mismatch, empty note, broken link, sync conflict.
+- [x] 2. Check: link suggestions.
+- [x] 3. Run, report store, dismiss.
+- [x] 4. Apply fixes.
+- [x] 5. Routes, nightly thread, README.
 - [ ] 6. `uv run pytest -m "not slow"`, ruff, trial on a copy of the laptop vault.
