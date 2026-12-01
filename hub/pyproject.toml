@@ -14,6 +14,10 @@ dependencies = [
     "mcp>=2,<3",
     "pydantic-settings",
     "va-contracts",
+    "pywebpush>=2.5,<3",
+    "py-vapid>=1.9,<2",
+    "cryptography",
+    "requests",
 ]
 
 [project.scripts]
