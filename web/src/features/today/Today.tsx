@@ -1,6 +1,10 @@
 import { ChevronRight } from 'lucide-react'
 import { useMemo } from 'react'
 import { DotText } from '../../components/DotText'
+import { deadlines, eventsOn, isOverdue, needsDone } from '../calendar/calendar'
+import { CalendarNotice, EventRow } from '../calendar/CalendarParts'
+import { useEventSheet } from '../calendar/EventSheet'
+import type { Calendar } from '../calendar/useCalendar'
 import type { LocalDoc } from '../../sync/db'
 import type { SyncStatus } from '../../sync/useSync'
 import { blankDraft, displayTitle, isAssistant, preview } from '../notes/notes'
@@ -12,6 +16,7 @@ import { useLive } from '../../lib/presence'
 type Props = {
   docs: LocalDoc[]
   sync: SyncStatus
+  calendar: Calendar
   onTick: (item: Reminder) => void
   onOpen: (path: string) => void
 }
@@ -30,11 +35,17 @@ export function syncLine(sync: SyncStatus): string {
   return `${base} · ${last}`
 }
 
-export function Today({ docs, sync, onTick, onOpen }: Props) {
+export function Today({ docs, sync, calendar, onTick, onOpen }: Props) {
   const live = useLive()
   const today = useToday()
   const groups = useMemo(() => groupReminders(docs, today), [docs, today])
   const due = [...groups.overdue, ...groups.today]
+  // Open deadlines that are past keep nagging, so they stay on top until completed.
+  const overdue = deadlines(calendar.events).open.filter((e) => isOverdue(e))
+  const events = [...overdue, ...eventsOn(calendar.events, today).filter((e) => !overdue.includes(e))]
+  // "Nothing due" would be wrong under a deadline that is still open.
+  const deadlineToday = events.some((e) => needsDone(e) && !e.completed)
+  const { show, sheet } = useEventSheet(calendar)
   const recent = useMemo(
     () =>
       docs
@@ -83,6 +94,23 @@ export function Today({ docs, sync, onTick, onOpen }: Props) {
           </div>
         </section>
       )}
+      <section className="group" aria-label="Calendar">
+        <h2 className="group-label">
+          Calendar
+          {events.length > 0 && <span className="count">{events.length}</span>}
+        </h2>
+        <CalendarNotice calendar={calendar} sheetOpen={sheet !== null} />
+        {events.length > 0 && (
+          <ul className="rows glass card" data-live={live}>
+            {events.map((event) => (
+              <EventRow key={event.key} event={event} today={today} onShow={show} />
+            ))}
+          </ul>
+        )}
+        {!events.length && calendar.loaded && !calendar.syncError && (
+          <p className="empty">Nothing in the calendar today.</p>
+        )}
+      </section>
       <section className="group" aria-label="Due">
         <h2 className={`group-label ${groups.overdue.length ? 'danger' : ''}`}>
           Due
@@ -95,7 +123,7 @@ export function Today({ docs, sync, onTick, onOpen }: Props) {
             ))}
           </ul>
         ) : (
-          <p className="empty">Nothing due today.</p>
+          <p className="empty">{deadlineToday ? 'No reminders due today.' : 'Nothing due today.'}</p>
         )}
       </section>
       <section className="group" aria-label="Recent notes">
@@ -119,6 +147,7 @@ export function Today({ docs, sync, onTick, onOpen }: Props) {
           <p className="empty">No notes yet.</p>
         )}
       </section>
+      {sheet}
     </div>
   )
 }

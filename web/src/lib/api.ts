@@ -97,3 +97,27 @@ export const applyCleanup = async (ids: string[]) =>
 export async function dismissCleanup(ids: string[]): Promise<void> {
   await request('cleanup/dismiss', 'POST', { ids })
 }
+
+export type CalendarEvent = {
+  /** uid + occurrence start. */
+  key: string
+  uid: string
+  title: string
+  /** ISO date-time, or a date for an all-day event. `end` is exclusive. */
+  start: string
+  end: string | null
+  all_day: boolean
+  location: string | null
+  calendar: string
+  category: 'holiday' | 'event' | 'deadline' | 'urgent'
+  notify: boolean
+  nag: boolean
+  completed: boolean
+}
+export type CalendarData = { synced_at: string | number | null; error: string | null; events: CalendarEvent[] }
+export type CalendarChange = Partial<Pick<CalendarEvent, 'category' | 'notify' | 'completed'>>
+
+export const getCalendar = (start: string, end: string) =>
+  json<CalendarData>(request(`calendar?${new URLSearchParams({ start, end })}`))
+export const patchEvent = (key: string, change: CalendarChange) =>
+  json<CalendarEvent>(request(`calendar/${encodeURIComponent(key)}`, 'PATCH', change))
