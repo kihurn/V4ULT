@@ -13,13 +13,11 @@ type Result =
 const MOVED = 'The note changed since this preview. Run Clean up again.'
 
 const failure = (e: unknown) =>
-  e instanceof ApiError && e.status === 503
-    ? 'Desktop is off, try later'
-    : e instanceof TooLargeError
-      ? 'This note is too large to clean up.'
-      : e instanceof ApiError
-        ? `Clean up failed (${e.status}).`
-        : 'Could not reach the hub, or it took too long.'
+  e instanceof TooLargeError
+    ? 'This note is too large to clean up.'
+    : e instanceof ApiError
+      ? `Clean up failed (${e.status}).`
+      : 'Could not reach the hub, or it took too long.'
 
 /** The preview: every proposed change with a tick, applied to the editor in one step. */
 export function CleanSheet({ view, path, onClose }: { view: EditorView; path: string; onClose: () => void }) {
