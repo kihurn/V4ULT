@@ -34,4 +34,4 @@ starts the nightly thread.
 - [x] 3. Run, report store, dismiss.
 - [x] 4. Apply fixes.
 - [x] 5. Routes, nightly thread, README.
-- [ ] 6. `uv run pytest -m "not slow"`, ruff, trial on a copy of the laptop vault.
+- [x] 6. `uv run pytest -m "not slow"`, ruff, trial on a copy of the laptop vault.
