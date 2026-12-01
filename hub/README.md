@@ -219,6 +219,23 @@ Afterwards stop the bench instance with Ctrl+C and delete `/tmp/v4ult-bench`.
 30-110 ms per record (a 10k-record import: about 17 min), and every 409 on a re-run logs a
 hub WARNING.
 
+## Apple Notes import
+
+For a folder of exported `.md` files with an `Attachments/` folder. On the laptop, in `hub/`,
+with `V4ULT_HUB_TOKEN` set as under [Retrieval check](#retrieval-check) and exported:
+
+```sh
+.venv/bin/python scripts/import_apple_notes.py --export DIR --vault ~/vault \
+  --url http://127.0.0.1:8765 --preview PREVIEW_DIR
+```
+
+That is a dry run. `--apply` creates the notes in `Notes/` through the hub and copies the
+attachments to `Notes/Attachments/`. Nothing is overwritten, and a second run changes nothing.
+The hub writes the `# Title` line itself. `--title "FILE.md=New title"` renames a clashing note.
+`PREVIEW_DIR/suggestions.json` lists links that could be added; pass the entries you approve
+back with `--links FILE`. They apply only to notes that the run creates. The preview quotes
+note lines, so keep it out of the repository.
+
 ## Dashboard
 
 The notes app in `web/` is served by the hub on a third listener, `127.0.0.1:8767`, and published
