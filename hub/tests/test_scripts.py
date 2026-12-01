@@ -269,3 +269,43 @@ def test_script_without_a_token_exits_without_echo(script, monkeypatch, capsys, 
     output = capsys.readouterr()
     assert "no token: set V4ULT_HUB_TOKEN" in output.err
     assert "PRIVMARK" not in output.err + output.out
+
+
+# -- eval_recall
+
+
+@pytest.fixture(scope="module")
+def eval_recall():
+    return load("eval_recall")
+
+
+def test_eval_recall_scores_both_modes(eval_recall, tmp_path):
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    (vault / "Mom.md").write_text("Mom is planning the [[Japan Trip]]", encoding="utf-8")
+    (vault / "Japan Trip.md").write_text("Nine days in December", encoding="utf-8")
+    client = client_for(build_hub(tmp_path, vault))
+    questions = [{"question": "Mom planning", "expected": ["Mom.md", "Japan Trip.md"]}]
+    [off], [on] = (eval_recall.run(client, TOKEN, questions, 1, expand) for expand in (False, True))
+    assert (off.recall, off.missed, off.notes) == (0.5, ["Japan Trip.md"], 1)
+    assert (on.recall, on.missed, on.notes) == (1.0, [], 2)
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["{", '{"question": "x"}', '{"question": "x", "expected": []}', '["x"]'],
+)
+def test_eval_recall_refuses_a_bad_question_file(eval_recall, tmp_path, line):
+    path = tmp_path / "questions.jsonl"
+    path.write_text(line + "\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="line 1"):
+        eval_recall.read_questions(path)
+
+
+def test_eval_example_expects_notes_that_exist(eval_recall):
+    example = SCRIPTS / "eval_example"
+    questions = eval_recall.read_questions(example / "questions.jsonl")
+    assert questions
+    for question in questions:
+        for rel in question["expected"]:
+            assert (example / "vault" / rel).is_file(), rel
