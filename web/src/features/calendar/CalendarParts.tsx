@@ -8,6 +8,9 @@ export const CategoryChip = ({ category }: { category: CalendarEvent['category']
   <span className={`chip cat-${category}`}>{category}</span>
 )
 
+/** The hub's own words often start with what happened ("sync incomplete: …"): those are not announced twice. */
+const syncLabel = (error: string) => (/^(sync|sign-in) /.test(error) ? `Calendar ${error}` : `Calendar sync failed: ${error}`)
+
 /** What is wrong with the calendar, said plainly; nothing when all is well. */
 export function CalendarNotice({ calendar }: { calendar: Calendar }) {
   const { offline, loaded, syncError, loadError, saveError } = calendar
@@ -27,7 +30,7 @@ export function CalendarNotice({ calendar }: { calendar: Calendar }) {
       {!loadError && notConnected && <p className="calendar-note">Calendar not connected</p>}
       {!loadError && syncError && !notConnected && (
         <p className="error-line" role="alert">
-          Calendar sync failed: {syncError}
+          {syncLabel(syncError)}
         </p>
       )}
       {saveError && (

@@ -194,6 +194,8 @@ it('goes read only when a change cannot reach the hub', async () => {
 it.each([
   ['not configured', 'Calendar not connected'],
   ['bad password', 'Calendar sync failed: bad password'],
+  ['sync incomplete: 1 event(s) could not be read', 'Calendar sync incomplete: 1 event(s)'],
+  ['sign-in failed: check the app-specific password', 'Calendar sign-in failed'],
 ])('says plainly when the hub reports "%s"', async (error, said) => {
   hubError = error
   events = []
