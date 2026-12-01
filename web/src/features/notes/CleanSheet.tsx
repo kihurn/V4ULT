@@ -42,12 +42,15 @@ export function CleanSheet({ view, path, onClose }: { view: EditorView; path: st
       (changes) => {
         if (request.signal.aborted) return
         const mapped = mapChanges(state, changes)
-        setResult(
-          // Nothing left to show, though the hub proposed changes, is not "already tidy".
-          mapped && (mapped.hunks.length || !mapped.skipped)
-            ? { state: 'ready', sent: state.doc, ...mapped }
-            : { state: 'error', message: 'The suggested changes do not match this note. Run Clean up again.' },
-        )
+        if (!mapped) {
+          return setResult({ state: 'error', message: 'The suggested changes do not match this note. Run Clean up again.' })
+        }
+        // Nothing left to show, though the hub proposed changes, is not "already tidy", and would come out the same again.
+        if (!mapped.hunks.length && mapped.skipped) {
+          const message = 'Every suggested change is on lines with mixed line endings, so none can be applied.'
+          return setResult({ state: 'error', message, final: true })
+        }
+        setResult({ state: 'ready', sent: state.doc, ...mapped })
       },
       (e) => !request.signal.aborted && setResult({ state: 'error', message: failure(e) }),
     )

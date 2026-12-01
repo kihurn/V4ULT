@@ -161,6 +161,14 @@ it('sends nothing for a note with a lone carriage return', async () => {
   expect(fetch).not.toHaveBeenCalled()
 })
 
+it('does not offer to run again when every change is on mixed line endings', async () => {
+  await render({ ...doc, text: 'a\r\nb\nc\n', version: 'v2' })
+  reply(200, { changes: [{ id: '1', start_line: 0, end_line: 2, before: 'a\nb', after: '- a b' }] })
+  await cleanUp()
+  expect(host.querySelector('[role=alert]')!.textContent).toContain('mixed line endings')
+  expect(button('Run again')).toBeUndefined()
+})
+
 it('adds no update listener as it renders and edits', async () => {
   const count = () => cm().state.facet(EditorView.updateListener).length
   expect(count()).toBe(2) // autosave, and the undo and redo state
