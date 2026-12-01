@@ -146,3 +146,54 @@ def test_an_unusable_due_costs_nothing_else(tasks, due):
     tasks.write(due="2026-12-03", name="Good", category="deadline", remind="nonsense")
     tasks.run(kl(3, 8), kl(3, 8))
     assert sorted(payload["title"] for _, payload in tasks.sent) == ["Bad", "Good"]
+
+
+def first_look(tasks, at):
+    """As if the hub with these schedules first ran at ``at``."""
+    (tasks.root / "data" / "push" / "since.json").unlink()
+    tasks.now = at.timestamp()
+    tasks.push = tasks.new()
+
+
+def test_slots_from_before_the_first_look_are_not_sent(tasks):
+    tasks.write(category="deadline")  # a slot on the 3rd at 08:00
+    tasks.write(due="2026-12-04", name="Trip")  # one on the 3rd at 20:00
+    first_look(tasks, kl(3, 21))
+    assert tasks.run(kl(3, 21), kl(3, 22)) == []
+    tasks.push = tasks.new()  # a restart does not move the line
+    assert tasks.run(kl(7, 9), kl(7, 10)) == [kl(7, 9)]
+
+
+def test_a_remind_from_before_the_first_look_still_goes(tasks):
+    tasks.write(category="deadline", remind="2026-12-03T08:30")
+    first_look(tasks, kl(3, 9))
+    assert tasks.run(kl(3, 9), kl(3, 10)) == [kl(3, 9)]
+    assert tasks.sent[0][1]["remind"] == "2026-12-03T08:30"
+
+
+@pytest.mark.parametrize("due", ["", '""'])
+def test_a_deadline_without_due_is_anchored_on_its_remind(tasks, due):
+    fields = {"category": "deadline", "remind": "2026-12-10T14:00"}
+    tasks.write(due=due, **fields)
+    assert tasks.run(kl(1, 9), kl(10, 16)) == [
+        kl(3, 8),
+        kl(7, 8),
+        kl(8, 8),
+        *day(10, last=16),  # 14:00 once: the remind and the slot are one push
+    ]
+    assert tasks.sent[-1][1] == {
+        "title": "Overdue: Essay",
+        "path": "Tasks/Essay.md",
+        "remind": "2026-12-10T14:00",
+        "due": "",
+    }
+
+
+def test_an_event_without_due_only_reminds(tasks):
+    tasks.write(due="", remind="2026-12-10T14:00")
+    assert tasks.run(kl(1, 9), kl(11, 0)) == [kl(10, 14)]
+
+
+def test_an_unusable_due_is_not_replaced_by_the_remind(tasks):
+    tasks.write(due="soon", category="deadline", remind="2026-12-10T14:00")
+    assert tasks.run(kl(1, 9), kl(11, 0)) == [kl(10, 14)]

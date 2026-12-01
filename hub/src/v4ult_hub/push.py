@@ -189,30 +189,40 @@ def _reminder(path: str, title: str, meta: dict) -> tuple[float, str, dict] | No
     stamp, remind = at.timestamp(), _minute(at)
     due = str(meta.get("due") or "")
     payload = {"title": title, "path": path, "remind": remind, "due": due}
-    # shortcut: a renamed note sends again within the 6 hours; track notes by an id in
-    # their frontmatter if that ever bothers.
+    # shortcut: a renamed note sends again within the 6 hours, this and the current ``due``
+    # slot (once, under the new path as its tag); track notes by an id in their
+    # frontmatter if that ever bothers.
     return stamp, f"{path}\n{remind}", payload
 
 
 def _scheduled(
     path: str, title: str, meta: dict, now: float, since: float
 ) -> tuple[float, str, dict] | None:
-    """The push the note's ``due`` and ``category`` ask for by now."""
-    start = _due_value(meta.get("due"))
+    """The push the note's ``due`` and ``category`` ask for by now, none from before
+    ``since``. A deadline without a ``due`` is due at its ``remind`` time.
+    """
+    category = "deadline" if str(meta.get("category")).strip().lower() == "deadline" else "event"
+    due = meta.get("due")
+    if due in (None, ""):
+        at = _when(meta.get("remind")) if category == "deadline" else None
+        start = at and at.astimezone(_ZONE)
+    else:
+        start = _due_value(due)
     if start is None:
         return None
-    category = "deadline" if str(meta.get("category")).strip().lower() == "deadline" else "event"
     timed = isinstance(start, datetime)
     end = None if timed else start + timedelta(days=1)
     found = push_due(category, start, end, now, since)
     if found is None:
         return None
     at, overdue = found
+    if at < since:  # from before these pushes were first looked at
+        return None
     payload = {
         "title": f"Overdue: {title}" if overdue else title,
         "path": path,
         "remind": _minute(start) if timed else "",
-        "due": str(meta["due"]),
+        "due": str(due or ""),
     }
     # Named by its minute like a ``remind``: one push when the two fall together.
     return at, f"{path}\n{_minute(datetime.fromtimestamp(at, _ZONE))}", payload
@@ -344,7 +354,7 @@ class Push:
         if sent != old:
             _save(self._sent, sent)
         since = _load(self._since).get("at")
-        if since is None:  # the first look: what is overdue by now is not news
+        if since is None:  # the first look: earlier slots and overdue tasks are not news
             since = now
             _save(self._since, {"at": since})
         for at, name, payload in self._due(now, since):

@@ -237,3 +237,36 @@ def test_a_failed_first_attempt_does_not_count_as_the_first_sync(env, phone):
     env.now = kl(2, 9).timestamp()
     env.sync()
     assert phone.run(kl(2, 10), kl(2, 12)) == []
+
+
+@pytest.mark.parametrize("clock", ["000000", "073000"])
+def test_a_deadline_before_eight_nags_from_the_day_before(env, phone, clock):
+    env.add(vevent(summary="Essay due", start=f"20261210T{clock}"))
+    env.sync()
+    assert phone.run(kl(1, 9), kl(10, 10)) == [
+        kl(3, 8),
+        kl(7, 8),
+        kl(8, 8),
+        *day(9),
+        *day(10, last=10),
+    ]
+    titles = {at: payload["title"] for at, payload in phone.sent}
+    assert titles[kl(9, 22)] == "Essay due"
+    assert titles[kl(10, 8)] == "Overdue: Essay due"
+
+
+# -- the deploy of these slots over a calendar synced before it
+
+
+def test_slots_from_before_the_first_run_are_not_sent(env, phone):
+    due_at_two(env)  # its first slot: the 3rd at 08:00
+    with env.calendar._db:
+        env.calendar._db.execute("DELETE FROM meta WHERE key = 'slots_since'")
+    env.now = kl(3, 9).timestamp()
+    env.calendar = env.new()
+    phone.push = phone.new()
+    assert phone.run(kl(3, 9), kl(3, 12)) == []
+    env.now = kl(7, 9).timestamp()
+    env.calendar = env.new()  # a restart does not move the line: 08:00 still goes
+    phone.push = phone.new()
+    assert phone.run(kl(7, 9), kl(7, 12)) == [kl(7, 9)]

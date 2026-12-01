@@ -366,3 +366,13 @@ def test_main_runs_the_sync_and_hands_the_nags_to_push(tmp_path, monkeypatch):
         signal.signal(signal.SIGTERM, before)
     assert [source.__name__ for source in pushes[0].sources] == ["due"]
     assert "calendar" not in {thread.name for thread in threading.enumerate()}
+
+
+@pytest.mark.parametrize(("old", "new"), [("urgent", "deadline"), ("holiday", "event")])
+def test_dashboard_takes_the_old_categories(hub, old, new):
+    client = dashboard(hub)
+    url = f"/app/v1/calendar/{hub.calendar.listing()['events'][0]['key']}"
+    changed = client.patch(url, json={"category": old})
+    assert (changed.status_code, changed.json()["category"]) == (200, new)
+    (row,) = hub.calendar._rows("SELECT category FROM overrides")
+    assert row["category"] == new

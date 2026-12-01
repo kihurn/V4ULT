@@ -274,6 +274,10 @@ class ICloudCalendar:
         self._db.executescript(_SCHEMA)
         with self._db:
             self._db.execute(_MIGRATION)
+            # Pushes timed before the first run with these slots are not made up.
+            self._db.execute(
+                "INSERT OR IGNORE INTO meta VALUES ('slots_since', ?)", (str(clock()),)
+            )
 
     @classmethod
     def from_settings(
@@ -491,6 +495,8 @@ class ICloudCalendar:
         if not first:
             return  # never synced: there is nothing stored
         known_since = datetime.fromisoformat(first[0]["value"]).timestamp()
+        (line,) = self._rows("SELECT value FROM meta WHERE key = 'slots_since'")
+        slots_since = float(line["value"])
         for row in self._rows(_SELECT + " WHERE e.ends >= ? AND e.starts <= ?", span):
             event = _event(row)
             if not event["notify"] or event["completed"]:
@@ -502,6 +508,8 @@ class ICloudCalendar:
             if found is None:
                 continue
             at, overdue = found
+            if at < slots_since:
+                continue
             title = f"Overdue: {event['title']}" if overdue else event["title"]
             payload = {
                 "title": title,

@@ -54,7 +54,10 @@ def push_due(
         return None
     last = overdue + _OVERDUE
     slots = [_clock(day - timedelta(days=before), _QUIET_TO) for before in _DAYS_BEFORE]
-    for number in range((last.date() - day).days + 1):
-        slots += [_clock(day + timedelta(days=number), hour) for hour in _NAG_HOURS]
+    # Due before the first nag of its day: they begin the day before, not once overdue.
+    early = not all_day and start.hour < _QUIET_TO
+    first = day - timedelta(days=1) if early else day
+    for number in range((last.date() - first).days + 1):
+        slots += [_clock(first + timedelta(days=number), hour) for hour in _NAG_HOURS]
     at = max((slot for slot in slots if slot <= min(moment, last)), default=None)
     return None if at is None else (at.timestamp(), at > overdue)

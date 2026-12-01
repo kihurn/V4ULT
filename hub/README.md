@@ -303,12 +303,14 @@ Calendar items and tasks share it. All times are Asia/Kuala_Lumpur.
 - `deadline`: at 08:00 7, 3 and 2 days before the due day, then every 2 hours from 08:00 to
   22:00 on that day and after it until completed, up to 3 days after it is overdue. A timed
   one is overdue from its time, an all-day one when its (last) day ends. Nothing is sent from
-  23:00 to 08:00. What was already overdue at the first sync (calendar) or the first check
-  (tasks) is not nagged.
+  23:00 to 08:00. For one timed before 08:00, the two-hourly pushes begin the day before.
+  A task without `due` is due at its `remind` time. What was already overdue at the first sync
+  (calendar) or the first check (tasks) is not nagged.
 - `event`: a timed one 1 hour before, at any hour; an all-day one at 20:00 the day before its
   (first) day.
 - A task's `remind` goes at its time, also at night. A scheduled push in the same minute is
   not sent a second time.
+- A scheduled push timed before the hub first ran with this schedule is not sent.
 
 ### Delivery
 
