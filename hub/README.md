@@ -396,6 +396,59 @@ Then `journalctl -u v4ult-hub -n 50 | grep -E 'calendar.*(failed|off|not )'` sho
 all is well. Running the first command again replaces the values (the last line for a name wins). Without both, the
 calendar is off and the routes answer `not configured`.
 
+## Format cleanup
+
+"Clean up" on a note (`POST /app/v1/format`, `{path, text}`) asks the desktop's Ollama to lay the
+text out in point form and returns line changes. It writes nothing. A change is offered only if
+the word lock passes: with Markdown marks removed, its words are exactly the old ones, in order.
+Frontmatter, code blocks, math, comments and tables are never sent. If the desktop is off the
+answer is 503.
+
+Settings: `V4ULT_HUB_OLLAMA_URL` (default `http://10.10.10.1:11434`),
+`V4ULT_HUB_OLLAMA_MODEL` (default `gemma4-12b-otto:latest`),
+`V4ULT_HUB_OLLAMA_TIMEOUT_S` (default 180).
+
+To let the laptop, and only the laptop, reach the desktop's Ollama over the cable, run on the
+desktop. First as yourself, then quit Ollama from the tray and start it again:
+
+```powershell
+[Environment]::SetEnvironmentVariable('OLLAMA_HOST','10.10.10.1:11434','User')
+```
+
+Then in an administrator PowerShell:
+
+```powershell
+New-NetFirewallRule -DisplayName "Ollama from laptop only" -Direction Inbound -Action Allow -Protocol TCP -LocalAddress 10.10.10.1 -LocalPort 11434 -RemoteAddress 10.10.10.2 -Profile Any
+```
+
+```powershell
+Get-NetFirewallApplicationFilter | Where-Object Program -like '*ollama*' | Get-NetFirewallRule | Format-Table DisplayName,Enabled,Action,Profile
+```
+
+Disable any broader allow rule the last command lists, or the new rule limits nothing.
+
+With this binding `127.0.0.1:11434` stops answering, which local clients such as
+`scripts/vault_chat.py` use by default. To keep it, leave `OLLAMA_HOST` on `127.0.0.1:11434`
+and forward the cable address instead (administrator, needs the IP Helper service); the
+firewall steps are the same:
+
+```powershell
+netsh interface portproxy add v4tov4 listenaddress=10.10.10.1 listenport=11434 connectaddress=127.0.0.1 connectport=11434
+```
+
+To tidy the `Assistant/` notes that changed since the last run (on the laptop, in `hub/`):
+
+```sh
+.venv/bin/python scripts/format_assistant.py --vault ~/vault --data-dir ~/.local/share/v4ult-hub
+```
+
+The script cannot tell the running hub that a write was its own, so the hub treats the notes it
+changed as edited by you for the grace period (`V4ULT_HUB_HUMAN_EDIT_GRACE_S`, 5 s): its own
+writes to them wait that long.
+
+Use the hub's own data directory. This is not part of a nightly run yet. `Assistant/Changelog.md`
+is left alone, and so are existing list items and `#` titles, which the memory writer matches on.
+
 ## Known contract gap
 
 The contract defines no request or response model for `POST /v1/lexicon`. The hub accepts and

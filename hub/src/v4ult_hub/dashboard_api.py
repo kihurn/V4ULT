@@ -25,6 +25,7 @@ from v4ult_hub.dashboard_models import (
     PutBody,
     TickBody,
 )
+from v4ult_hub.format import format_router
 from v4ult_hub.vault_api import GuardedRoute, run_search
 from v4ult_hub.vault_models import VaultSearchRequest
 
@@ -69,6 +70,8 @@ def _router(core: HubCore) -> APIRouter:
     @api.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    api.include_router(format_router(core.settings, _Route))
 
     # Plain "def": the core blocks, so FastAPI runs these in its thread pool.
     @api.post("/search")
