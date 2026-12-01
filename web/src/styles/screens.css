@@ -1,12 +1,18 @@
 /* App shell and screens: graphite cards on ink, a calm editor, iPhone safe areas first. */
 .pixel-background{position:fixed;inset:0;z-index:-1;pointer-events:none}
 .pixel-background canvas{display:block;width:100%;height:100%}
-.app{max-width:1180px;margin:auto;min-height:100svh;padding:0 calc(16px + var(--safe-right)) calc(112px + var(--safe-bottom)) calc(16px + var(--safe-left))}
+.app{max-width:1180px;margin:auto;min-height:100svh;padding:0 calc(16px + var(--safe-right)) calc(var(--nav-bottom) + var(--nav-height) + 28px) calc(16px + var(--safe-left))}
 .app.note-open{padding-bottom:calc(24px + var(--safe-bottom))}
 .app.note-open .bottom-nav,.app.note-open .app-top{display:none}
 
-/* Sticky search: its own band covers the status bar, so rows never scroll under the clock. */
-.app-top{position:sticky;top:0;z-index:5;margin:0 -16px;padding:calc(var(--safe-top) + 8px) 16px 10px;background:linear-gradient(var(--ink) 72%,#16171900)}
+/* Pinned band on every tab: solid under the status bar and the search field, so nothing shows through them.
+   The fade lies below its edge, over scrolled content only. */
+.app-top{position:sticky;top:0;z-index:5;margin:0 -16px;padding:calc(var(--safe-top) + 12px) 16px 10px;background:var(--ink)}
+.app-top:empty{padding-bottom:0}
+/* Content starts below the fade: at rest nothing is dimmed. */
+.app-main{padding-top:10px}
+.app.note-open .app-main{padding-top:0}
+.app-top:after{content:'';position:absolute;left:0;right:0;top:100%;height:16px;background:linear-gradient(var(--ink),#16171900);pointer-events:none}
 .search{display:flex;align-items:center;gap:8px;padding:0 6px 0 14px;border-radius:14px;min-height:42px;background:#ffffff0f;box-shadow:inset 0 0 0 1px var(--hairline);color:var(--text-dim);transition:background-color 150ms ease}
 .search:focus-within{background:#ffffff16;color:var(--text);box-shadow:inset 0 0 0 1px #ffffff2e}
 .search input{flex:1;min-width:0;min-height:42px;margin:0;padding:0;background:none;border:0;box-shadow:none;color:var(--text);outline:none;font-size:16px}
@@ -19,7 +25,7 @@
 .screen,.notes{display:flex;flex-direction:column;gap:22px;padding-top:6px;animation:screen-in 160ms var(--ease-out)}
 @keyframes screen-in{from{opacity:0;transform:translateY(4px)}}
 .screen-head{display:flex;flex-direction:column;gap:8px;padding:6px 4px 0}
-.screen-title{height:26px;margin:0;color:var(--text)}
+.screen-title{height:28px;margin:0;color:var(--text)}
 .screen-title .dot-text{display:block;height:100%;max-width:none}
 .screen-title .dot-text svg{display:block;height:100%;width:auto;max-width:none}
 .screen-sub{font-size:14px;color:var(--text-dim);display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-height:20px}
@@ -29,13 +35,14 @@
 
 /* Grouped lists: a label above a card of rows with hairline dividers. */
 .group{display:flex;flex-direction:column;gap:8px}
-.group-label{font-size:13px;font-weight:600;color:var(--text-dim);padding:0 6px;display:flex;justify-content:space-between;align-items:baseline}
+.group-label{font-size:13px;font-weight:600;color:var(--text-unit);padding:0 6px;display:flex;justify-content:space-between;align-items:baseline}
 .group-label .count{font-weight:500;color:var(--text-faint);font-variant-numeric:tabular-nums}
 .group-label.danger{color:var(--danger)}
 .card{padding:4px}
 .rows{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
 .rows>li{position:relative}
-.rows>li+li:before{content:'';position:absolute;top:0;left:16px;right:16px;height:1px;background:var(--hairline);pointer-events:none}
+/* Above a swiping row's face, which would cover it. */
+.rows>li+li:before{content:'';position:absolute;z-index:1;top:0;left:16px;right:16px;height:1px;background:var(--hairline);pointer-events:none}
 .rows>li.with-lead+li.with-lead:before{left:56px}
 .row{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;padding:10px 12px;background:none;border-radius:var(--radius-row);text-align:left;color:var(--text);transition:background-color 120ms ease}
 .row:active{background:#ffffff0d}
@@ -49,7 +56,9 @@
 .row-end{color:var(--text-faint);display:inline-flex;align-items:center;gap:6px;font-size:14px;font-variant-numeric:tabular-nums;flex-shrink:0}
 .preview{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .chip{display:inline-block;font-size:11px;font-weight:500;padding:2px 7px;border-radius:6px;background:#ffffff10;color:var(--text-unit);white-space:nowrap}
-.empty{padding:14px 16px;color:var(--text-dim);font-size:15px}
+/* Empty states are a quiet line of text, not a card. */
+.empty{padding:4px 6px;color:var(--text-dim);font-size:15px;list-style:none}
+.glass:has(>.empty:only-child){background:none;box-shadow:none;padding:0}
 .notice{padding:14px 16px;display:flex;flex-direction:column;gap:6px;font-size:15px;line-height:1.45}
 .banner{box-shadow:inset 0 0 0 1px #f2f1ee38,0 18px 40px -24px #000c}
 
@@ -124,10 +133,12 @@ details.group[open]>summary svg{transform:rotate(90deg)}
 .field input{margin:0;background:#ffffff10;border:0;border-radius:12px;padding:0 12px;color:var(--text);font-size:16px}
 
 /* Formatting bar: rides on the keyboard, moved by a transform only. */
-.format-bar{position:fixed;left:0;right:0;bottom:0;z-index:20;height:44px;display:flex;align-items:center;gap:4px;padding:0 calc(8px + var(--safe-right)) 0 calc(8px + var(--safe-left));background:#242528;box-shadow:inset 0 1px 0 var(--hairline);will-change:transform}
-.format-bar button{width:44px;height:36px;min-height:36px;border-radius:11px;background:none;display:inline-flex;align-items:center;justify-content:center;color:var(--text);transition:transform 120ms var(--ease-out),background-color 120ms ease}
+/* On the keyboard: at the bottom of the visible viewport, flush on iOS's own form bar, so the two read as one. */
+.format-bar{position:fixed;left:0;right:0;top:calc(var(--vv-top,0px) + var(--vv-h,100dvh) - 44px);z-index:20;height:44px;display:flex;align-items:center;gap:4px;padding:0 calc(8px + var(--safe-right)) 0 calc(8px + var(--safe-left));background:#26272b;box-shadow:inset 0 1px 0 #ffffff1a}
+.format-bar button{width:48px;height:38px;min-height:38px;border-radius:11px;background:none;display:inline-flex;align-items:center;justify-content:center;color:var(--text);transition:transform 120ms var(--ease-out),background-color 120ms ease}
 .format-bar button:active{transform:scale(.9);background:#ffffff14}
 .format-bar .spacer{flex:1}
+.format-bar .done{width:auto;padding:0 12px;font-size:16px;font-weight:600}
 
 @media(min-width:768px){
 .app{padding-left:calc(24px + var(--safe-left));padding-right:calc(24px + var(--safe-right))}
@@ -170,16 +181,8 @@ details.group[open]>summary svg{transform:rotate(90deg)}
 /* Starts under the note bar, so the back button keeps its whole target. */
 .edge-swipe{position:fixed;z-index:6;left:0;top:calc(var(--safe-top) + 60px);bottom:0;width:calc(18px + var(--safe-left));touch-action:none}
 
-/* Phone note list: a bar that picks up the title as the large one scrolls under it, and a compose button. */
-@media(max-width:767px){
-.app:has(.note-list-pane.phone) .app-top{position:relative}
-.note-list-pane.phone .pane-bar{position:sticky;top:0;z-index:4;margin:0 -16px;padding:calc(var(--safe-top) + 2px) 16px 6px;background:linear-gradient(var(--ink) 80%,#16171900)}
-.notes.stack .note-list-pane.phone .pane-bar{position:static}
-}
-.pane-bar-title{flex:1;text-align:center;font-size:16px;font-weight:600;opacity:0;transform:translateY(4px);transition:opacity 150ms ease,transform 150ms var(--ease-out);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pane-bar.collapsed .pane-bar-title{opacity:1;transform:none}
-.three .pane-bar-title{display:none}
-.compose{position:fixed;z-index:9;right:calc(20px + var(--safe-right));bottom:calc(10px + max(var(--safe-bottom),6px) + 76px);width:56px;height:56px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:var(--text);transition:transform 140ms var(--ease-out)}
+/* Phone note list: a compose button above the tab bar. */
+.compose{position:fixed;z-index:9;right:calc(20px + var(--safe-right));bottom:calc(var(--nav-bottom) + var(--nav-height) + 12px);width:56px;height:56px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:var(--text);transition:transform 140ms var(--ease-out)}
 .compose:active{transform:scale(.92)}
 .notes.stack .compose{display:none}
 
@@ -192,7 +195,7 @@ details.group[open]>summary svg{transform:rotate(90deg)}
 /* Notes list sections by date, Apple Notes style, and the undo toast for a swiped delete. */
 .date-groups{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:20px}
 .date-label{font-size:15px;font-weight:700;color:var(--text);padding:0 6px}
-.toast{position:fixed;z-index:11;left:50%;bottom:calc(10px + max(var(--safe-bottom),6px) + 76px);transform:translateX(-50%);display:flex;align-items:center;gap:16px;padding:6px 6px 6px 18px;border-radius:16px;font-size:15px;white-space:nowrap;animation:toast-in 200ms var(--ease-out)}
+.toast{position:fixed;z-index:11;left:50%;bottom:calc(var(--nav-bottom) + var(--nav-height) + 12px);transform:translateX(-50%);display:flex;align-items:center;gap:16px;padding:6px 6px 6px 18px;border-radius:16px;font-size:15px;white-space:nowrap;animation:toast-in 200ms var(--ease-out)}
 .toast button{min-height:40px;padding:0 14px;border-radius:11px;background:#ffffff14;font-weight:600;color:var(--text);transition:transform 120ms var(--ease-out)}
 .toast button:active{transform:scale(.95)}
 @keyframes toast-in{from{opacity:0;transform:translate(-50%,8px)}}
@@ -203,3 +206,29 @@ details.group[open]>summary svg{transform:rotate(90deg)}
 .update-pill:active{transform:translateX(-50%) scale(.96)}
 @keyframes pill-in{from{opacity:0;transform:translate(-50%,-8px)}}
 @media(prefers-reduced-motion:reduce){.update-pill{animation:none}}
+
+/* Phone, note open: a fixed screen as tall as the visible viewport. The bar never leaves it, and the text is
+   the only thing that scrolls, so iOS has no page to push up when the keyboard opens. */
+@media(max-width:767px){
+.app.note-open{padding-bottom:0}
+.app.note-open .note-view{position:fixed;z-index:3;left:0;right:0;top:var(--vv-top,0px);height:var(--vv-h,100dvh);min-height:0;gap:0;padding:0 calc(16px + var(--safe-right)) 0 calc(16px + var(--safe-left));background:var(--ink)}
+.app.note-open .note-bar{position:relative;flex:none;margin:0;padding:calc(var(--safe-top) + 4px) 0 6px;background:var(--ink)}
+.app.note-open .note-bar:after{content:'';position:absolute;z-index:1;left:0;right:0;top:100%;height:12px;background:linear-gradient(var(--ink),#16171900);pointer-events:none}
+.app.note-open .note-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;margin:0 -4px;width:auto;padding:0 4px 72px}
+.app.note-open .note-body .cm-content{min-height:calc(var(--vv-h,100dvh) - var(--safe-top) - 140px)}
+.app.note-open .error-line{flex:none}
+}
+/* Holds the keyboard while a new note's editor mounts: 16px, so iOS does not zoom to it. */
+.keyboard-hold{position:fixed;top:0;left:0;width:1px;height:1px;min-height:0;margin:0;padding:0;border:0;opacity:0;font-size:16px;pointer-events:none}
+
+/* Notes root: the folder is switched from the header, as on every tab. */
+.screen-head-row{flex-direction:row;align-items:center;justify-content:space-between;gap:12px}
+.folder-switch{display:inline-flex;align-items:center;gap:4px;min-height:36px;max-width:55%;padding:0 10px 0 14px;border-radius:999px;background:#ffffff0f;box-shadow:inset 0 0 0 1px var(--hairline);color:var(--text-unit);font-size:15px;font-weight:600;transition:transform 120ms var(--ease-out)}
+.folder-switch span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.folder-switch:active{transform:scale(.96)}
+.modal .folders .rows{background:none;box-shadow:none;padding:0}
+
+/* Note rows: the same two lines and the same height, preview or not. */
+.note-row{min-height:64px;padding:11px 14px}
+.note-row .row-main{gap:2px}
+.note-row .row-meta{min-height:18px}

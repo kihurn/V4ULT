@@ -1,4 +1,4 @@
-import { ChevronLeft, SquarePen, Trash2 } from 'lucide-react'
+import { SquarePen, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { LocalDoc, Store } from '../../sync/db'
 import { plain } from '../search/searchLocal'
@@ -13,7 +13,6 @@ export function NoteList({
   compose,
   onOpen,
   onNew,
-  onBack,
   onChanged,
 }: {
   docs: LocalDoc[]
@@ -21,12 +20,10 @@ export function NoteList({
   /** The open note, or null while it is closing. */
   open: string | null
   store: Store
-  /** Phone layout: a compose button at the bottom, a title that folds into the bar, swipe to delete. */
+  /** Phone layout: a compose button at the bottom and swipe to delete. The screen header is the caller's. */
   compose: boolean
   onOpen: (path: string) => void
   onNew: () => void
-  /** Phone only: back to the folders. */
-  onBack?: () => void
   onChanged: () => void
 }) {
   const deleting = usePendingDelete(store, onChanged)
@@ -39,25 +36,6 @@ export function NoteList({
   )
   const groups = useMemo(() => groupByDate(list), [list])
   const [swiped, setSwiped] = useState<string | null>(null)
-  const bar = useRef<HTMLElement>(null)
-  const title = useRef<HTMLHeadingElement>(null)
-
-  // The large title folds into the bar once it scrolls under it. Written to the DOM: no render per scroll.
-  useEffect(() => {
-    if (!compose) return
-    let frame = 0
-    const check = () => {
-      cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(() => {
-        const b = bar.current
-        const t = title.current
-        if (b && t) b.classList.toggle('collapsed', t.getBoundingClientRect().bottom < b.getBoundingClientRect().bottom)
-      })
-    }
-    check()
-    addEventListener('scroll', check, { passive: true })
-    return () => (cancelAnimationFrame(frame), removeEventListener('scroll', check))
-  }, [compose])
 
   const newNote = (
     <button type="button" className={compose ? 'compose chrome' : 'icon-button'} aria-label="New note" onClick={onNew}>
@@ -66,23 +44,12 @@ export function NoteList({
   )
   return (
     <section className={`note-list-pane ${compose ? 'phone' : ''}`}>
-      <header ref={bar} className="pane-bar">
-        {onBack ? (
-          <button type="button" className="back" onClick={onBack}>
-            <ChevronLeft size={26} aria-hidden="true" />
-            Folders
-          </button>
-        ) : (
-          <span />
-        )}
-        <span className="pane-bar-title" aria-hidden="true">
-          {folderLabel(folder)}
-        </span>
-        {compose ? <span /> : newNote}
-      </header>
-      <h2 ref={title} className="pane-title">
-        {folderLabel(folder)}
-      </h2>
+      {!compose && (
+        <header className="pane-bar">
+          <h2 className="pane-title">{folderLabel(folder)}</h2>
+          {newNote}
+        </header>
+      )}
       <ul aria-label="Notes" className="date-groups">
         {groups.map(({ label, docs: section }) => (
           <li key={label} className="group">
@@ -109,7 +76,8 @@ export function NoteList({
                 )}
                 <span className="row-meta">
                   {doc.draft && !blankDraft(doc) && <span className="chip">not synced yet</span>}
-                  <span className="preview">{blankDraft(doc) ? 'No additional text' : plain(preview(doc))}</span>
+                  {/* Every row has the same two lines, preview or not. */}
+                  <span className="preview">{(!blankDraft(doc) && plain(preview(doc))) || 'No additional text'}</span>
                 </span>
               </span>
             </button>
@@ -118,7 +86,7 @@ export function NoteList({
             </ul>
           </li>
         ))}
-        {!list.length && <li className="glass empty">No notes here yet. Tap the pen to write one.</li>}
+        {!list.length && <li className="empty">No notes here yet. Tap the pen to write one.</li>}
       </ul>
       {compose && newNote}
       {deleting.pending && (

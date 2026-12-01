@@ -13,6 +13,8 @@ type Props = {
   onBack: () => void
   /** What back returns to, shown beside the chevron. */
   backLabel: string
+  /** Focus the editor on open, cursor on the first line: a note just made with the pen. */
+  autoFocus?: boolean
   onOpenLink: (target: string) => void
   /** The note got a new path (renamed from the menu). */
   onMoved: (path: string) => void
@@ -20,7 +22,7 @@ type Props = {
 }
 
 /** One open note. Mount it with `key={path}`: a closed note is named or dropped in the cleanup below. */
-export function NoteView({ doc, store, onBack, backLabel, onOpenLink, onMoved, onChanged }: Props) {
+export function NoteView({ doc, store, onBack, backLabel, autoFocus, onOpenLink, onMoved, onChanged }: Props) {
   const { path } = doc
   const [menu, setMenu] = useState(false)
   const [dialog, setDialog] = useState<'rename' | 'delete' | null>(null)
@@ -93,6 +95,7 @@ export function NoteView({ doc, store, onBack, backLabel, onOpenLink, onMoved, o
           text={doc.text}
           version={doc.version}
           readOnly={doc.read_only}
+          autoFocus={autoFocus}
           onOpenLink={onOpenLink}
           onError={(e) => setError(e instanceof Error ? e.message : 'could not save the note')}
           store={store}

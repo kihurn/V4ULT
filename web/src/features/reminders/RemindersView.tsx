@@ -134,7 +134,7 @@ export function Reminders({
           </section>
         ) : null,
       )}
-      {!SECTIONS.some(([key]) => groups[key].length) && <p className="glass empty">Nothing to do. Add one above.</p>}
+      {!SECTIONS.some(([key]) => groups[key].length) && <p className="empty">Nothing to do. Add one above.</p>}
       {groups.done.length > 0 && (
         <details className="group">
           <summary className="group-label">

@@ -94,8 +94,9 @@ export default function App() {
     <>
       <PixelBackground />
       <div className={`app ${noteOpen ? "note-open" : ""}`}>
+        {/* A solid band under the status bar on every tab; search only where there is something to find. */}
         <header className="app-top">
-          <SearchBox value={query} onChange={setQuery} />
+          {(tab === "today" || tab === "notes" || tab === "reminders") && <SearchBox value={query} onChange={setQuery} />}
         </header>
         <main className="app-main">
           {query.trim() ? (

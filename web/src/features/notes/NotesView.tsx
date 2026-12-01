@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import { ChevronDown } from 'lucide-react'
+import { Dialog } from '../../components/Dialog'
 import { DotText } from '../../components/DotText'
 import type { LocalDoc, Store } from '../../sync/db'
 import { nameFromFirstLine } from '../../sync/names'
@@ -35,11 +37,28 @@ type Props = {
   onChanged: () => void
 }
 
+/**
+ * iOS shows the keyboard only for a focus made inside the tap. The new note's editor mounts after an await, so a
+ * stand-in field takes the focus now and hands it over when the editor focuses.
+ */
+function holdKeyboard() {
+  const el = document.createElement('input')
+  el.className = 'keyboard-hold'
+  el.setAttribute('aria-hidden', 'true')
+  el.tabIndex = -1
+  document.body.append(el)
+  el.focus({ preventScroll: true })
+  setTimeout(() => el.remove(), 1000)
+}
+
 const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 
 export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLink, onChanged }: Props) {
   const wide = useWide()
-  const shown = wide ? (folder ?? 'Notes') : folder
+  const shown = folder ?? 'Notes'
+  const [picking, setPicking] = useState(false)
+  // A note made with the pen opens ready to type.
+  const fresh = useRef<string | null>(null)
   const doc = open ? docs.find((d) => d.path === open) : undefined
   const [leaving, setLeaving] = useState(false)
   const listCol = useRef<HTMLDivElement>(null)
@@ -92,13 +111,14 @@ export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLin
       doc={doc}
       store={store}
       backLabel={folderLabel(folderOf(doc.path))}
+      autoFocus={fresh.current === doc.path}
       onBack={back}
       onOpenLink={onOpenLink}
       onMoved={setOpen}
       onChanged={onChanged}
     />
   )
-  const list = shown !== null && (
+  const list = (
     <NoteList
       docs={docs}
       folder={shown}
@@ -107,16 +127,22 @@ export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLin
       store={store}
       compose={!wide}
       onOpen={(path) => (remember(), setLeaving(false), setOpen(path))}
-      onNew={async () => (remember(), setOpen(await createNote(store, shown)))}
-      onBack={wide ? undefined : () => setFolder(null)}
+      onNew={async () => {
+        holdKeyboard()
+        remember()
+        const path = await createNote(store, shown)
+        fresh.current = path
+        setOpen(path)
+      }}
       onChanged={onChanged}
     />
   )
-  const folders = <Folders docs={docs} current={shown} onPick={(f) => (setFolder(f), setOpen(null))} />
+  const pick = (f: string) => (setPicking(false), setFolder(f), setOpen(null))
+  const folders = <Folders docs={docs} current={shown} onPick={pick} />
 
   // Phone screens push forward and pop back; the first render and wide layouts do not move. A note opening
   // from the list pushes over it (`push`); its close has animated already, so nothing moves again.
-  const depth = note ? 2 : list ? 1 : 0
+  const depth = note ? 2 : 1
   const step = (from: number) =>
     from === 1 && depth === 2 ? 'push' : from === 2 && depth === 1 ? 'none' : depth > from ? 'forward' : 'back'
   const [moved, setMoved] = useState({ depth, dir: 'none' })
@@ -131,17 +157,22 @@ export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLin
       data-dir={dir}
       style={stack ? ({ '--under-top': `${under.current.top}px` } as CSSProperties) : undefined}
     >
-      <div className="col col-folders" hidden={!wide && (!!note || !!list)}>
+      <div className="col col-folders" hidden={!wide}>
+        {wide && folders}
+      </div>
+      <div ref={listCol} className="col col-list" inert={stack} aria-hidden={stack || undefined}>
         {!wide && (
-          <header className="screen-head">
+          // The same header as every tab; the folder is picked here, not behind a back link.
+          <header className="screen-head screen-head-row">
             <h1 className="screen-title">
               <DotText text="Notes" />
             </h1>
+            <button type="button" className="folder-switch" aria-haspopup="dialog" onClick={() => setPicking(true)}>
+              <span>{folderLabel(shown)}</span>
+              <ChevronDown size={16} aria-hidden="true" />
+            </button>
           </header>
         )}
-        {folders}
-      </div>
-      <div ref={listCol} className="col col-list" hidden={!wide && !list} inert={stack} aria-hidden={stack || undefined}>
         {list}
       </div>
       {stack && <div ref={scrim} className="push-scrim" aria-hidden="true" />}
@@ -149,6 +180,11 @@ export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLin
         {note ?? <p className="empty">Pick a note, or start one with the pen.</p>}
       </div>
       {stack && !leaving && <div ref={edge} className="edge-swipe" aria-hidden="true" />}
+      {picking && (
+        <Dialog title="Folders" onClose={() => setPicking(false)}>
+          {folders}
+        </Dialog>
+      )}
     </div>
   )
 }
