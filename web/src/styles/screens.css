@@ -6,7 +6,7 @@
 .app.note-open .bottom-nav,.app.note-open .app-top{display:none}
 
 /* Pinned band on every tab: solid under the status bar and the search field, no fade. Content scrolls under it. */
-.app-top{position:sticky;top:0;z-index:5;margin:0 -16px;padding:calc(var(--safe-top) + 8px) 16px 10px;background:var(--ink)}
+.app-top{position:sticky;top:0;z-index:5;margin:0 -16px;padding:var(--top-clear) 16px 10px;background:var(--ink)}
 .app-top:empty{padding-bottom:52px} /* the search row's height: titles sit at the same place on every tab */
 /* A little room between the pinned band and the first content. */
 .app-main{padding-top:10px}
@@ -80,7 +80,7 @@
 .col-note>.empty{margin:auto;text-align:center}
 .three .pane-title{font-size:22px}
 .note-view{display:flex;flex-direction:column;gap:4px;min-height:100%}
-.note-bar{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:52px;position:sticky;top:0;z-index:4;background:var(--ink);margin:0 -4px;padding:calc(var(--safe-top) + 8px) 4px 8px}
+.note-bar{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:52px;position:sticky;top:0;z-index:4;background:var(--ink);margin:0 -4px;padding:var(--top-clear) 4px 8px}
 .three .note-bar .back{display:none}
 .three .note-bar{position:relative;background:none;margin:0;padding-top:4px}
 .note-title{font-size:15px;font-weight:600;color:var(--text-unit);text-align:center;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -179,7 +179,7 @@ details.group[open]>summary svg{transform:rotate(90deg)}
 @keyframes under-in{to{transform:none}}
 @keyframes fade-out{to{opacity:0}}
 /* Starts under the note bar, so the back button keeps its whole target. */
-.edge-swipe{position:fixed;z-index:6;left:0;top:calc(var(--safe-top) + 64px);bottom:0;width:calc(18px + var(--safe-left));touch-action:none}
+.edge-swipe{position:fixed;z-index:6;left:0;top:calc(var(--top-clear) + 56px);bottom:0;width:calc(18px + var(--safe-left));touch-action:none}
 
 /* Phone note list: a compose button above the tab bar. */
 .compose{position:fixed;z-index:9;right:calc(20px + var(--safe-right));bottom:calc(var(--nav-base) + var(--nav-height) + 12px);width:56px;height:56px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:var(--text);transition:transform 140ms var(--ease-out)}
@@ -201,7 +201,7 @@ details.group[open]>summary svg{transform:rotate(90deg)}
 @media(min-width:768px){.toast{bottom:calc(18px + var(--safe-bottom) + 72px)}}
 
 /* A new build is waiting while a note is open: tapping closes the note, then reloads. */
-.update-pill{position:fixed;z-index:12;left:50%;top:calc(var(--vv-top,0px) + var(--safe-top) + 74px);transform:translateX(-50%);min-height:36px;padding:0 16px;border-radius:999px;font-size:14px;font-weight:600;color:var(--text);white-space:nowrap;animation:pill-in 200ms var(--ease-out)}
+.update-pill{position:fixed;z-index:12;left:50%;top:calc(var(--vv-top,0px) + var(--top-clear) + 66px);transform:translateX(-50%);min-height:36px;padding:0 16px;border-radius:999px;font-size:14px;font-weight:600;color:var(--text);white-space:nowrap;animation:pill-in 200ms var(--ease-out)}
 .update-pill:active{transform:translateX(-50%) scale(.96)}
 @keyframes pill-in{from{opacity:0;transform:translate(-50%,-8px)}}
 @media(prefers-reduced-motion:reduce){.update-pill{animation:none}}
@@ -214,7 +214,7 @@ html:has(.note-tools[data-on]) .update-pill{display:none}
 @media(max-width:767px){
 .app.note-open{padding-bottom:0}
 .app.note-open .note-view{position:fixed;z-index:3;left:0;right:0;top:var(--vv-top,0px);height:var(--vv-h,100dvh);min-height:0;gap:0;padding:0 calc(16px + var(--safe-right)) 0 calc(16px + var(--safe-left));background:var(--ink)}
-.app.note-open .note-bar{flex:none;margin:0;padding:calc(var(--safe-top) + 8px) 0 6px;background:var(--ink)}
+.app.note-open .note-bar{flex:none;margin:0;padding:var(--top-clear) 0 6px;background:var(--ink)}
 .app.note-open .note-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;margin:0 -4px;width:auto;padding:6px 4px 72px}
 .app.note-open .note-body .cm-content{min-height:calc(var(--vv-h,100dvh) - var(--safe-top) - 140px)}
 .app.note-open .error-line{flex:none}
@@ -248,7 +248,7 @@ html:has(.note-tools[data-on]) .update-pill{display:none}
 .about dl{margin:0;padding:0 14px;display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--text-dim);font-variant-numeric:tabular-nums}
 .about dl div{display:flex;justify-content:space-between;gap:12px}
 .about dd{margin:0;color:var(--text-unit);text-align:right;overflow-wrap:anywhere}
-.safe-probe{position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+.safe-probe{position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom) var(--top-clear)}
 
 /* ---- Motion. Transform and opacity only (and grid rows for a fold); transitions, so a reversal starts from
    where things are. Reduced motion keeps the fades (index.css). */

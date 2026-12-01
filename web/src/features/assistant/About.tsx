@@ -14,6 +14,7 @@ export function About() {
       setRows([
         ['Build', __BUILD__],
         ['Safe area top / bottom', style ? `${style.paddingTop} / ${style.paddingBottom}` : '?'],
+        ['--top-clear', style ? style.paddingLeft : '?'],
         ['innerHeight', `${innerHeight}`],
         ['visualViewport.height', vv ? `${Math.round(vv.height * 10) / 10}` : 'none'],
         ['screen', `${screen.width} × ${screen.height}`],
@@ -27,7 +28,7 @@ export function About() {
   }, [])
   return (
     <section className="about" aria-label="About this app">
-      {/* Real env() values, not the app's own variables (which a test may override). */}
+      {/* Real env() values, not the app's own variables (which a test may override); --top-clear as the app uses it. */}
       <div ref={probe} className="safe-probe" aria-hidden="true" />
       <h2 className="group-label">About this app</h2>
       <dl>
