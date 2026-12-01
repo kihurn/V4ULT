@@ -1,11 +1,40 @@
 import { Check } from 'lucide-react'
 import type { CalendarEvent } from '../../lib/api'
 import { whenLabel } from '../../lib/when'
+import type { Category } from '../reminders/reminders'
 import { clock, isOverdue, span, timeOn } from './calendar'
 import type { Calendar } from './useCalendar'
 
-export const CategoryChip = ({ category }: { category: CalendarEvent['category'] }) => (
+export const CategoryChip = ({ category }: { category: Category }) => (
   <span className={`chip cat-${category}`}>{category}</span>
+)
+
+/** The Event / Deadline segmented choice. A tap on the one already chosen does nothing. */
+export const CategoryPicker = ({
+  value,
+  disabled,
+  onPick,
+}: {
+  value: Category
+  disabled?: boolean
+  onPick: (category: Category) => void
+}) => (
+  <div className="categories" role="group" aria-label="Category">
+    {(['event', 'deadline'] as const).map((category) => (
+      <button
+        key={category}
+        type="button"
+        className={`cat-${category}`}
+        aria-pressed={value === category}
+        disabled={disabled}
+        // Keeps the keyboard where it is, up or down.
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => value !== category && onPick(category)}
+      >
+        {category}
+      </button>
+    ))}
+  </div>
 )
 
 /** The hub's own words often start with what happened ("sync incomplete: …"): those are not announced twice. */
@@ -63,7 +92,7 @@ export function EventRow({
 }) {
   const overdue = isOverdue(event)
   return (
-    <li>
+    <li className={`is-${event.category}`}>
       <button type="button" className="row" onClick={() => onShow(event.key)}>
         <span className="row-main">
           <span className={`row-title ${event.completed ? 'struck' : ''}`}>{event.title}</span>
@@ -92,7 +121,7 @@ export function DeadlineRow({
   onShow: (key: string) => void
 }) {
   return (
-    <li className="reminder">
+    <li className={`reminder is-${event.category}`}>
       <button
         type="button"
         className={`tick ${event.completed ? 'on' : ''}`}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { groupReminders } from './reminders'
+import { groupReminders, reminderText } from './reminders'
 
 const task = (status: string, due?: string, remind?: string, body = '- [ ] x') =>
   `---\ntype: task\nstatus: ${status}\n${due ? `due: ${due}\n` : ''}${remind ? `remind: ${remind}\n` : ''}---\n${body}\n`
@@ -42,4 +42,20 @@ describe('groupReminders', () => {
     expect(r.upcoming).toHaveLength(1)
     expect(r.done).toHaveLength(0)
   })
+})
+
+it('reads the category: a task without one is an event, urgent a deadline', () => {
+  const read = (line: string) =>
+    groupReminders([{ path: 'Tasks/C.md', text: `---\nstatus: todo\n${line}---\n` }], '2026-11-30').noDate[0].category
+  expect(read('')).toBe('event')
+  expect(read('category: deadline\n')).toBe('deadline')
+  expect(read('category: "Urgent"\n')).toBe('deadline')
+  expect(read('category: holiday\n')).toBe('event')
+})
+
+it('writes the category into a quick-added task, event unless said', () => {
+  expect(reminderText('A', '', '')).toBe('---\ntype: task\nstatus: todo\ncategory: event\n---\n- [ ] A\n')
+  expect(reminderText('B', '2026-12-04', '', 'deadline')).toBe(
+    '---\ntype: task\nstatus: todo\ncategory: deadline\ndue: 2026-12-04\n---\n- [ ] B\n',
+  )
 })

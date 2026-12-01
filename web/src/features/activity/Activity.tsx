@@ -172,7 +172,7 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
           <p className="calendar-note">The calendar syncs 30 days back and 90 ahead. Events outside that are not shown.</p>
         )}
         {/* Keyed by week: each one slides in from the side it was asked for. */}
-        <div key={monday} className="week-days" data-dir={dir}>
+        <div key={monday} className="week-days scroll-list" data-dir={dir}>
           {lateCount > 0 && (
             <section className="group" aria-label="Overdue">
               <h2 className="group-label danger">

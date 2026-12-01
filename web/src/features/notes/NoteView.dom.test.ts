@@ -20,7 +20,7 @@ HTMLDialogElement.prototype.showModal = function () {
 let host: HTMLElement
 let root: Root
 const saveLocal = vi.fn(async (_p: string, _t: string, _v?: string) => {})
-const store = { saveLocal, docs: async () => [], paths: async () => [] } as unknown as Store
+const store = { saveLocal, get: async () => undefined, docs: async () => [], paths: async () => [] } as unknown as Store
 const doc = { path: 'Notes/a.md', text: 'a\r\nb\r\n', version: 'v1', read_only: false } as LocalDoc
 const noop = () => {}
 const render = (d: LocalDoc) =>
@@ -177,4 +177,42 @@ it('adds no update listener as it renders and edits', async () => {
   await click(button('Note menu'))
   expect(button('Undo').disabled).toBe(false)
   expect(count()).toBe(2)
+})
+
+const categories = () => [...host.querySelectorAll('.task-category button')]
+const chosen = () => host.querySelector('.task-category [aria-pressed=true]')?.textContent
+const open = async (d: LocalDoc) => {
+  act(() => root.unmount())
+  root = createRoot(host)
+  await render(d)
+}
+const saved = async () => {
+  await act(() => vi.advanceTimersByTimeAsync(5000))
+  return saveLocal.mock.lastCall?.[1]
+}
+
+it('offers no category on an ordinary note', async () => {
+  await open({ ...doc, text: '---\ntags: x\n---\n' })
+  expect(categories()).toHaveLength(0)
+})
+
+it('adds a category to a task as one line, and undo takes it back', async () => {
+  const text = '﻿---\r\ntype: task\r\nstatus: todo\r\n---\r\n- [ ] a  \r\n'
+  await open({ ...doc, path: 'Tasks/a.md', text })
+  expect(chosen()).toBe('event')
+  await click(categories()[1])
+  expect(chosen()).toBe('deadline')
+  expect(await saved()).toBe(text.replace('todo\r\n', 'todo\r\ncategory: deadline\r\n'))
+  await act(async () => void undo(cm()))
+  expect(await saved()).toBe(text)
+})
+
+it('rewrites only the category line, and leaves the selection alone', async () => {
+  const text = '---\ncategory: urgent\ndue: 2026-12-04\n---\n- [ ] a\n'
+  await open({ ...doc, path: 'Tasks/b.md', text })
+  expect(chosen()).toBe('deadline')
+  await click(categories()[0])
+  expect(await saved()).toBe(text.replace('urgent', 'event'))
+  expect(cm().state.selection.main.head).toBe(0)
+  expect(host.querySelector('.cm-props-chip')).not.toBeNull()
 })

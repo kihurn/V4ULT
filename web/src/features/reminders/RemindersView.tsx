@@ -1,14 +1,15 @@
 import { Check, ChevronRight, Plus } from 'lucide-react'
 import { useMemo, useState, type FormEvent } from 'react'
 import { DotText } from '../../components/DotText'
-import { dayName, deadlines, isOverdue, upcomingByDay } from '../calendar/calendar'
-import { CalendarNotice, DeadlineRow, EventRow } from '../calendar/CalendarParts'
+import { clock, dayName, deadlines, isOverdue, span, upcomingByDay } from '../calendar/calendar'
+import { CalendarNotice, CategoryChip, CategoryPicker, DeadlineRow, EventRow } from '../calendar/CalendarParts'
 import { useEventSheet } from '../calendar/EventSheet'
 import type { Calendar } from '../calendar/useCalendar'
 import { whenLabel } from '../../lib/when'
 import type { LocalDoc, Store } from '../../sync/db'
 import { nameFromFirstLine } from '../../sync/names'
-import { groupReminders, localDay, reminderText, useToday, type Reminder } from './reminders'
+import { groupReminders, localDay, reminderText, useToday, type Category, type Reminder } from './reminders'
+import type { CalendarEvent } from '../../lib/api'
 import { useLive } from '../../lib/presence'
 
 export function ReminderRow({
@@ -28,7 +29,7 @@ export function ReminderRow({
   const label = whenLabel(item.due, item.remind, today)
   const when = time === undefined ? label : { text: time, overdue: label.overdue }
   return (
-    <li className="reminder">
+    <li className={`reminder is-${item.category}`}>
       <button
         type="button"
         className={`tick ${item.done ? 'on' : ''}`}
@@ -41,12 +42,11 @@ export function ReminderRow({
       </button>
       <button type="button" className="reminder-open" onClick={() => onOpen(item.path)}>
         <span className={`row-title ${item.done ? 'struck' : ''}`}>{item.title}</span>
-        {(when.text || item.label) && (
-          <span className="row-meta">
-            {when.text && <span className={when.overdue && !item.done ? 'when-overdue' : ''}>{when.text}</span>}
-            {item.label && <span className="chip">{item.label.replace(/_/g, ' ')}</span>}
-          </span>
-        )}
+        <span className="row-meta">
+          {when.text && <span className={when.overdue && !item.done ? 'when-overdue' : ''}>{when.text}</span>}
+          <CategoryChip category={item.category} />
+          {item.label && <span className="chip">{item.label.replace(/_/g, ' ')}</span>}
+        </span>
       </button>
     </li>
   )
@@ -58,6 +58,20 @@ const SECTIONS = [
   ['upcoming', 'Upcoming'],
   ['noDate', 'No date'],
 ] as const
+
+type Finished = { when: string } & ({ task: Reminder; event?: undefined } | { event: CalendarEvent; task?: undefined })
+
+/** Done tasks and completed deadlines as one list, newest first by their own date; undated tasks last. */
+function finished(tasks: Reminder[], events: CalendarEvent[]): Finished[] {
+  return [
+    // A task sits at its due day (with the time, if it reminds that day), else at its reminder.
+    ...tasks.map((task) => ({ task, when: task.remind.startsWith(task.due) ? task.remind || task.due : task.due })),
+    ...events.map((event) => {
+      const { first, start } = span(event)
+      return { event, when: event.all_day ? first : `${first}T${clock(start)}` }
+    }),
+  ].sort((a, b) => b.when.localeCompare(a.when))
+}
 
 export function Reminders({
   docs,
@@ -80,8 +94,10 @@ export function Reminders({
   const [text, setText] = useState('')
   const [date, setDate] = useState('')
   const [time, setTime] = useState('')
+  const [category, setCategory] = useState<Category>('event')
   const [error, setError] = useState('')
   const due = deadlines(calendar.events)
+  const done = finished(groups.done, due.done)
   const upcoming = upcomingByDay(calendar.events, today)
   const [allDays, setAllDays] = useState(false)
   // Two weeks, today included, until asked for the rest.
@@ -96,9 +112,10 @@ export function Reminders({
     if (!text.trim()) return
     try {
       const name = nameFromFirstLine(text.trim(), 'Tasks', await store.paths())
-      await store.create(`Tasks/${name}`, reminderText(text.trim(), date, time))
+      await store.create(`Tasks/${name}`, reminderText(text.trim(), date, time, category))
       setText('')
       setTime('')
+      setCategory('event')
       setError('')
       onChanged()
     } catch (e) {
@@ -126,6 +143,7 @@ export function Reminders({
             <Plus size={20} strokeWidth={2.25} aria-hidden="true" />
           </button>
         </div>
+        <CategoryPicker value={category} onPick={setCategory} />
         <div className="quick-when">
           <label className="when">
             Date
@@ -183,18 +201,22 @@ export function Reminders({
             <p className="calendar-note">Loading calendar…</p>
           )}
           {upcoming.length > 0 && !shown.length && <p className="empty">Nothing in the next 14 days.</p>}
-          {shown.map(([day, list]) => (
-            <div key={day} className="day">
-              <h3 className={`day-label ${day === today ? 'today' : ''}`}>
-                {day === today ? `Today · ${dayName(day)}` : dayName(day)}
-              </h3>
-              <ul className="rows glass card" data-live={live}>
-                {list.map((event) => (
-                  <EventRow key={event.key} event={event} today={today} day={day} onShow={show} />
-                ))}
-              </ul>
+          {shown.length > 0 && (
+            <div className="calendar-days scroll-list">
+              {shown.map(([day, list]) => (
+                <div key={day} className="day">
+                  <h3 className={`day-label ${day === today ? 'today' : ''}`}>
+                    {day === today ? `Today · ${dayName(day)}` : dayName(day)}
+                  </h3>
+                  <ul className="rows glass card" data-live={live}>
+                    {list.map((event) => (
+                      <EventRow key={event.key} event={event} today={today} day={day} onShow={show} />
+                    ))}
+                  </ul>
+                </div>
+              ))}
             </div>
-          ))}
+          )}
           {shown.length < upcoming.length && (
             <button type="button" className="ghost" onClick={() => setAllDays(true)}>
               Show more
@@ -202,35 +224,29 @@ export function Reminders({
           )}
         </section>
       )}
-      {groups.done.length > 0 && (
+      {done.length > 0 && (
         <details className="group">
           <summary className="group-label">
             <span className="disclosure">
               <ChevronRight size={14} aria-hidden="true" />
               Done
             </span>
-            <span className="count">{groups.done.length}</span>
+            <span className="count">{done.length}</span>
           </summary>
           <ul className="rows glass card" data-live={live}>
-            {groups.done.map((item) => (
-              <ReminderRow key={item.path} item={item} today={today} onTick={onTick} onOpen={onOpen} />
-            ))}
-          </ul>
-        </details>
-      )}
-      {due.done.length > 0 && (
-        <details className="group">
-          <summary className="group-label">
-            <span className="disclosure">
-              <ChevronRight size={14} aria-hidden="true" />
-              Completed deadlines
-            </span>
-            <span className="count">{due.done.length}</span>
-          </summary>
-          <ul className="rows glass card" data-live={live}>
-            {due.done.map((event) => (
-              <DeadlineRow key={event.key} event={event} today={today} calendar={calendar} onShow={show} />
-            ))}
+            {done.map(({ task, event }) =>
+              task ? (
+                <ReminderRow key={`task ${task.path}`} item={task} today={today} onTick={onTick} onOpen={onOpen} />
+              ) : (
+                <DeadlineRow
+                  key={`event ${event.key}`}
+                  event={event}
+                  today={today}
+                  calendar={calendar}
+                  onShow={show}
+                />
+              ),
+            )}
           </ul>
         </details>
       )}

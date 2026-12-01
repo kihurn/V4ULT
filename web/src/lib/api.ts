@@ -118,7 +118,7 @@ export type CalendarEvent = {
   all_day: boolean
   location: string | null
   calendar: string
-  category: 'holiday' | 'event' | 'deadline' | 'urgent'
+  category: 'event' | 'deadline'
   notify: boolean
   nag: boolean
   completed: boolean

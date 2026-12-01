@@ -46,10 +46,12 @@ beforeEach(() => {
   }
   localStorage.clear()
   docs = []
+  create.mockClear()
   events = [
     event('Lecture', '2026-12-01T14:00:00', { location: 'Hall 2' }),
     event('Essay', '2026-12-01T23:59:00', { category: 'deadline', notify: true, nag: true }),
-    event('Fee', '2026-11-29', { category: 'urgent' }),
+    // As an older hub words it.
+    event('Fee', '2026-11-29', { category: 'urgent' as never }),
     event('Trip', '2026-12-05'),
     event('Seminar', '2026-12-08T10:00:00', { uid: 'Lecture', title: 'Seminar' }),
   ]
@@ -86,13 +88,15 @@ afterEach(() => {
 const sync = { state: 'synced', pending: 0, conflicts: [], tooLarge: [], denied: false, lastSynced: null } as never
 const none = () => {}
 let docs: { path: string; text: string }[] = []
+const create = vi.fn(async (_path: string, _text: string) => {})
+const store = { create, paths: async () => [] } as unknown as Store
 function Screen({ view }: { view: 'activity' | 'reminders' }) {
   const calendar = useCalendar()
   return view === 'activity'
     ? createElement(Activity, { docs: docs as never, sync, calendar, onTick: none, onOpen: none })
     : createElement(Reminders, {
-        docs: [],
-        store: {} as Store,
+        docs: docs as never,
+        store,
         calendar,
         onTick: none,
         onOpen: none,
@@ -335,7 +339,7 @@ it('shows the last loaded list read only when offline', async () => {
   expect(button('Tick Fee').disabled).toBe(true)
   await act(async () => host.querySelector<HTMLButtonElement>('.reminder-open')!.click())
   const controls = [...dialog().querySelectorAll<HTMLButtonElement>('.event-sheet button')]
-  expect(controls.length).toBe(6)
+  expect(controls.length).toBe(4)
   expect(controls.every((b) => b.disabled)).toBe(true)
 })
 
@@ -373,4 +377,87 @@ it.each([
   route = () => reply({}, status)
   await mount('activity')
   expect(week().textContent).toContain(said)
+})
+
+const pressed = (within: Element) => within.querySelector('[aria-pressed=true]')!.textContent
+const type = (selector: string, value: string) =>
+  act(async () => {
+    const input = host.querySelector<HTMLInputElement>(selector)!
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+
+it('offers only Event and Deadline, and shows what an older hub calls urgent as a red deadline', async () => {
+  events.push(event('Bank holiday', '2026-12-03', { category: 'holiday' as never }))
+  await mount('reminders')
+  expect(titles(section('Deadlines'))).toEqual(['Fee', 'Essay'])
+  expect([...section('Deadlines')!.querySelectorAll('li')].map((li) => li.className)).toEqual([
+    'reminder is-deadline',
+    'reminder is-deadline',
+  ])
+  expect(section('Deadlines')!.querySelectorAll('.chip.cat-deadline')).toHaveLength(2)
+  expect(titles(section('Calendar'))).toContain('Bank holiday')
+  expect(section('Calendar')!.querySelector('.is-deadline')).toBeNull()
+  await act(async () => host.querySelector<HTMLButtonElement>('.reminder-open')!.click())
+  const picker = dialog().querySelector('.categories')!
+  expect([...picker.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['event', 'deadline'])
+  expect(pressed(picker)).toBe('deadline')
+})
+
+it('shows the notification switch as on when the hub leaves it out', async () => {
+  events = [event('Lecture', '2026-12-01T14:00:00', { notify: undefined })]
+  await mount('activity')
+  await click('Lecture', day('2026-12-01')!)
+  expect(dialog().querySelector('[role=switch]')!.getAttribute('aria-checked')).toBe('true')
+})
+
+it('quick adds an event by default, a deadline when chosen, with exactly these bytes', async () => {
+  await mount('reminders')
+  const form = () => host.querySelector('.quick-add')!
+  expect(pressed(form())).toBe('event')
+  await type('[aria-label="New reminder"]', 'Call home')
+  await click('Add reminder')
+  expect(create).toHaveBeenLastCalledWith(
+    'Tasks/Call home.md',
+    '---\ntype: task\nstatus: todo\ncategory: event\n---\n- [ ] Call home\n',
+  )
+  await type('[aria-label="New reminder"]', 'Hand in')
+  await type('input[type=date]', '2026-12-04')
+  await type('input[type=time]', '09:30')
+  await click('deadline', form())
+  await click('Add reminder')
+  expect(create).toHaveBeenLastCalledWith(
+    'Tasks/Hand in.md',
+    '---\ntype: task\nstatus: todo\ncategory: deadline\ndue: 2026-12-04\nremind: 2026-12-04T09:30\n---\n- [ ] Hand in\n',
+  )
+  expect(pressed(form())).toBe('event')
+})
+
+it('keeps done tasks and completed deadlines in one Done group, newest first', async () => {
+  const done = (more: string) => `---\nstatus: done\n${more}---\n`
+  docs = [
+    { path: 'Tasks/Undated.md', text: done('') },
+    { path: 'Tasks/Old.md', text: done('due: 2026-11-10\n') },
+    { path: 'Tasks/New.md', text: done('due: 2026-11-30\ncategory: deadline\n') },
+  ]
+  events.push(event('Report', '2026-11-20', { category: 'deadline', completed: true }))
+  await mount('reminders')
+  expect(host.querySelectorAll('details')).toHaveLength(1)
+  expect(fold()!.querySelector('summary')!.textContent).toBe('Done4')
+  expect(fold()!.open).toBe(false)
+  expect(titles(fold())).toEqual(['New', 'Report', 'Old', 'Undated'])
+  expect([...fold()!.querySelectorAll('li')].map((li) => li.className)).toEqual([
+    'reminder is-deadline',
+    'reminder is-deadline',
+    'reminder is-event',
+    'reminder is-event',
+  ])
+})
+
+it('puts each calendar list in a box that scrolls', async () => {
+  await mount('reminders')
+  expect(titles(section('Calendar')!.querySelector('.scroll-list'))).toEqual(['Lecture', 'Trip', 'Seminar'])
+  await mount('activity')
+  expect(titles(week().querySelector('.scroll-list'))).toContain('Lecture')
+  expect(week().querySelector('.scroll-list .week-bar')).toBeNull()
 })
