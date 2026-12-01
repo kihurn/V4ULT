@@ -20,7 +20,7 @@
 .search-clear:active{transform:scale(.9)}
 
 /* Screens enter with a short fade; tab switches are frequent, so there is no travel. */
-.screen,.notes{display:flex;flex-direction:column;gap:22px;padding-top:6px;animation:screen-in 160ms var(--ease-out)}
+.screen,.notes{display:flex;flex-direction:column;gap:22px;padding-top:6px;animation:screen-in 180ms var(--ease-out)}
 @keyframes screen-in{from{opacity:0;transform:translateY(4px)}}
 .screen-head{display:flex;flex-direction:column;gap:8px;padding:6px 4px 0}
 .screen-title{height:28px;margin:0;color:var(--text)}
@@ -90,8 +90,7 @@
 .three .note-body{margin:0}
 
 .menu-wrap{position:relative}
-.menu{position:absolute;right:0;top:50px;z-index:10;display:flex;flex-direction:column;padding:6px;min-width:180px;border-radius:16px;transform-origin:top right;animation:menu-in 150ms var(--ease-out)}
-@keyframes menu-in{from{opacity:0;transform:scale(.95)}}
+.menu{position:absolute;right:0;top:50px;z-index:10;display:flex;flex-direction:column;padding:6px;min-width:180px;border-radius:16px;transform-origin:top right;transition:opacity 160ms var(--ease-out),transform 160ms var(--ease-out)}
 .menu button{background:none;text-align:left;min-height:44px;padding:0 12px;border-radius:10px;display:flex;align-items:center;gap:10px;font-size:16px}
 .menu button:active{background:#ffffff14}
 .menu .danger{color:var(--danger)}
@@ -196,10 +195,9 @@ details.group[open]>summary svg{transform:rotate(90deg)}
 /* Notes list sections by date, Apple Notes style, and the undo toast for a swiped delete. */
 .date-groups{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:20px}
 .date-label{font-size:15px;font-weight:700;color:var(--text);padding:0 14px}
-.toast{position:fixed;z-index:11;left:50%;bottom:calc(var(--nav-base) + var(--nav-height) + 12px);transform:translateX(-50%);display:flex;align-items:center;gap:16px;padding:6px 6px 6px 18px;border-radius:16px;font-size:15px;white-space:nowrap;animation:toast-in 200ms var(--ease-out)}
+.toast{position:fixed;z-index:11;left:50%;bottom:calc(var(--nav-base) + var(--nav-height) + 12px);transform:translateX(-50%);display:flex;align-items:center;gap:16px;padding:6px 6px 6px 18px;border-radius:16px;font-size:15px;white-space:nowrap;transition:opacity 200ms var(--ease-out),transform 200ms var(--ease-out)}
 .toast button{min-height:40px;padding:0 14px;border-radius:11px;background:#ffffff14;font-weight:600;color:var(--text);transition:transform 120ms var(--ease-out)}
 .toast button:active{transform:scale(.95)}
-@keyframes toast-in{from{opacity:0;transform:translate(-50%,8px)}}
 @media(min-width:768px){.toast{bottom:calc(18px + var(--safe-bottom) + 72px)}}
 
 /* A new build is waiting while a note is open: tapping closes the note, then reloads. */
@@ -251,3 +249,45 @@ html:has(.note-tools[data-on]) .update-pill{display:none}
 .about dl div{display:flex;justify-content:space-between;gap:12px}
 .about dd{margin:0;color:var(--text-unit);text-align:right;overflow-wrap:anywhere}
 .safe-probe{position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+
+/* ---- Motion. Transform and opacity only (and grid rows for a fold); transitions, so a reversal starts from
+   where things are. Reduced motion keeps the fades (index.css). */
+
+/* Tab switches: a short fade with a slight slide from the side of the tab before. The notes screen only
+   fades: a transform on it would carry its fixed compose button and note screen along. */
+.app-main[data-dir=next]>.screen{animation-name:tab-next}
+.app-main[data-dir=prev]>.screen{animation-name:tab-prev}
+.app-main>.notes{animation-name:fade-in}
+@keyframes tab-next{from{opacity:0;transform:translateX(14px)}}
+@keyframes tab-prev{from{opacity:0;transform:translateX(-14px)}}
+
+/* The "…" menu grows from its button and shrinks back into it. */
+@starting-style{.menu{opacity:0;transform:scale(.95)}}
+.menu[data-leaving]{opacity:0;transform:scale(.96);pointer-events:none}
+
+/* Rows added to a list on screen ease in; a deleted note's row folds its height away. */
+.rows>li{transition:opacity 220ms var(--ease-out),transform 220ms var(--ease-out)}
+@starting-style{.rows[data-live]>li{opacity:0;transform:translateY(-6px)}}
+.rows>li.swipe{display:grid;grid-template-rows:1fr;transition:grid-template-rows 220ms var(--ease-out),opacity 200ms ease,transform 220ms var(--ease-out)}
+.rows>li.swipe>.swipe-face{min-height:0;overflow:hidden}
+.rows>li.swipe[data-folding]{grid-template-rows:0fr;opacity:0}
+
+/* A ticked reminder's check pops in. */
+.tick svg{transition:transform 260ms cubic-bezier(.34,1.56,.64,1),opacity 160ms ease}
+@starting-style{.rows[data-live] .tick svg{transform:scale(.3);opacity:0}}
+
+/* The undo toast rises in and sinks out. */
+@starting-style{.toast{opacity:0;transform:translate(-50%,8px)}}
+.toast[data-leaving]{opacity:0;transform:translate(-50%,8px);pointer-events:none}
+
+/* Dialogs: a sheet from the bottom on phones, reaching the screen's edge; a small pop on wide screens. */
+.modal[data-closing]{animation:pop-out 160ms ease forwards}
+.modal[data-closing]::backdrop{animation:fade-out 200ms ease forwards}
+@media(max-width:767px){
+.modal{position:fixed;inset:auto 0 calc(0px - var(--gap-bottom)) 0;margin:0;width:100%;max-width:none;border-radius:22px 22px 0 0;padding-bottom:calc(22px + var(--safe-bottom))}
+.modal[open]{animation:sheet-in 300ms var(--ease-drawer)}
+.modal[data-closing]{animation:sheet-out 200ms var(--ease-out) forwards}
+}
+@keyframes sheet-in{from{transform:translateY(100%)}}
+@keyframes sheet-out{to{transform:translateY(100%)}}
+@keyframes pop-out{to{opacity:0;transform:scale(.97)}}

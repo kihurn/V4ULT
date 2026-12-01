@@ -5,6 +5,7 @@ import type { LocalDoc } from '../../sync/db'
 import { folderLabel, folderOf } from '../notes/notes'
 import { stem } from '../reminders/reminders'
 import { plain, searchLocal } from './searchLocal'
+import { useLive } from '../../lib/presence'
 
 const isUnreachable = (error: unknown) =>
   error instanceof TypeError ||
@@ -46,6 +47,7 @@ export function SearchResults({
   docs: LocalDoc[]
   onOpen: (path: string) => void
 }) {
+  const live = useLive()
   const [found, setFound] = useState<{ query: string; hits: Result[]; offline: boolean; error?: string } | null>(null)
   const q = query.trim()
   useEffect(() => {
@@ -92,7 +94,7 @@ export function SearchResults({
             {shown.error}
           </p>
         )}
-        <ul className="rows glass card">
+        <ul className="rows glass card" data-live={live}>
           {shown?.hits.map((hit) => (
             <li key={hit.path}>
               <button type="button" className="row note-row" onClick={() => onOpen(hit.path)}>

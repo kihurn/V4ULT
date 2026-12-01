@@ -200,13 +200,13 @@ describe('properties', () => {
     await render({ text })
     const chip = () => host.querySelector('.cm-props-chip') as HTMLElement
     expect(chip().textContent).toBe('Properties3')
-    expect(host.querySelector('.cm-props-list')).toBeNull()
+    expect(host.querySelector('.cm-props-opened')).toBeNull()
     act(() => chip().click())
     const rows = [...host.querySelectorAll('.cm-props-list dt, .cm-props-list dd')].map((el) => el.textContent)
     expect(rows).toEqual(['title', 'Trip', 'created', 'Nov 30, 2026', 'tags', 'travel, japan'])
     expect(host.querySelector('.cm-content')!.textContent).not.toContain('pocketbase')
     act(() => chip().click())
-    expect(host.querySelector('.cm-props-list')).toBeNull()
+    expect(host.querySelector('.cm-props-opened')).toBeNull()
     act(() => chip().click())
     act(() => (host.querySelector('.cm-props-all') as HTMLElement).click())
     // All fields: the raw block, internal fields included, as the file has it.

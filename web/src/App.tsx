@@ -11,6 +11,8 @@ import { Dialog } from "./components/Dialog";
 import { Navigation, type Tab } from "./components/Navigation";
 import { PixelBackground } from "./components/PixelBackground";
 import { useAppUpdate } from "./lib/appUpdate";
+
+const TAB_ORDER: Tab[] = ["today", "notes", "reminders", "assistant", "cleanup"];
 import type { Store } from "./sync/db";
 import { getStore, useSync } from "./sync/useSync";
 import "./styles/screens.css";
@@ -21,6 +23,8 @@ export default function App() {
   const wide = useWide();
   const [store, setStore] = useState<Store | null>(null);
   const [tab, setTab] = useState<Tab>("today");
+  // Screens slide in from the side of the tab they come from.
+  const [tabDir, setTabDir] = useState<"next" | "prev" | undefined>();
   const [folder, setFolder] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -99,7 +103,7 @@ export default function App() {
         <header className="app-top">
           {(tab === "today" || tab === "notes" || tab === "reminders") && <SearchBox value={query} onChange={setQuery} />}
         </header>
-        <main className="app-main">
+        <main className="app-main" data-dir={tabDir}>
           {query.trim() ? (
             <SearchResults query={query} docs={docs} onOpen={openNote} />
           ) : tab === "today" ? (
@@ -127,6 +131,7 @@ export default function App() {
           tab={tab}
           onChange={(next) => {
             setQuery("");
+            if (next !== tab) setTabDir(TAB_ORDER.indexOf(next) > TAB_ORDER.indexOf(tab) ? "next" : "prev");
             setTab(next);
           }}
         />

@@ -5,6 +5,7 @@ import { whenLabel } from '../../lib/when'
 import type { LocalDoc, Store } from '../../sync/db'
 import { nameFromFirstLine } from '../../sync/names'
 import { groupReminders, reminderText, useToday, type Reminder } from './reminders'
+import { useLive } from '../../lib/presence'
 
 export function ReminderRow({
   item,
@@ -63,6 +64,7 @@ export function Reminders({
   onOpen: (path: string) => void
   onChanged: () => void
 }) {
+  const live = useLive()
   const today = useToday()
   const groups = useMemo(() => groupReminders(docs, today), [docs, today])
   const [text, setText] = useState('')
@@ -126,7 +128,7 @@ export function Reminders({
               {label}
               <span className="count">{groups[key].length}</span>
             </h2>
-            <ul className="rows glass card">
+            <ul className="rows glass card" data-live={live}>
               {groups[key].map((item) => (
                 <ReminderRow key={item.path} item={item} today={today} onTick={onTick} onOpen={onOpen} />
               ))}
@@ -144,7 +146,7 @@ export function Reminders({
             </span>
             <span className="count">{groups.done.length}</span>
           </summary>
-          <ul className="rows glass card">
+          <ul className="rows glass card" data-live={live}>
             {groups.done.map((item) => (
               <ReminderRow key={item.path} item={item} today={today} onTick={onTick} onOpen={onOpen} />
             ))}

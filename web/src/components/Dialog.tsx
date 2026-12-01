@@ -1,4 +1,5 @@
-import { useEffect, useRef, useId, type ReactNode } from "react";
+import { useEffect, useRef, useId, useState, type ReactNode } from "react";
+import { reducedMotion } from "../lib/presence";
 import { X } from "lucide-react";
 export function Dialog({
   title,
@@ -11,6 +12,13 @@ export function Dialog({
 }>) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const [closing, setClosing] = useState(false);
+  // Close and Escape play the way out first; the caller's own closes (after an action) are immediate.
+  const close = () => {
+    if (closing) return;
+    setClosing(true);
+    setTimeout(onClose, reducedMotion() ? 0 : 200);
+  };
   useEffect(() => {
     const previous = document.activeElement as HTMLElement;
     ref.current?.showModal();
@@ -22,8 +30,9 @@ export function Dialog({
     <dialog
       aria-labelledby={titleId}
       ref={ref}
-      onCancel={onClose}
+      onCancel={(event) => (event.preventDefault(), close())}
       className="glass modal"
+      data-closing={closing || undefined}
     >
       <div className="section-heading">
         <h2 id={titleId}>{title}</h2>
@@ -31,7 +40,7 @@ export function Dialog({
           type="button"
           className="icon-button"
           aria-label="Close dialog"
-          onClick={onClose}
+          onClick={close}
         >
           <X size={20} />
         </button>
