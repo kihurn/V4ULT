@@ -318,5 +318,3 @@ dialog.modal[data-closing]{animation:sheet-out 200ms var(--ease-out) forwards}
 .action-bar .primary{flex:1;font-variant-numeric:tabular-nums}
 @starting-style{.action-bar{opacity:0;transform:translateY(8px)}}
 @media(min-width:768px){.action-bar{left:50%;right:auto;width:420px;margin-left:-210px;bottom:calc(18px + var(--safe-bottom) + 72px)}}
-/* A transform left by the screen's entrance would carry the fixed bar with it. */
-.app-main>.screen:has(.action-bar){animation-name:fade-in}
