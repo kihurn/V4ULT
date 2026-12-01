@@ -68,3 +68,35 @@ Reminders with a `remind: YYYY-MM-DDTHH:MM` (Asia/Kuala_Lumpur) send a Web Push 
 ## Merge order (PM)
 
 Module 1 any time. Then 2 before 3, 4 before 5 (web halves are tested against their hub half merged into a local branch). Each module on its own branch from `main`; the PM merges, runs `cd hub && uv run pytest -m "not slow"` and `cd web && npm run lint && npm test && npm run build` chained with `&&`, pushes, deploys.
+
+## Module 6 + 7: format cleanup (added 2026-12-01)
+
+The user wants a note's messy text turned into tidy point form without any word changing, and agent-readable files kept tidy automatically.
+
+### User decisions
+
+- **No global switch for the user's notes.** Cleanup of a note happens only when the user taps "Clean up" on that note.
+- **Preview first, tick to apply:** the user sees each proposed change and ticks the ones to apply.
+- **Undo and redo buttons** for the note.
+- **Format only, never reword**, for the user's notes: headings, `-` bullets with indentation for sub-points, **bold** key terms, `- [ ]` checklists where the text is clearly a list of to-dos. Target style: the user's own "DL Midterms Notes" (topic headings, numbered items, dash sub-points).
+- **Agent-readable files** (`Assistant/`) are always cleaned, after they are saved, in a batch (not at write time), to save compute.
+
+### PM calls
+
+- The LLM runs on the desktop's Ollama (the laptop has no GPU). The hub calls it at `http://10.10.10.1:11434`. User step: Ollama listens on `10.10.10.1` and Windows Firewall allows port 11434 from `10.10.10.2` only. If the desktop is off, cleanup says "Desktop is off, try later" and the batch waits for the next run.
+- **Word lock (hard rule, in code):** for each change, the words of `before` and `after`, with Markdown marks removed (`#`, `-`, `*`, `**`, `_`, `[ ]`, `[x]`, numbering like `1.`, `>`, backticks) and whitespace collapsed, must be identical. A change that fails is dropped, never shown. Frontmatter is never sent or changed.
+- Agent-file batch: same engine and the same word lock, applied automatically to `Assistant/` files changed since the last run (tracked by hash in the data dir), excluding `Assistant/Changelog.md`. Merging or rewording facts is left for later.
+
+### API (fixed; dashboard auth)
+
+- `POST /app/v1/format` `{path, text}` -> `200 {changes: [{id, start_line, end_line, before, after}]}` where lines are 0-based over `text`, `end_line` exclusive, changes non-overlapping and in order; `503 {detail}` when Ollama is unreachable. The hub formats the text the client sent (no staleness), splits the result into line hunks, applies the word lock per hunk.
+
+### Hub (module 6)
+
+- `format.py`: Ollama client (model configurable, default `gemma4-hybridagent:latest`, timeout), prompt, hunking, word lock; the route; the nightly `Assistant/` batch hooked into the Cleanup run, writing through `atomic_write` with the hash check and `is_human_recent` grace, one changelog line per file. Tests with a fake Ollama. Opus review.
+
+### Web (module 7)
+
+- Note header gains "Clean up" (in the existing actions menu) plus Undo and Redo buttons wired to CodeMirror's history (`undo`/`redo` commands; disabled when there is nothing to undo/redo).
+- "Clean up" sends the editor's current text, shows a sheet listing each change (before/after, a tick each, all ticked by default), "Apply" dispatches the ticked changes as ONE editor transaction, so one Undo reverts the cleanup and autosave saves it the normal way. If the text changed while the sheet was open, Apply asks to re-run.
+- Touches the editor: Opus review. Never `web/src/sync/` or `web/src/editor/text.ts`.
