@@ -38,7 +38,9 @@ self.addEventListener('notificationclick', (event) => {
   event.waitUntil(
     (async () => {
       const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
-      const app = windows.find((w) => w.focused) ?? windows[0]
+      // Not a tab on the hub's API (`/app/...`): it cannot show a note.
+      const apps = windows.filter((w) => !new URL(w.url).pathname.startsWith('/app/'))
+      const app = apps.find((w) => w.focused) ?? apps[0]
       if (!app) return self.clients.openWindow(path ? `/?open=${encodeURIComponent(path)}` : '/')
       if (path) app.postMessage({ type: 'open-note', path })
       await app.focus()

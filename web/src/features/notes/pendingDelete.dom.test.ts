@@ -33,6 +33,7 @@ beforeEach(async () => {
   await act(async () => root.render(createElement(Harness)))
 })
 afterEach(() => {
+  vi.useRealTimers()
   act(() => root.unmount())
   host.remove()
 })
@@ -54,10 +55,14 @@ it('Delete then Undo leaves the note and the outbox untouched', async () => {
 
 it('Delete with no undo queues the delete once, after the undo time', async () => {
   const spy = vi.spyOn(store, 'queueDelete')
+  // A faked undo timer: on a busy machine a real short wait could end after it. IndexedDB stays real.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   act(() => api.remove('Notes/Keep.md'))
-  await wait(MS / 4)
+  act(() => void vi.advanceTimersByTime(MS - 1))
   expect(spy).not.toHaveBeenCalled()
-  await wait(MS * 3)
+  act(() => void vi.advanceTimersByTime(1))
+  vi.useRealTimers()
+  await act(async () => void (await spy.mock.results[0]?.value)) // `onDeleted` follows the write
   // The app going to the background later must not queue it again.
   Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
   act(() => void document.dispatchEvent(new Event('visibilitychange')))

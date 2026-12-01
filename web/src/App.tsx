@@ -72,9 +72,13 @@ export default function App() {
     return () => (leave(), clearTimeout(timer));
   }, [store, syncNow]);
   // A tapped reminder notification: opened like any link, so an open note closes and saves as usual.
-  useOpenRequest(!!store, (path) => {
-    openNote(path);
-    syncNow(); // the reminder may be newer than this device's copy
+  useOpenRequest({
+    store,
+    docs,
+    syncing: sync.state === "syncing",
+    syncNow, // the reminder may be newer than this device's copy
+    open: openNote,
+    missing: (path) => setMissing(stem(path)),
   });
   if (!store) return <PixelBackground />;
 

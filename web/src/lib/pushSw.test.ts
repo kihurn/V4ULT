@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest'
 // public/push-sw.js is a classic script: run it against a stand-in worker scope.
 const source = readFileSync(new URL('../../public/push-sw.js', import.meta.url), 'utf8')
 
-type Win = { focused: boolean; focus: () => Promise<void>; postMessage: (m: unknown) => void; navigate: () => void }
+type Win = { url: string; focused: boolean; focus: () => Promise<void>; postMessage: (m: unknown) => void; navigate: () => void }
 function worker(windows: Win[] = []) {
   const handlers: Record<string, (event: unknown) => void> = {}
   const showNotification = vi.fn(async (_title: string, _options: NotificationOptions) => {})
@@ -25,7 +25,7 @@ function worker(windows: Win[] = []) {
   const click = (path?: string) => fire('notificationclick', { notification: { data: { path }, close: vi.fn() } })
   return { push, click, showNotification, openWindow, matchAll }
 }
-const win = (focused = false) => ({ focused, focus: vi.fn(async () => {}), postMessage: vi.fn(), navigate: vi.fn() })
+const win = (focused = false, path = '/') => ({ url: `https://hub.test${path}`, focused, focus: vi.fn(async () => {}), postMessage: vi.fn(), navigate: vi.fn() })
 
 it('shows title, time and a tag per note', async () => {
   const { push, showNotification } = worker()
@@ -57,6 +57,19 @@ it('with the app open, focuses it and sends the path: never a load over a runnin
   expect(other.postMessage).not.toHaveBeenCalled()
   expect(front.navigate).not.toHaveBeenCalled()
   expect(openWindow).not.toHaveBeenCalled()
+})
+
+it('passes over a window on the API, even a focused one', async () => {
+  const api = win(true, '/app/v1/documents')
+  const app = win()
+  const both = worker([api, app])
+  await both.click('Tasks/a.md')
+  expect(app.postMessage).toHaveBeenCalled()
+  expect(api.postMessage).not.toHaveBeenCalled()
+  expect(api.focus).not.toHaveBeenCalled()
+  const only = worker([api])
+  await only.click('Tasks/a.md')
+  expect(only.openWindow).toHaveBeenCalledWith('/?open=Tasks%2Fa.md')
 })
 
 it('a test notification (no path) only focuses the app', async () => {
