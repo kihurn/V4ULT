@@ -288,16 +288,25 @@ env file without showing it, and does nothing if one is there:
 
 ```sh
 cd ~/v4ult/hub
-f=/etc/v4ult-hub.env; grep -q '^V4ULT_HUB_VAPID_' "$f" || { echo; .venv/bin/python scripts/gen_vapid_keys.py; } >> "$f"
+f=/etc/v4ult-hub.env; grep -q '^V4ULT_HUB_VAPID_PRIVATE_KEY=' "$f" || { echo; .venv/bin/python scripts/gen_vapid_keys.py; } >> "$f"
+```
+
+Push services ask for a contact address. Put yours in the same file (without this line the hub
+sends the placeholder `mailto:hub@example.com`, which a push service may refuse with 403):
+
+```sh
+V4ULT_HUB_VAPID_SUBJECT=mailto:<your address>
+```
+
+Restart:
+
+```sh
 sudo systemctl restart v4ult-hub
 ```
 
 Then subscribe from the installed app on the phone and send a test notification. Without a
 working pair the push routes answer 503 and the rest of the hub runs as before; the reason is
 in `journalctl -u v4ult-hub`. A new pair ends every subscription, so subscribe again.
-
-Push services ask for a contact address, by default `mailto:hub@example.com`. If sends fail
-with 403 in the log, set `V4ULT_HUB_VAPID_SUBJECT=mailto:<your address>` and restart.
 
 ## Known contract gap
 
