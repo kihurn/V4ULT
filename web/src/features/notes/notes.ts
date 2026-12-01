@@ -94,3 +94,23 @@ export async function renameNote(store: Store, path: string, name: string): Prom
   else if (to !== path) await store.queueMove(path, to)
   return to
 }
+
+/**
+ * Apple Notes sections: Today, Previous 7 Days, Previous 30 Days, then one per month ("October 2026"), by local
+ * calendar day. `modified` is in seconds; the order inside each section is kept. Anything dated ahead counts as today.
+ */
+export function groupByDate<T extends { modified: number }>(docs: T[], now = new Date()): { label: string; docs: T[] }[] {
+  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  const day = 864e5
+  const groups = new Map<string, T[]>()
+  for (const doc of docs) {
+    const at = doc.modified * 1000
+    const label =
+      at >= midnight ? 'Today'
+      : at >= midnight - 7 * day ? 'Previous 7 Days'
+      : at >= midnight - 30 * day ? 'Previous 30 Days'
+      : new Date(at).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
+    groups.set(label, [...(groups.get(label) ?? []), doc])
+  }
+  return [...groups].map(([label, docs]) => ({ label, docs }))
+}
