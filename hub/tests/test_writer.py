@@ -577,10 +577,87 @@ def test_delete_finds_a_linked_twin(env, stored, old):
     assert bullets(env) == ["- Other"]
 
 
-def test_delete_takes_both_twins(env):
+def test_delete_takes_the_exact_twin_only(env):
     put(env, MOM, "# Mom\n- Lives in Ipoh\n- Lives in [[Ipoh]]\n- Other\n")
     env.writer.apply([op("", kind="delete", old=PLAIN)])
-    assert bullets(env) == ["- Other"]
+    assert bullets(env) == ["- Lives in [[Ipoh]]", "- Other"]
+
+
+HER = ["Lunch with [[Priya|her]]", "Lunch with [[Mei|her]]"]
+
+
+def two_hers(env):
+    put(env, MOM, f"# Mom\n- {HER[0]}\n- {HER[1]}\n")
+
+
+@pytest.mark.parametrize("old", [HER[0], "lunch with [[priya|HER]]."])
+def test_delete_takes_only_the_fact_with_that_target(env, old):
+    two_hers(env)
+    env.writer.apply([op("", kind="delete", old=old)])
+    assert bullets(env) == [f"- {HER[1]}"]
+
+
+def test_replace_takes_only_the_fact_with_that_target(env):
+    two_hers(env)
+    env.writer.apply([op("Dinner", kind="replace", old=HER[1])])
+    assert bullets(env) == [f"- {HER[0]}", "- Dinner"]
+
+
+@pytest.mark.parametrize("kind", ["replace", "delete"])
+@pytest.mark.parametrize("old", ["Lunch with her", "Lunch with [[Zed|her]]"])
+def test_an_old_fact_that_fits_two_lines_or_neither_changes_nothing(env, kind, old):
+    two_hers(env)
+    before = read(env)
+    result = env.writer.apply([op("Dinner", kind=kind, old=old)])
+    assert result.skipped == ["person/Mom: old_fact not found"] and read(env) == before
+
+
+@pytest.mark.parametrize("kind", ["replace", "delete"])
+def test_a_lone_line_with_another_target_is_not_that_fact(env, kind):
+    put(env, MOM, f"# Mom\n- {HER[0]}\n")
+    before = read(env)
+    result = env.writer.apply([op("Dinner", kind=kind, old=HER[1])])
+    assert result.skipped == ["person/Mom: old_fact not found"] and read(env) == before
+
+
+def test_upsert_keeps_facts_that_differ_in_target(env):
+    env.writer.apply([op(HER[0])])
+    env.writer.apply([op(HER[1])])
+    assert bullets(env) == [f"- {fact}" for fact in HER]
+    before = read(env)
+    for fact in HER:  # each is there already
+        env.writer.apply([op(fact)])
+    assert read(env) == before
+
+
+def test_upsert_never_writes_a_line_that_is_already_there(env):
+    place(env)
+    put(env, MOM, "# Mom\n- Lives in [[Ipoh]]\n- Lives in [[Ipoh|ipoh]]\n")
+    before = read(env)
+    env.writer.apply([op(PLAIN)])  # fits both, and links to the first
+    assert read(env) == before
+
+
+def test_replace_keeps_the_other_target_when_the_new_fact_differs_only_there(env):
+    put(env, MOM, f"# Mom\n- old\n- {HER[0]}\n")
+    env.writer.apply([op(HER[1], kind="replace", old="old")])
+    assert bullets(env) == [f"- {HER[1]}", f"- {HER[0]}"]
+
+
+@pytest.mark.parametrize(
+    ("stored", "sent", "same"),
+    [
+        ("[[Ipoh]]", "[[Assistant/Memory/Places/Ipoh|Ipoh]]", True),
+        ("[[Ipoh#Food|town]]", "[[Ipoh|town]]", True),
+        ("[[Places/Ipoh|town]]", "[[Events/Ipoh|town]]", False),
+        ("[[A|x]] and y", "x and [[B|y]]", True),
+        ("[[A|x]] and x", "[[B|x]] and x", False),
+    ],
+)
+def test_which_link_targets_conflict(env, stored, sent, same):
+    put(env, MOM, f"# Mom\n- {stored}\n")
+    env.writer.apply([op(sent)])
+    assert len(bullets(env)) == (1 if same else 2)
 
 
 @pytest.mark.parametrize("twin", TWINS)

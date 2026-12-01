@@ -8,7 +8,7 @@ import pytest
 from test_scripts import files, load
 
 from v4ult_hub import vaultio
-from v4ult_hub.writer import normalize_fact
+from v4ult_hub.notes import strip_links
 
 MEMORY = "Assistant/Memory"
 MUM = f"{MEMORY}/People/Mum.md"
@@ -85,7 +85,7 @@ def test_apply_changes_only_the_fact_lines(backfill, vault, capsys):
     assert "link person/Mum: Lives in Ipoh (source" in log
     assert "2 notes, 4 facts changed" in capsys.readouterr().out
     for old, new in zip(before[MUM].splitlines(), after[MUM].splitlines(), strict=True):
-        assert normalize_fact(old.decode()) == normalize_fact(new.decode())
+        assert strip_links(old.decode()) == strip_links(new.decode())
 
 
 def test_a_second_run_finds_nothing(backfill, vault, capsys):

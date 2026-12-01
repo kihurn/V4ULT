@@ -4,7 +4,7 @@ import pytest
 
 from v4ult_hub.autolink import link_fact
 from v4ult_hub.notes import strip_links
-from v4ult_hub.writer import normalize_fact
+from v4ult_hub.writer import matching_facts
 
 PEOPLE, PLACES = "Assistant/Memory/People", "Assistant/Memory/Places"
 MUM, IPOH = f"{PEOPLE}/Mum.md", f"{PLACES}/Ipoh.md"
@@ -13,7 +13,7 @@ MUM, IPOH = f"{PEOPLE}/Mum.md", f"{PLACES}/Ipoh.md"
 def link(fact, *notes, own=MUM, usable=lambda path: True):
     pairs = [n if isinstance(n, tuple) else (n, []) for n in notes or (MUM, IPOH)]
     result = link_fact(fact, pairs, own, usable)
-    assert normalize_fact(result) == normalize_fact(fact)  # whatever it links
+    assert strip_links(result) == strip_links(fact)  # whatever it links
     return result
 
 
@@ -30,7 +30,8 @@ def link(fact, *notes, own=MUM, usable=lambda path: True):
     ],
 )
 def test_linked_and_unlinked_facts_are_one(linked):
-    assert normalize_fact(linked) == normalize_fact("Mum lives in Ipoh")
+    assert matching_facts({7: linked}, "Mum lives in Ipoh") == [7]
+    assert matching_facts({7: "Mum lives in Ipoh"}, linked) == [7]
 
 
 @pytest.mark.parametrize(
@@ -49,7 +50,7 @@ def test_strip_links(typed, shown):
 
 
 def test_different_places_stay_different():
-    assert normalize_fact("lives in [[Ipoh]]") != normalize_fact("lives in [[Melaka]]")
+    assert matching_facts({0: "lives in [[Ipoh]]"}, "lives in [[Melaka]]") == []
 
 
 @pytest.mark.parametrize(

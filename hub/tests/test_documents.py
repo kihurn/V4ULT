@@ -940,10 +940,17 @@ def test_a_queued_change_is_dropped_if_its_name_has_become_ambiguous(env, caplog
     assert [p.read_text(encoding="utf-8") for p in paths] == [_NOTE] * 2
 
 
-def test_checklist_items_match_across_links(env):
+def test_checklist_items_with_other_targets_stay_apart(env):
+    create(env, body="- [ ] Email [[Alice|her]]\n- [ ] Email [[Beth|her]]")
+    settle(env)
+    assert check(env, "Email [[Alice|her]]").status == "applied"
+    assert "- [x] Email [[Alice|her]]\n- [ ] Email [[Beth|her]]" in read(env)
+    settle(env)
+    assert append(env, items=["Email [[Cara|her]]", "email her"]).status == "applied"
+    assert [text for text, _ in items(env)][2:] == ["Email [[Cara|her]]", "email her"]
+
+
+def test_checklist_matching_does_not_look_through_links(env):
     create(env, body="- [ ] Call [[Mum]]")
     settle(env)
-    assert append(env, items=["call mum"]).status == "applied"
-    assert items(env) == [("Call [[Mum]]", False)]
-    assert check(env, "Call Mum").status == "applied"
-    assert "- [x] Call [[Mum]]" in read(env)
+    assert check(env, "Call Mum").status == "skipped"

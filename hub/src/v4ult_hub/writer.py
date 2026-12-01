@@ -20,7 +20,7 @@ from v4ult_hub import vaultio
 from v4ult_hub.autolink import link_fact
 from v4ult_hub.config import HubSettings
 from v4ult_hub.indexer import Indexer
-from v4ult_hub.notes import fold_name, strip_links
+from v4ult_hub.notes import fold_name, links_shown, strip_links
 from v4ult_hub.store import Store
 
 log = logging.getLogger(__name__)
@@ -70,8 +70,52 @@ def entity_note_path(type: NoteType, entity: str) -> str:
 
 
 def normalize_fact(fact: str) -> str:
-    """The form in which two facts are one. Links do not count: the writer adds them."""
-    return _nfc(_nfc(strip_links(fact)).casefold()).strip().rstrip(".").strip()
+    return _nfc(_nfc(fact).casefold()).strip().rstrip(".").strip()
+
+
+def _link_targets(fact: str) -> dict[str, set[str]]:
+    """Shown text -> the notes it is linked to, headings aside."""
+    targets: dict[str, set[str]] = {}
+    for target, shown in links_shown(fact):
+        note = fold_name(target.split("#")[0].strip()).removesuffix(".md")
+        targets.setdefault(normalize_fact(shown), set()).add(note)
+    return targets
+
+
+def _same_note(first: str, second: str) -> bool:
+    """A bare name and a path to that name count as one; two different paths do not."""
+    if "/" in first and "/" in second:
+        return first == second
+    return first.rsplit("/", 1)[-1] == second.rsplit("/", 1)[-1]
+
+
+def _links_conflict(first: str, second: str) -> bool:
+    """Whether some text both facts link leads to different notes."""
+    ours, theirs = _link_targets(first), _link_targets(second)
+    return any(
+        not all(any(_same_note(a, b) for b in right) for a in left)
+        for shown in ours.keys() & theirs.keys()
+        for left, right in ((ours[shown], theirs[shown]), (theirs[shown], ours[shown]))
+    )
+
+
+def matching_facts(facts: dict[int, str], wanted: str) -> list[int]:
+    """The keys of the ``facts`` that ``wanted`` names.
+
+    Those equal as typed. Failing that, the one fact that reads the same with links aside
+    (the writer adds them), unless more than one does or it links the text elsewhere.
+    """
+    exact = normalize_fact(wanted)
+    if not exact:
+        return []
+    found = [key for key, fact in facts.items() if normalize_fact(fact) == exact]
+    if found:
+        return found
+    read = normalize_fact(strip_links(wanted))
+    near = [key for key, fact in facts.items() if normalize_fact(strip_links(fact)) == read]
+    if len(near) != 1 or _links_conflict(facts[near[0]], wanted):
+        return []
+    return near
 
 
 def linked_fact(store: Store, vault: Path, fact: str, rel: str) -> str:
@@ -385,25 +429,24 @@ class MemoryWriter:
 
 def _edit_facts(lines: list[str], op: MemoryOp, fact: str) -> list[str] | None:
     bullets = list_items(lines)
-    wanted = normalize_fact(fact)
+    facts = {i: content for i, (_, content) in bullets.items()}
+    # As sent and as it would be written: neither may end up in the note twice.
+    new = (one_line(op.fact), fact)
     if op.op == "upsert":
-        if any(normalize_fact(content) == wanted for _, content in bullets.values()):
+        if any(matching_facts(facts, form) for form in new):
             return None
         while lines and not lines[-1].strip():
             lines.pop()
         return [*lines, f"- {fact}", ""]
 
-    old = normalize_fact(one_line(op.old_fact or ""))
-    matches = [i for i, (_, content) in bullets.items() if old and normalize_fact(content) == old]
+    matches = matching_facts(facts, one_line(op.old_fact or ""))
     if not matches:
         raise Skip("old_fact not found")
     new_lines = dict(enumerate(lines))
     for i in matches:
         del new_lines[i]
-    elsewhere = any(
-        i not in matches and normalize_fact(content) == wanted
-        for i, (_, content) in bullets.items()
-    )
+    others = {i: content for i, content in facts.items() if i not in matches}
+    elsewhere = any(matching_facts(others, form) for form in new)
     if op.op == "replace" and not elsewhere:  # never the same fact twice
         new_lines[matches[0]] = bullets[matches[0]][0] + fact
     result = [new_lines[i] for i in sorted(new_lines)]

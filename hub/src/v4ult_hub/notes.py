@@ -113,14 +113,21 @@ def link_stem(target: str) -> str:
     return target.rsplit("/", 1)[-1].casefold().removesuffix(".md")
 
 
+def _link_parts(raw: str) -> tuple[str, str]:
+    """``(target, shown text)`` of what stands between the brackets."""
+    target, _, alias = raw.partition("|")
+    target = target.rstrip("\\")
+    return target, alias if alias.strip() else target
+
+
 def strip_links(text: str) -> str:
     """``text`` as it reads: ``[[target|alias]]`` is the alias, ``[[target]]`` the target."""
+    return _LINK.sub(lambda match: _link_parts(match[1])[1], text)
 
-    def shown(match: re.Match) -> str:
-        target, _, alias = match[1].partition("|")
-        return alias if alias.strip() else target.rstrip("\\")
 
-    return _LINK.sub(shown, text)
+def links_shown(text: str) -> list[tuple[str, str]]:
+    """``(target, shown text)`` of every link."""
+    return [_link_parts(raw) for raw in _LINK.findall(text)]
 
 
 def _split_chunks(body: str) -> tuple[list[Chunk], str | None]:
