@@ -150,3 +150,8 @@ def test_unicode_forms_match():
 def test_regex_characters_in_names_are_literal():
     path = f"{PLACES}/Cafe (Old).md"
     assert link("at Cafe (Old) now", path) == "at [[Cafe (Old)]] now"
+
+
+def test_a_fact_that_is_not_nfc_is_left_as_typed():
+    fact = "Café in Ipoh"
+    assert link(fact) == fact

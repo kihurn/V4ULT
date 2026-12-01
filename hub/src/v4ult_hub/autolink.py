@@ -77,7 +77,9 @@ def link_fact(
     ``notes`` holds ``(path, aliases)`` of the notes that may be linked, ``own`` is the note
     the fact goes into, ``usable(path)`` says whether ``[[stem]]`` would reach ``path``.
     """
-    fact = unicodedata.normalize("NFC", fact)
+    # The writer sends NFC. Anything else is left alone: normalising it would rewrite bytes.
+    if not unicodedata.is_normalized("NFC", fact):
+        return fact
     taken = [match.span() for match in _LINKS.finditer(fact)]
     # A bracket pair with no partner: a link added next to it could swallow text.
     outside = _LINKS.sub(" ", fact)

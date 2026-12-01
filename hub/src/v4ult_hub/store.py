@@ -116,6 +116,10 @@ class Store:
             [(source, link_stem(target), target) for target in targets],
         )
 
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
+
     def _meta(self, key: str) -> str | None:
         with self._lock:
             row = self._db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
