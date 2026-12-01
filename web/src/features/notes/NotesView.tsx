@@ -47,8 +47,11 @@ function holdKeyboard() {
   el.setAttribute('aria-hidden', 'true')
   el.tabIndex = -1
   document.body.append(el)
+  // Gone once the editor takes the focus, however long the note takes to make; the timer is a fallback for a
+  // create that fails, long enough not to drop the keyboard on a slow one.
+  el.addEventListener('blur', () => el.remove(), { once: true })
   el.focus({ preventScroll: true })
-  setTimeout(() => el.remove(), 1000)
+  setTimeout(() => el.remove(), 5000)
 }
 
 const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches

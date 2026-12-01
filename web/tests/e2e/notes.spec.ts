@@ -143,6 +143,7 @@ test('the pen opens a new note ready to type, with no text put in', async ({ pag
   await page.getByRole('button', { name: 'New note' }).click()
   // Focus in the same tap (iOS shows the keyboard only then), cursor on the first line.
   await expect(page.locator('.cm-content')).toBeFocused()
+  await expect(page.locator('.keyboard-hold')).toHaveCount(0) // the stand-in went as the editor took over
   await expect(page.locator('.cm-hint')).toHaveText(['Title', 'Start writing…'])
   await page.keyboard.type('Ready')
   await expect(page.locator('.cm-title')).toHaveText('Ready')
