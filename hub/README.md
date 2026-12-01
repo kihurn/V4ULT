@@ -414,7 +414,8 @@ calendar is off and the routes answer `not configured`.
 ## Format cleanup
 
 "Clean up" on a note (`POST /app/v1/format`, `{path, text}`) lays the text out by fixed rules
-(`layout.py`, on the hub, no model) and returns line changes. It writes nothing. A change is
+(`layout.py`, on the hub), helped by a small local model on two judgment calls (below), and
+returns line changes. It writes nothing. A change is
 offered only if the word lock passes: with Markdown marks removed, its words are exactly the old
 ones, in order. Cleaning up a cleaned note changes nothing. Notes over 100,000 characters are
 refused (413).
@@ -424,7 +425,8 @@ A note with no `##` heading (or deeper) is treated as raw text:
 - The first line becomes the `#` title, if it is a short line (12 words, no ending punctuation,
   not `Q:`, `A:` or `Note:`).
 - A short line (10 words, no ending punctuation) that introduces a list or a sentence becomes
-  `##`. `Lecture 2`, `Topic 3`, `Chapter 1` and the like are `##`, and later headings `###`.
+  `##`. `Lecture 2`, `Topic 3`, `Chapter 1`, `Mod 4`, `tut 5` and the like are `##`, and later
+  headings `###`.
 - Plain lines under such a heading become `-` bullets. A short line alone between blank lines
   stays as it is.
 - The term a bullet opens by defining (up to 5 words before `is`, `are` or `:`, 2 before `,`)
@@ -435,6 +437,32 @@ A note with no `##` heading (or deeper) is treated as raw text:
   lines in a block that already has a checkbox.
 - Blank lines between sibling bullets go.
 
+### The model
+
+Only for a raw note, the hub asks `granite4.1:3b` on its own machine's Ollama:
+
+- Is this short line, which the rules passed over, a heading? Asked only of lines that stand
+  alone or sit right above a list, and never of values, addresses or `key: value` lines. The
+  model can add a heading, not remove one.
+- Which term does this bullet define? The answer counts only if the bullet starts with those
+  words (up to 5) and goes on with `,`, `:`, `(`, `-`, `is`, `are` or `which`. No term from the
+  model also drops the rules' bold before `is` or `are`.
+
+The model returns a choice, never note text. Its answers are kept in
+`<data dir>/format/labels.json` (hashed questions), so the same note gives the same result.
+Delete that file to ask again. A request spends at most 150 s asking; what is left over goes by
+the rules, and a second "Clean up" asks about the rest. No Ollama, no model or a bad answer:
+the rules alone, with no error. The nightly `Assistant/` tidy never asks the model.
+
+| setting | default | |
+| --- | --- | --- |
+| `V4ULT_HUB_FORMAT_MODEL` | `granite4.1:3b` | empty: rules only |
+| `V4ULT_HUB_FORMAT_URL` | `http://127.0.0.1:11434` | the hub machine's own Ollama |
+| `V4ULT_HUB_FORMAT_NUM_GPU` | `0` | `0`: CPU only |
+
+Setup, once: `ollama pull granite4.1:3b`. The model stays in memory for 2 minutes after a
+request.
+
 Every note, raw or already Markdown, also gets a blank line before each heading, and bullets
 written right under a numbered item are indented under it, unless that run of bullets has
 continuation lines or deeper bullets.
@@ -444,7 +472,7 @@ quotes and callouts, `%%` and HTML comments, and lines that open with a link, em
 tag or emphasis.
 
 After the nightly cleanup check (03:00) the hub tidies the `Assistant/` notes that changed since
-the last run, in the background, by the same rules. "Run now" on the
+the last run, in the background, by the rules alone. "Run now" on the
 dashboard does not start it. To run it by hand (on the laptop, in `hub/`):
 
 ```sh

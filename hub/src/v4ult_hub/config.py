@@ -26,6 +26,12 @@ class HubSettings(BaseSettings):
     vapid_private_key: SecretStr | None = None
     vapid_subject: str = "mailto:hub@example.com"  # push services require a contact
 
+    # The local model "Clean up" asks about headings and the like (the hub machine's own
+    # Ollama). An empty name turns it off: rules only.
+    format_model: str = "granite4.1:3b"
+    format_url: str = "http://127.0.0.1:11434"
+    format_num_gpu: int = 0  # 0: CPU only
+
     # iCloud Calendar, read only: the Apple ID and an app-specific password. Without both
     # there is no calendar.
     icloud_user: SecretStr | None = None
