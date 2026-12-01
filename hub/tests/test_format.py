@@ -137,6 +137,63 @@ def test_changes_are_refused(before, after):
     assert not lock(before, after)
 
 
+@pytest.mark.parametrize(
+    "before, after",
+    [
+        # 1. an added number counts up
+        ("milk", "500. milk"),
+        ("milk", "2. milk"),
+        ("a\nb", "1. a\n3. b"),
+        ("a\nb\nc", "1. a\n- b\n2. c"),
+        ("a\n## T\nb", "1. a\n## T\n2. b"),
+        # 6. code and non-breaking spaces are exact
+        ("run `a  b`", "run `a b`"),
+        ("run `a b`", "run a b"),
+        ("10\u00a0000", "10 000"),
+        ("10 000", "10\u00a0000"),
+        ("<pre>a  b</pre>", "<pre>a b</pre>"),
+        # 7. callouts, quotes, headings and code by indentation
+        ("> [!note] Title", "[!note] Title"),
+        ("> quoted", "quoted"),
+        (">> deep", "> deep"),
+        ("## Title", "Title"),
+        ("## Title", "- Title"),
+        ("## two words", "## two\nwords"),
+        ("para", "    para"),
+        ("a\n\npara", "a\n\n\tpara"),
+        # 8. the characters code is held with
+        ("a \ue0000\ue001", "- a \ue0000\ue001"),
+        ("`x` \ue001", "x \ue001"),
+    ],
+)
+def test_review_findings_are_refused(before, after):
+    assert not lock(before, after)
+
+
+@pytest.mark.parametrize(
+    "before, after",
+    [
+        ("milk", "1. milk"),
+        ("a\nb\nc", "1. a\n2. b\n3. c"),
+        ("a\ns\nb", "1. a\n   - s\n2. b"),
+        ("4. a\nb", "4. a\n5. b"),
+        ("a\n## T\nb", "1. a\n## T\n1. b"),
+        ("## Title", "# Title"),
+        ("> a b", "> a\n> b"),
+        ("- a\n\nmore", "- a\n\n    more"),
+        ("a\nb", "a\n    b"),
+        ("run `a  b` now", "- run `a  b` now"),
+    ],
+)
+def test_review_findings_still_allow_layout(before, after):
+    assert lock(before, after)
+
+
+def test_numbers_count_up_from_the_lines_before():
+    assert fmt.word_lock(["b"], ["2. b"], ["1. a"])
+    assert not fmt.word_lock(["b"], ["3. b"], ["1. a"])
+
+
 def test_protected_lines():
     lines = [
         "text",  # 0
@@ -183,7 +240,7 @@ class Fake:
     def __init__(self, reply):
         self.reply, self.seen = reply, []
 
-    def __call__(self, chunk):
+    def __call__(self, chunk, left_s=None):
         self.seen.append(chunk)
         return self.reply(chunk)
 
@@ -210,6 +267,36 @@ def test_every_line_changed_still_gives_a_hunk_per_line():
     ]
     assert result.rejected == 0
     assert len({c.id for c in result.changes}) == 3
+
+
+def test_a_list_numbered_line_by_line_counts_across_hunks_and_parts():
+    result = fmt.format_text("a\nb\nc", Fake(lambda _: "1. a\n2. b\n3. c"))
+    assert len(result.changes) == 3 and result.rejected == 0
+    # The first line fills a part on its own.
+    text = "1. " + "w " * fmt.CHUNK_CHARS + "\nsecond"
+    model = replacing(("second", "2. second"))
+    result = fmt.format_text(text, model)
+    assert len(model.seen) == 2 and [c.after for c in result.changes] == ["2. second"]
+
+
+def test_a_number_after_a_refused_one_is_refused():
+    result = fmt.format_text("a\nb", Fake(lambda _: "500. a\n501. b"))
+    assert result.changes == [] and result.rejected == 2
+
+
+def test_a_hunk_that_turns_a_paragraph_into_code_is_refused():
+    result = fmt.format_text("a\nb", Fake(lambda _: "a\n\n    b"))
+    assert result.changes == [] and result.rejected == 1
+
+
+def test_pre_blocks_are_never_sent():
+    model = Fake(lambda c: c)
+    fmt.format_text("a\n<pre>\nsecret  x\n</pre>\nb", model)
+    assert "secret" not in "".join(model.seen) and "pre" not in "".join(model.seen)
+
+
+def test_a_part_without_an_answer_is_counted():
+    assert fmt.format_text("a", Fake(lambda _: None)).unanswered == 1
 
 
 def test_a_reworded_line_is_dropped_alone():
@@ -320,14 +407,16 @@ def test_any_ticked_subset_keeps_every_word():
 
 def test_a_budget_stops_before_a_part_that_would_not_finish_in_time():
     text = "\n\n".join(f"para {i} " + "word " * 60 for i in range(40))
-    now = [0.0]
+    now, given = [0.0], []
 
-    def slow(chunk):
+    def slow(chunk, left_s):
+        given.append(left_s)
         now[0] += 50
         return chunk.replace("para", "## para")
 
     result = fmt.format_text(text, slow, budget_s=170, clock=lambda: now[0])
     assert now[0] == 150 and 0 < len(result.changes) < 40
+    assert given == [170, 120, 70]
 
 
 # -- Ollama
@@ -337,6 +426,7 @@ class FakeOllama:
     def __init__(self):
         self.reply = lambda chunk: f"- {chunk}"
         self.done_reason, self.status, self.requests = "stop", 200, []
+        self.version_status = 200
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -351,7 +441,7 @@ class FakeOllama:
                 self.wfile.write(data)
 
             def do_GET(self):
-                self._send(200, {"version": "0"})
+                self._send(outer.version_status, {"version": "0"})
 
             def do_POST(self):
                 sent = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -390,10 +480,28 @@ def test_client_ignores_a_truncated_answer(ollama):
     assert fmt.Ollama(ollama.url, "m", 5).ask("hello") is None
 
 
-def test_client_error_status_is_unavailable(ollama):
-    ollama.status = 404
+@pytest.mark.parametrize("status", [404, 500])
+def test_client_skips_a_part_the_model_fails_on(ollama, status):
+    ollama.status = status
+    assert fmt.Ollama(ollama.url, "m", 5).ask("hello") is None
+
+
+def test_client_waits_no_longer_than_the_time_left(ollama):
+    def slow(chunk):
+        time.sleep(1)
+        return chunk
+
+    ollama.reply = slow
+    started = time.monotonic()
+    assert fmt.Ollama(ollama.url, "m", 30).ask("hello", 0.2) is None
+    assert time.monotonic() - started < 0.9
+
+
+def test_client_failing_version_check_is_unavailable(ollama):
+    ollama.version_status = 500
     with pytest.raises(fmt.OllamaUnavailable):
         fmt.Ollama(ollama.url, "m", 5).ask("hello")
+    assert ollama.requests == []
 
 
 def test_client_nothing_listening_is_unavailable():
@@ -537,7 +645,7 @@ def test_batch_leaves_a_note_being_edited_for_next_time(env):
 def test_batch_never_overwrites_an_edit_made_while_the_model_ran(env):
     note = env.write("Assistant/a.md", "tidy me\n")
 
-    def edit_meanwhile(chunk):
+    def edit_meanwhile(chunk, left_s):
         note.write_bytes(b"the human typed\n")
         return f"- {chunk}"
 
@@ -550,13 +658,28 @@ def test_batch_stops_when_the_desktop_is_off_and_retries(env):
     env.write("Assistant/b.md", "tidy me\n")
     calls = []
 
-    def off(chunk):
+    def off(chunk, left_s):
         calls.append(chunk)
         raise fmt.OllamaUnavailable("off")
 
     result = env.run(off)
     assert result.offline and len(calls) == 1
     assert env.run().changed == ["Assistant/a.md", "Assistant/b.md"]
+
+
+def test_batch_tries_a_failed_part_again(env):
+    note = env.write("Assistant/a.md", "tidy me\n")
+    assert env.run(Fake(lambda _: None)).skipped == ["Assistant/a.md"]
+    assert env.run().changed == ["Assistant/a.md"]
+    assert note.read_bytes() == b"- tidy me\n"
+
+
+def test_batch_tries_the_rest_of_a_half_done_note_again(env):
+    text = "tidy me\n```\nx\n```\ntidy me\n"
+    env.write("Assistant/a.md", text)
+    answers = iter(["- tidy me", None])
+    assert env.run(Fake(lambda _: next(answers))).changed == ["Assistant/a.md"]
+    assert env.run().changed == ["Assistant/a.md"]
 
 
 def test_batch_one_bad_note_does_not_stop_the_rest(env):

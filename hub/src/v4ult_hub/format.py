@@ -11,9 +11,10 @@ import json
 import logging
 import re
 import time
+import urllib.error
 import urllib.request
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from itertools import chain, pairwise
@@ -39,8 +40,11 @@ _OFF = "Desktop is off, try later"
 
 # Marks count only where Markdown reads them as marks: "-5", "2.50" and "a_b" are words.
 _MARK = re.compile(
-    r"[ \t]*(?:>(?=[ \t>]|$)|(?:#{1,6}|[-*]|(?P<number>\d{1,3})[.)]|\[(?P<box>[ xX])\])(?=[ \t]|$))"
+    r"[ \t]*(?:(?P<quote>>)(?=[ \t>]|$)"
+    r"|(?:(?P<heading>#{1,6})|[-*]|(?P<number>\d{1,3})[.)]|\[(?P<box>[ xX])\])(?=[ \t]|$))"
 )
+# A non-breaking space is part of its word: "10 000" must not come apart.
+_SPACE = re.compile("(?:(?![\u00a0\u2007\u202f])\\s)+")
 _CODE = re.compile(r"(?<![`\\])(`+)(?!`)(.+?)(?<!`)\1(?!`)")
 _EMPHASIS = re.compile(r"(?<![\w\\*_])(\*{1,3}|_{1,3})(?=[^\s*_])(.*?[^\s\\*_])\1(?![\w*_])")
 _HELD = re.compile("\ue000(\\d+)\ue001")
@@ -52,8 +56,8 @@ _LIST = re.compile(r"[ \t]*(?:[-*+]|\d+[.)])[ \t]")
 # -- the word lock
 
 
-def _plain(text: str) -> str:
-    """``text`` without paired emphasis and code marks."""
+def _plain(text: str) -> tuple[str, list[str]]:
+    """``text`` without paired emphasis and code marks, and what its code spans hold."""
     code: list[str] = []
 
     def hold(match: re.Match) -> str:
@@ -66,48 +70,109 @@ def _plain(text: str) -> str:
             return match[0]
         return match[2]
 
-    if "\ue000" not in text:
+    if "\ue000" not in text:  # the word lock refuses the characters code is held with
         text = _CODE.sub(hold, text)
     previous = None
     while previous != text:
         previous, text = text, _EMPHASIS.sub(unwrap, text)
-    return _HELD.sub(lambda m: code[int(m[1])] if int(m[1]) < len(code) else m[0], text)
+    held = _HELD.sub(lambda m: code[int(m[1])] if int(m[1]) < len(code) else m[0], text)
+    return held, code
 
 
-def _tokens(lines: list[str]) -> tuple[list[list[str]], Counter, Counter]:
-    """Words per line, and the numbers and checkboxes, each with the word it stands before."""
+def _marks(line: str) -> tuple[list[re.Match], str]:
+    """The marks a line starts with, and the rest of it."""
+    marks, at = [], 0
+    while mark := _MARK.match(line, at):
+        marks.append(mark)
+        at = mark.end()
+    return marks, line[at:]
+
+
+def _tokens(lines: list[str]) -> tuple[list[list[str]], Counter, Counter, Counter]:
+    """Words per line; the numbers and checkboxes, each with the word it stands before; and
+    what must survive as it is: headings, quote marks and code spans.
+    """
     words: list[list[str]] = []
     numbers: Counter = Counter()
     boxes: Counter = Counter()
+    kept: Counter = Counter()
     count = 0
     for line in lines:
-        at = 0
-        while mark := _MARK.match(line, at):
+        marks, rest = _marks(line)
+        plain, code = _plain(rest)
+        words.append([word for word in _SPACE.split(plain) if word])
+        for mark in marks:
             if mark["number"] is not None:
                 numbers[count, mark["number"]] += 1
             if mark["box"] is not None:
                 boxes[count, mark["box"].lower()] += 1
-            at = mark.end()
-        words.append(_plain(line[at:]).split())
+            if mark["heading"]:  # with its length: it may not be split or take more in
+                kept["#", count, len(words[-1])] += 1
+        if quotes := sum(bool(mark["quote"]) for mark in marks):
+            kept[">", count, quotes] += 1
+        kept.update(("`", span) for span in code)
         count += len(words[-1])
-    return words, numbers, boxes
+    return words, numbers, boxes, kept
 
 
-def word_lock(before: list[str], after: list[str]) -> bool:
-    """Whether ``after`` is only ``before`` laid out differently.
+def _counts_up(context: list[str], after: list[str], old: Counter) -> bool:
+    """Whether each number that ``after`` adds is 1, or follows the one before it in its list."""
+    last: dict[int | str, int] = {}  # by indent, or by heading level
+    left, count = Counter(old), 0
+    for i, line in enumerate([*context, *after]):
+        if not line.strip():
+            continue
+        marks, _ = _marks(line)
+        number = next((mark["number"] for mark in marks if mark["number"]), None)
+        heading = next((mark["heading"] for mark in marks if mark["heading"]), None)
+        indent = len(line) - len(line.lstrip(" \t"))
+        key = heading or indent
+        # A heading ends every list; a line ends the lists indented further than it.
+        for deeper in [k for k in last if isinstance(k, int) and (heading or k > indent)]:
+            del last[deeper]
+        if i >= len(context):
+            if number is not None:
+                if left[count, number]:
+                    left[count, number] -= 1
+                elif int(number) not in (1, last.get(key, 0) + 1):
+                    return False
+            count += len(_tokens([line])[0][0])
+        if number is not None:
+            last[key] = int(number)
+        elif not heading:
+            last.pop(key, None)
+    return True
 
-    Stricter than comparing words: a number or a checkbox may be added (a box only
-    unticked), never removed or changed, and no code fence may appear or go.
+
+# shortcut: this and _counts_up reread all of ``context`` for every hunk; keep a running
+# state instead if very long notes get slow.
+def _makes_code(context: list[str], after: list[str]) -> bool:
+    """Whether ``after``, placed under ``context``, has a line Markdown would read as code."""
+    return any(i >= len(context) for i in protected([*context, *after]))
+
+
+def word_lock(before: list[str], after: list[str], context: Sequence[str] = ()) -> bool:
+    """Whether ``after``, following ``context``, is only ``before`` laid out differently.
+
+    Stricter than comparing words. A number may be added where a list counts up to it, and a
+    checkbox unticked; neither may be removed or changed. Headings, quote marks and code
+    spans stay. No code block, by fence or by indent, may appear or go.
     """
-    if any(_FENCE.match(line) for line in (*before, *after)):
-        return False
-    old, old_numbers, old_boxes = _tokens(before)
-    new, new_numbers, new_boxes = _tokens(after)
+    for line in (*before, *after):
+        # The last two are what code is held with while the marks come off.
+        if _FENCE.match(line) or "<pre" in line.lower() or "\ue000" in line or "\ue001" in line:
+            return False
+    context = list(context)
+    old, old_numbers, old_boxes, old_kept = _tokens(before)
+    new, new_numbers, new_boxes, new_kept = _tokens(after)
     return (
         list(chain(*old)) == list(chain(*new))
         and old_numbers <= new_numbers
         and old_boxes <= new_boxes
         and all(state == " " for _, state in new_boxes - old_boxes)
+        and old_kept <= new_kept
+        and _counts_up(context, after, old_numbers)
+        and not _makes_code(context, after)
     )
 
 
@@ -153,6 +218,10 @@ def protected(lines: list[str]) -> set[int]:
             found.add(i)
             if stripped.count("$$") % 2:
                 closes = lambda later: "$$" in later
+        elif "<pre" in line.lower():
+            found.add(i)
+            if "</pre>" not in line.lower():
+                closes = lambda later: "</pre>" in later.lower()
         elif "<!--" in line:
             found.add(i)
             if "-->" not in line.rsplit("<!--", 1)[1]:
@@ -190,6 +259,7 @@ class Change(BaseModel):
 class Result:
     changes: list[Change] = field(default_factory=list)
     rejected: int = 0  # hunks the word lock or the guard dropped
+    unanswered: int = 0  # parts the model gave nothing usable for
 
 
 def _chunks(lines: list[str], skip: set[int]) -> list[tuple[int, int]]:
@@ -295,7 +365,8 @@ def format_text(
 ) -> Result:
     """The changes ``ask`` proposes for ``text`` that keep its words.
 
-    ``ask`` is given parts of the body and returns each laid out anew, or None.
+    ``ask`` is given parts of the body and the seconds left of ``budget_s``, and returns
+    each part laid out anew, or None.
     """
     lines = split_lines(text)
     bom = "\ufeff" if lines[0].startswith("\ufeff") else ""
@@ -304,6 +375,8 @@ def format_text(
     body = lines[start:]
     result = Result()
     started, longest = clock(), 0.0
+    built: list[str] = []  # the body as it reads with every change so far made
+    done = 0  # how many lines of the body ``built`` stands for
     for first, end in _chunks(body, protected(body)):
         old = body[first:end]
         if not any(_tokens(old)[0]):
@@ -311,19 +384,30 @@ def format_text(
         asked = clock()
         # shortcut: the rest of a very long note is left out and the reply does not say so;
         # ask for parts in parallel, or add a flag to the API, if notes grow past this.
-        if asked - started + longest > budget_s:
+        left = budget_s - (asked - started)
+        if left <= 0 or left < longest:
             log.warning("format: out of time, line %d onwards not done", start + first + 1)
             break
-        answer = ask("\n".join(old))
+        answer = ask("\n".join(old), left)
         longest = max(longest, clock() - asked)
         if answer is None:
+            result.unanswered += 1
             continue
         new = _answer_lines(answer)
         for a, b, c, d in _hunks(old, new):
             before, after = old[a:b], new[c:d]
-            if not (word_lock(before, after) and guard(before, after)):
+            built += body[done : first + a]
+            done = first + b
+            # Not every change gets ticked: indented code is judged on the note as it is too.
+            if not (
+                word_lock(before, after, built)
+                and not _makes_code(body[: first + a], after)
+                and guard(before, after)
+            ):
                 result.rejected += 1
+                built += before
                 continue
+            built += after
             at = start + first + a
             mark = bom if at == 0 else ""
             result.changes.append(
@@ -391,8 +475,10 @@ class Ollama:
         # No proxy: note text goes to the desktop and nowhere else.
         self._open = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
 
-    def ask(self, chunk: str) -> str | None:
-        """The chunk laid out anew; None if the answer was cut short."""
+    def ask(self, chunk: str, left_s: float = float("inf")) -> str | None:
+        """The chunk laid out anew; None if the model failed on it, was cut short or took
+        longer than its timeout or ``left_s``. ``OllamaUnavailable`` if it cannot be reached.
+        """
         request = {
             "model": self._model,
             "stream": False,
@@ -409,24 +495,41 @@ class Ollama:
                 {"role": "user", "content": chunk},
             ],
         }
+        post = urllib.request.Request(
+            f"{self._url}/api/chat",
+            json.dumps(request).encode(),
+            {"Content-Type": "application/json"},
+        )
         try:
-            with self._open(f"{self._url}/api/version", timeout=_CONNECT_S):
+            with self._open(f"{self._url}/api/version", timeout=min(_CONNECT_S, left_s)):
                 pass
-            post = urllib.request.Request(
-                f"{self._url}/api/chat",
-                json.dumps(request).encode(),
-                {"Content-Type": "application/json"},
-            )
-            with self._open(post, timeout=self._timeout_s) as response:
+        except (OSError, http.client.HTTPException, ValueError) as error:
+            raise _unavailable(error) from None
+        try:
+            with self._open(post, timeout=min(self._timeout_s, left_s)) as response:
                 reply = json.load(response)
             content = reply["message"]["content"]
             if not isinstance(content, str):
                 raise TypeError("no text in the reply")
+        except urllib.error.HTTPError as error:  # it answered: only this part failed
+            _log_failure(error)
+            return None
+        except (urllib.error.URLError, ConnectionError) as error:
+            raise _unavailable(error) from None
         except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError) as error:
-            # The type and status only: a message could quote the note.
-            log.warning("Ollama failed: %s %s", type(error).__name__, getattr(error, "code", ""))
-            raise OllamaUnavailable(_OFF) from None
+            _log_failure(error)
+            return None
         return None if reply.get("done_reason") == "length" else content
+
+
+def _log_failure(error: Exception) -> None:
+    # The type and status only: a message could quote the note.
+    log.warning("Ollama failed: %s %s", type(error).__name__, getattr(error, "code", ""))
+
+
+def _unavailable(error: Exception) -> OllamaUnavailable:
+    _log_failure(error)
+    return OllamaUnavailable(_OFF)
 
 
 # -- the route
@@ -484,7 +587,7 @@ def _keeps_facts(before: list[str], after: list[str]) -> bool:
 def tidy_assistant(
     vault: Path,
     data_dir: Path,
-    ask: Callable[[str], str | None],
+    ask: Callable[[str, float], str | None],
     indexer: Indexer,
     *,
     grace_s: float,
@@ -510,7 +613,8 @@ def tidy_assistant(
             text, digest = vaultio.read_file(path)
             if text is None or done.get(rel) == digest:
                 continue
-            changes = format_text(text, ask, _keeps_facts).changes
+            formatted = format_text(text, ask, _keeps_facts)
+            changes = formatted.changes
             if changes:
                 new = apply_changes(text, changes)
                 # The hunks each passed; these hold only for the note as a whole.
@@ -540,8 +644,12 @@ def tidy_assistant(
                         )
                     except OSError:  # the note is written; it must still be remembered
                         log.exception("changed %s but could not log it", rel)
-            else:
+            elif not formatted.unanswered:
                 result.unchanged.append(rel)
+            if formatted.unanswered:  # not recorded: the next run asks again
+                if not changes:
+                    result.skipped.append(rel)
+                continue
             done[rel] = digest
             replace_file(store, json.dumps(done).encode())
         except OllamaUnavailable:

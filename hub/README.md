@@ -356,6 +356,10 @@ To tidy the `Assistant/` notes that changed since the last run (on the laptop, i
 .venv/bin/python scripts/format_assistant.py --vault ~/vault --data-dir ~/.local/share/v4ult-hub
 ```
 
+The script cannot tell the running hub that a write was its own, so the hub treats the notes it
+changed as edited by you for the grace period (`V4ULT_HUB_HUMAN_EDIT_GRACE_S`, 5 s): its own
+writes to them wait that long.
+
 Use the hub's own data directory. This is not part of a nightly run yet. `Assistant/Changelog.md`
 is left alone, and so are existing list items and `#` titles, which the memory writer matches on.
 
