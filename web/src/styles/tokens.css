@@ -18,5 +18,5 @@
 /* Where each screen's first element starts: clear of iOS 26's own blur under the status bar, which reaches
    past the top inset in a home-screen app. Tune here; About this app shows the value. */
 --top-clear:calc(var(--safe-top) + 24px);
---gap-bottom:0px;--nav-bottom:max(calc(var(--safe-bottom) - 12px),8px);--nav-base:calc(var(--nav-bottom) - var(--gap-bottom));--nav-height:64px
+--gap-bottom:0px;--nav-bottom:max(calc(var(--safe-bottom) - 4px),8px);--nav-base:calc(var(--nav-bottom) - var(--gap-bottom));--nav-height:64px
 }
