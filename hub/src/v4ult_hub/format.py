@@ -11,6 +11,7 @@ import http.client
 import json
 import logging
 import re
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -668,3 +669,50 @@ def tidy_assistant(
             log.exception("could not tidy %s", rel)
             result.skipped.append(rel)
     return result
+
+
+class AssistantBatch:
+    """``tidy_assistant`` on its own thread, with the hub's indexer, one run at a time."""
+
+    def __init__(
+        self, settings: HubSettings, indexer: Indexer, clock: Callable[[], float] = time.time
+    ) -> None:
+        self._settings, self._indexer, self._clock = settings, indexer, clock
+        self._running = threading.Lock()
+
+    def start(self) -> threading.Thread | None:
+        """Tidy in the background; None if a run is still going."""
+        if not self._running.acquire(blocking=False):
+            return None
+        try:
+            # Daemon: a slow model must not hold up the hub's exit; each write is atomic.
+            thread = threading.Thread(target=self._run, name="assistant-tidy", daemon=True)
+            thread.start()
+        except BaseException:
+            self._running.release()
+            raise
+        return thread
+
+    def _run(self) -> None:
+        try:
+            s = self._settings
+            model = Ollama(s.ollama_url, s.ollama_model, s.ollama_timeout_s)
+            result = tidy_assistant(
+                s.vault_path,
+                s.data_dir,
+                model.ask,
+                self._indexer,
+                grace_s=s.human_edit_grace_s,
+                clock=self._clock,
+            )
+            log.info(
+                "Assistant/ tidy-up: %d changed, %d unchanged, %d skipped%s",
+                len(result.changed),
+                len(result.unchanged),
+                len(result.skipped),
+                ", desktop unreachable" if result.offline else "",
+            )
+        except Exception:
+            log.exception("the Assistant/ tidy-up failed")
+        finally:
+            self._running.release()

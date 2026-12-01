@@ -14,6 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from v4ult_hub import format as fmt
+from v4ult_hub import vaultio
 from v4ult_hub.config import HubSettings
 from v4ult_hub.core import HubCore
 from v4ult_hub.dashboard_api import create_dashboard_app
@@ -758,3 +759,60 @@ def test_script_says_when_the_desktop_is_off(tmp_path, capsys):
     assert format_assistant.main([*argv, "--url", "http://127.0.0.1:9"]) == 1
     assert "Desktop is off" in capsys.readouterr().out
     assert note.read_bytes() == b"hello\n"
+
+
+# -- the nightly batch
+
+
+def batch(env, url):
+    env.core.settings.ollama_url = url
+    env.core.settings.ollama_timeout_s = 5
+    return fmt.AssistantBatch(env.core.settings, env.core.indexer, clock=lambda: env.now)
+
+
+def test_nightly_batch_tidies_and_the_hub_knows_its_own_write(env, ollama):
+    ollama.reply = lambda chunk: chunk.replace("tidy me", "- tidy me")
+    note = env.write("Assistant/Profile.md", "tidy me\n")
+    batch(env, ollama.url).start().join(30)
+    assert note.read_bytes() == b"- tidy me\n"
+    # Within the grace period of that write: taken for a human's, it would count as recent.
+    now = note.stat().st_mtime + 1
+    assert not vaultio.is_human_recent(note, env.core.indexer, now, 5.0, vault=env.vault)
+
+
+def test_nightly_batch_does_nothing_when_the_desktop_is_off(env):
+    note = env.write("Assistant/a.md", "tidy me\n")
+    batch(env, "http://127.0.0.1:9").start().join(30)
+    assert note.read_bytes() == b"tidy me\n" and env.log() == ""
+    assert not (env.data / "format").exists()
+
+
+def test_nightly_batch_never_runs_twice_at_once(env, monkeypatch):
+    entered, leave, runs = threading.Event(), threading.Event(), []
+
+    def slow(*args, **kwargs):
+        runs.append(1)
+        entered.set()
+        leave.wait(30)
+        return fmt.Tidied()
+
+    monkeypatch.setattr(fmt, "tidy_assistant", slow)
+    nightly = batch(env, "http://127.0.0.1:9")
+    first = nightly.start()  # returns while the batch still runs
+    assert entered.wait(30)
+    assert nightly.start() is None
+    leave.set()
+    first.join(30)
+    nightly.start().join(30)
+    assert len(runs) == 2
+
+
+def test_nightly_batch_failure_is_logged_and_the_next_still_runs(env, monkeypatch, caplog):
+    def broken(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(fmt, "tidy_assistant", broken)
+    nightly = batch(env, "http://127.0.0.1:9")
+    nightly.start().join(30)
+    nightly.start().join(30)
+    assert caplog.text.count("the Assistant/ tidy-up failed") == 2

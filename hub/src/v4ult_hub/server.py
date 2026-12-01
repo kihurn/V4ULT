@@ -16,6 +16,7 @@ from v4ult_hub.cleanup import run_nightly
 from v4ult_hub.config import HubSettings
 from v4ult_hub.core import HubCore
 from v4ult_hub.dashboard_api import create_dashboard_app
+from v4ult_hub.format import AssistantBatch
 from v4ult_hub.mcp_server import create_mcp_app
 from v4ult_hub.push import Push
 from v4ult_hub.retry import run_retry_loop
@@ -112,8 +113,13 @@ def main(argv: list[str] | None = None) -> None:
     )
     # Daemon, like the listeners: a send stuck on the network must not block the exit.
     scheduler = threading.Thread(target=push.run, args=(stop,), name="push", daemon=True)
+    tidy = AssistantBatch(settings, core.indexer)
     nightly = threading.Thread(
-        target=run_nightly, args=(core.cleanup, stop), name="cleanup", daemon=True
+        target=run_nightly,
+        args=(core.cleanup, stop),
+        kwargs={"then": tidy.start},
+        name="cleanup",
+        daemon=True,
     )
     # Daemon for the same reason: iCloud may be slow to answer.
     syncer = threading.Thread(target=core.calendar.run, args=(stop,), name="calendar", daemon=True)

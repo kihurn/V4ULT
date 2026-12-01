@@ -631,14 +631,25 @@ def next_run(now: float) -> float:
 
 
 def run_nightly(
-    cleanup: Cleanup, stop: threading.Event, clock: Callable[[], float] = time.time
+    cleanup: Cleanup,
+    stop: threading.Event,
+    clock: Callable[[], float] = time.time,
+    *,
+    then: Callable[[], object] = lambda: None,
 ) -> None:
-    """Check every night until ``stop`` is set."""
+    """Check every night until ``stop`` is set, calling ``then`` after each check.
+
+    ``then`` must return quickly: the next night waits for it.
+    """
     due = next_run(clock())
     # Short waits against the wall clock: one long wait would not count time spent asleep.
     while not stop.wait(_TICK_S):
         if clock() >= due:
             cleanup.run()
+            try:
+                then()
+            except Exception:  # whatever follows must not end the nightly checks
+                log.exception("could not start what follows the cleanup check")
             due = next_run(clock())
 
 

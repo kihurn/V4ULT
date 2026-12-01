@@ -436,7 +436,9 @@ firewall steps are the same:
 netsh interface portproxy add v4tov4 listenaddress=10.10.10.1 listenport=11434 connectaddress=127.0.0.1 connectport=11434
 ```
 
-To tidy the `Assistant/` notes that changed since the last run (on the laptop, in `hub/`):
+After the nightly cleanup check (03:00) the hub tidies the `Assistant/` notes that changed since
+the last run, in the background. If the desktop is off nothing happens until the next night. "Run
+now" on the dashboard does not start it. To run it by hand (on the laptop, in `hub/`):
 
 ```sh
 .venv/bin/python scripts/format_assistant.py --vault ~/vault --data-dir ~/.local/share/v4ult-hub
@@ -446,8 +448,8 @@ The script cannot tell the running hub that a write was its own, so the hub trea
 changed as edited by you for the grace period (`V4ULT_HUB_HUMAN_EDIT_GRACE_S`, 5 s): its own
 writes to them wait that long.
 
-Use the hub's own data directory. This is not part of a nightly run yet. `Assistant/Changelog.md`
-is left alone, and so are existing list items and `#` titles, which the memory writer matches on.
+Use the hub's own data directory, and not while the nightly run is going: the one-at-a-time lock
+is inside the hub. `Assistant/Changelog.md` is left alone, and so are existing list items and `#` titles, which the memory writer matches on.
 
 ## Known contract gap
 
