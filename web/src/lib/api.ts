@@ -50,7 +50,7 @@ export class TooLargeError extends Error {
 
 const TIMEOUT_MS = 15_000
 const FORMAT_TIMEOUT_MS = 180_000 // a local model rewrites the whole note
-const ORGANISE_TIMEOUT_MS = 180_000 // the hub keeps its own total under 170 s
+const ORGANISE_TIMEOUT_MS = 180_000 // the hub keeps its own total to 150 s (labels.py); this leaves room for the upload
 const SLOW_LINK_BYTES_PER_S = 50_000 // weak mobile signal: big notes get longer to upload
 
 async function request(path: string, method = 'GET', body?: unknown, timeout = TIMEOUT_MS, cancel?: AbortSignal): Promise<Response> {

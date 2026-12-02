@@ -97,20 +97,21 @@ export function OrganiseSheet({
       })
     }
     const picked = r.organised.todos.filter((_, i) => added.has(i))
-    const made: string[] = []
+    const made = new Set<number>() // by position: two to-dos can read the same
     try {
-      for (const { text } of picked) {
+      for (const [n, { text }] of picked.entries()) {
         const name = nameFromFirstLine(text, 'Tasks', await store.paths())
         await store.create(`Tasks/${name}`, reminderText(text, '', '', 'event'))
-        made.push(text)
+        made.add(n)
       }
     } catch {
       onChanged()
-      const left = picked.map((t) => t.text).filter((t) => !made.includes(t))
+      const left = picked.filter((_, n) => !made.has(n)).map((t) => t.text)
+      const done = picked.filter((_, n) => made.has(n)).map((t) => t.text)
       setBusy(false)
       return setNote(
         `The note is organised, but these to-dos were not added to Reminders: ${left.join(', ')}.` +
-          (made.length ? ` Added: ${made.join(', ')}.` : ''),
+          (done.length ? ` Added: ${done.join(', ')}.` : ''),
       )
     }
     if (picked.length) onChanged()
@@ -121,7 +122,8 @@ export function OrganiseSheet({
   const todos = ready?.organised.todos ?? []
   // The to-dos have their own list below, so their section is not shown twice.
   const sections = (ready?.organised.sections ?? []).filter((s) => !(todos.length && isTodoTitle(s.title)))
-  const empty = !!ready && !sections.length && !todos.length
+  // Nothing to apply and nothing to add: the body already reads as it would come back.
+  const empty = !!ready && !todos.length && body(latest.current.state, ready.from) === ready.organised.text
 
   return (
     <Dialog title="Organise" onClose={onClose}>

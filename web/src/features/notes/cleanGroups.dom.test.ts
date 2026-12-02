@@ -205,3 +205,23 @@ it('names the to-dos that were and were not added when adding fails partway', as
   expect(text).toContain('not added to Reminders: buy milk')
   expect(text).toContain('Added: call Sam')
 })
+
+it('says "Already organised" for an unchanged body even when sections come back', async () => {
+  reply(200, { text: body, sections: [{ title: 'Notes', lines: ['x'] }], todos: [] })
+  await open('Organise')
+  expect(host.querySelector('dialog')!.textContent).toContain('Already organised')
+  expect(button('Apply')).toBeUndefined()
+})
+
+it('tracks created to-dos by position, so two with the same text are told apart', async () => {
+  reply(200, { ...organised, todos: [{ text: 'call Sam' }, { text: 'call Sam' }] })
+  await open('Organise')
+  const boxes = host.querySelectorAll<HTMLInputElement>('input[aria-label="Add to Reminders: call Sam"]')
+  await click(boxes[0])
+  await click(boxes[1])
+  create.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('x'))
+  await click(button('Apply'))
+  const text = host.querySelector('[role=alert]')!.textContent
+  expect(text).toContain('not added to Reminders: call Sam.')
+  expect(text).toContain('Added: call Sam.')
+})
