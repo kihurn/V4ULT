@@ -399,11 +399,62 @@ def test_a_line_with_a_checkbox_is_never_made_a_heading():
     assert lock("a title here\n- [ ] groceries\nx y z", "# a title here\n## Groceries\n- x y z")
 
 
-def test_a_new_heading_may_not_repeat_a_line_and_must_be_a_listed_name():
-    assert lock("a title\nnotes\nx y z", "# a title\n- notes\n## Notes\n- x y z") == (
+def test_a_new_heading_must_be_a_listed_name():
+    assert lock("a title\nx y z", "# a title\n## Shopping\n- x y z") == (
         "a new heading that is not allowed"
     )
-    assert lock("a title\nx y z", "# a title\n## Shopping\n- x y z")
+
+
+def org(text, model=None):
+    out = organise.organise_text(text, model)
+    assert organise.organise_lock(split(text), split(out.text)) or out.text == text
+    return out.text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "To do\nbuy milk\ncall bob\nthe sky is blue today\n",
+        "Notes\nbuy milk\ncall bob\nthe sky is blue today\n",
+        "weekend\nbuy milk\ncall bob\nnotes\nthe sky is blue today\n",
+        "notes\n- [ ] Groceries\nmilk\neggs\n- [ ] call bob\n",
+    ],
+)
+def test_a_note_that_says_to_do_or_notes_is_organised(text):
+    out = org(text)
+    assert out != text
+
+
+def test_a_fence_inside_pre_or_a_comment_is_not_unwrapped():
+    for lines in (
+        ["<pre>", "```", "hello world there", "```", "</pre>"],
+        ["<!--", "```", "hello world there", "```", "-->"],
+    ):
+        assert organise.unwrap_prose_fences(lines) == lines
+
+
+def test_a_line_with_indented_code_below_is_not_made_a_heading():
+    text = "intro line here\n\ngrocery list\n    code here\n    more code\n\nbuy milk\ncall bob\n"
+    org(text)  # does not raise
+
+
+def test_an_indented_code_run_keeps_its_gap_and_the_note_is_organised():
+    text = "shopping\nbuy milk\nbuy eggs\n\n    code here  \n    more code\n\ncall mum tomorrow\nidea: a new app\n"
+    out = org(text)
+    assert "    code here" in out
+    assert organise.organise_lock(split(text), split(out))
+
+
+def test_a_reference_in_a_fence_is_not_unwrapped():
+    lines = ["```", "[^1]: foot note text", "```"]
+    assert organise.unwrap_prose_fences(lines) == lines
+
+
+def test_a_poem_with_gaps_stays_as_it_is_under_a_heading():
+    text = (
+        "# Spring\nthe rain falls soft\non the green hill\n\nthe birds come home\nto the old tree\n"
+    )
+    assert clean(text)[1] == text
 
 
 def test_a_user_heading_over_prose_does_not_bullet_it():

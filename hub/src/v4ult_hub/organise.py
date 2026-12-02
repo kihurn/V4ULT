@@ -61,6 +61,7 @@ _SYNONYMS = {
 _SHOWN = {"to do": "To do", "grocery list": "Grocery list", "meeting": "Meeting", "ideas": "Ideas"}
 # What the model may answer: the small model is only safe and sensible with a closed list.
 CHOICES = ["sub", "same", "Meeting", "To do", "Grocery list", "Ideas", "Notes"]
+_INDENT = ("    ", "\t")  # what Markdown reads as code after a gap
 _STANDARD = frozenset({"Meeting", "To do", "Grocery list", "Ideas", "Notes"})
 _SUB_LABELS = {"sub", "sub-point", "sub point", "subpoint"}
 _HEAD_LABELS = {"heading", "head"}
@@ -76,7 +77,7 @@ _PARSE = re.compile(
 )
 _HEADING = re.compile(r"[ \t]{0,3}(#{1,6})[ \t]+(.*)")
 _NEW_LABEL = re.compile(r"[\w' &/-]{1,30}")
-_BLOCK_MARK = re.compile(r"\s*(?:[#>|*+-]|\d+[.)])")  # Markdown would read it as more than words
+_BLOCK_MARK = re.compile(r"\s*(?:[#>|*+\[-]|\d+[.)])")  # Markdown would read it as more than words
 _PROSE_UNSAFE = re.compile(r"[{};=<>$|\\@]|(?:^|\s)-{1,2}[A-Za-z]|/")
 
 
@@ -120,6 +121,7 @@ def unwrap_prose_fences(lines: list[str]) -> list[str]:
     i = 0
     while i < len(lines):
         fence = _FENCE.match(lines[i]) if i in skip else None
+        inside = i > 0 and i - 1 in skip  # in <pre>, a comment or another block
         if not fence:
             out.append(lines[i])
             i += 1
@@ -127,7 +129,7 @@ def unwrap_prose_fences(lines: list[str]) -> list[str]:
         end = _closing(lines, i, fence)
         last = len(lines) - 1 if end is None else end  # an unclosed fence runs to the end
         bare = not fence[2].strip() and lines[i].strip() == fence[1]
-        if bare and end is not None and end > i and _prose(lines[i + 1 : end]):
+        if bare and not inside and end is not None and end > i and _prose(lines[i + 1 : end]):
             out += [line.strip() for line in lines[i + 1 : end]]
         else:
             out += lines[i : last + 1]
@@ -197,7 +199,6 @@ def lock_problem(before: list[str], after: list[str]) -> str:
     quotes: Counter[str] = Counter()  # lines that must come back as they are
     by_text: defaultdict[str, list[str | None]] = defaultdict(list)  # text -> box of each line
     by_words: defaultdict[tuple[str, ...], list[str]] = defaultdict(list)  # fuzzy key -> text
-    every: set[tuple[str, ...]] = set()  # what each line of the note says, as a heading would
     for i, line in enumerate(old):
         if not line.strip() or i in fixed:
             continue
@@ -209,8 +210,12 @@ def lock_problem(before: list[str], after: list[str]) -> str:
             by_text[rest.strip()].append(_box(marks))
             if _box(marks) is None:  # a line with a checkbox is never made a heading
                 by_words[_fuzzy(rest)].append(rest.strip())
-            every.add(_fuzzy(rest))
     first = True
+    plain = Counter(  # what the points of ``after`` say
+        _marks(line)[1].strip()
+        for line in after
+        if line.strip() and not _HEADING.fullmatch(line.rstrip())
+    )
     for i, line in enumerate(after):
         if not line.strip() or i in fixed_after:
             continue
@@ -249,13 +254,15 @@ def lock_problem(before: list[str], after: list[str]) -> str:
             return "a new heading with a checkbox"
         similar = by_words.get(_fuzzy(rest), [])
         text = next((t for t in similar if _made_heading(t, rest)), None)
+        if text is not None and rest in _STANDARD and plain[text] >= len(by_text[text]):
+            text = None  # every such line comes back as a point: this heading is a new one
         if text is not None:  # an existing line made a heading
             similar.remove(text)
             by_text[text].pop()
             if not by_text[text]:
                 del by_text[text]
             continue
-        if rest not in _STANDARD or _fuzzy(rest) in every:
+        if rest not in _STANDARD:
             return "a new heading that is not allowed"
     if by_text or +quotes:
         return f"{sum(map(len, by_text.values())) + sum((+quotes).values())} line(s) lost"
@@ -306,6 +313,8 @@ def _units(lines: list[str]) -> list[Unit]:
         if kind == "blank" or _BREAK.sub("", line).strip() == "":
             continue
         if kind in ("kept", "code"):
+            if line.startswith(_INDENT) and i and not lines[i - 1].strip():
+                units.append(Unit("kept", raw=""))  # the gap that makes it code stays with it
             units.append(Unit("kept", raw=line))
             continue
         if kind == "heading":
@@ -336,6 +345,7 @@ def _units(lines: list[str]) -> list[Unit]:
             and unit.box is None
             and len(text.split()) <= _HEAD_WORDS
             and (_starts_list(text) or _names_topic(lines, i))
+            and not (i + 1 < len(lines) and lines[i + 1].startswith(_INDENT))
         ):
             unit.kind = "head"
         units.append(unit)
@@ -552,9 +562,7 @@ def _sort(units: list[Unit], labels: dict[int, str]) -> Sorted:
 
 
 def _is_block(line: str) -> bool:
-    return (
-        bool(_FENCE.match(line)) or line.lstrip().startswith("|") or line.startswith(("    ", "\t"))
-    )
+    return bool(_FENCE.match(line)) or line.lstrip().startswith("|") or line.startswith(_INDENT)
 
 
 def _lines_of(section: Section) -> list[str]:
@@ -565,7 +573,12 @@ def _lines_of(section: Section) -> list[str]:
         unit = entry.unit
         marker = unit.marker if unit.marker and unit.marker[0].isdigit() else "-"
         box = unit.box or (" " if checklist else None)
-        out.append(f"{marker} " + (f"[{box}] " if box else "") + unit.text)
+        coded = len(entry.extra) > 1 and entry.extra[0] == "" and entry.extra[1].startswith(_INDENT)
+        if coded:  # code needs a line that is not a list item above its gap
+            out += [""] if out and out[-1].strip() else []
+            out.append(unit.text)
+        else:
+            out.append(f"{marker} " + (f"[{box}] " if box else "") + unit.text)
         pad = " " * (2 if marker == "-" else len(marker) + 1)
         for sub in entry.subs:
             mark = sub.marker if sub.marker and sub.marker[0].isdigit() else "-"

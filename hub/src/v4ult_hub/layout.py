@@ -312,7 +312,10 @@ def _points_under_headings(lines: list[str], kinds: list[str]) -> set[int]:
             if kinds[j] not in ("plain", "item"):
                 break
             run.append(j)
-        prose = any(
+        gap = any(kinds[j] == "blank" for j in range(i + 1, (run[-1] + 1) if run else i + 1))
+        # After a gap the lines must keep the list's style (capitalised labels), not a poem's.
+        loose = gap and any(not lines[j][:1].isupper() and not lines[j][:1].isdigit() for j in run)
+        prose = loose or any(
             lines[j].rstrip().endswith((".", ",", ";", "!", "?", ":"))
             or len(lines[j].split()) > _PROSE_WORDS
             for j in run
