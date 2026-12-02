@@ -150,9 +150,8 @@ it('Organise leaves a CRLF note byte-exact when nothing changes, and writes no \
   await render(crlf)
   reply(200, { text: 'a\nb\n', sections: [{ title: 'Notes', lines: ['a', 'b'] }], todos: [] })
   await open('Organise')
-  const dispatch = vi.spyOn(cm(), 'dispatch')
-  await click(button('Apply'))
-  expect(dispatch).not.toHaveBeenCalled()
+  expect(host.querySelector('dialog')!.textContent).toContain('Already organised') // the CRLF body matched as is
+  await click(button('Done'))
   await render({ ...crlf, version: 'v4' })
   reply(200, { text: 'b\na\n', sections: [{ title: 'Notes', lines: ['b', 'a'] }], todos: [] })
   await open('Organise')
