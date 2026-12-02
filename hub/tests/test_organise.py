@@ -286,9 +286,49 @@ def test_the_route_refuses_a_long_note(tmp_path):
 def test_the_route_says_422_when_the_lock_fails(tmp_path, monkeypatch):
     from test_format import app_client
 
-    monkeypatch.setattr(organise, "organise_lock", lambda before, after: False)
+    monkeypatch.setattr(organise, "lock_problem", lambda before, after: "broken")
     res = app_client(tmp_path).post(
         "/app/v1/organise", json={"path": "a.md", "text": "title\n\nsome words\nmore words\n"}
     )
     assert res.status_code == 422
     assert "detail" in res.json()
+
+
+def test_mixed_line_endings_are_refused(tmp_path, monkeypatch):
+    Model(monkeypatch, {})
+    with pytest.raises(organise.OrganiseError):
+        organise.organise_text("title here\r\nsome words\nmore words\r\n", labeller(tmp_path))
+
+
+def test_crlf_notes_keep_crlf(tmp_path, monkeypatch):
+    Model(monkeypatch, {})
+    out = organise.organise_text("title here\r\nsome words\r\nmore words\r\n", labeller(tmp_path))
+    assert out.text.count("\n") == out.text.count("\r\n") > 2
+
+
+def test_the_route_says_422_for_mixed_endings(tmp_path):
+    from test_format import app_client
+
+    res = app_client(tmp_path).post(
+        "/app/v1/organise", json={"path": "a.md", "text": "a b c\r\nd e f\ng h i\n"}
+    )
+    assert res.status_code == 422
+
+
+def test_an_exhausted_budget_falls_back_to_the_rules(tmp_path, monkeypatch):
+    model = Model(monkeypatch, known("meeting"))
+    now = [0.0]
+    spent = labels.Labeller(
+        "http://127.0.0.1:11434",
+        "m",
+        0,
+        tmp_path,
+        clock=lambda: now.__setitem__(0, now[0] + 200) or now[0],
+    )
+    out = organise.organise_text(read("meeting", "in.md"), spent)
+    assert model.bodies == []  # no time left: not one call
+    assert organise.organise_lock(split(read("meeting", "in.md")), split(out.text))
+    assert BUDGET_OK
+
+
+BUDGET_OK = labels.BUDGET_S < 170  # the web app waits 180 s; the model is bounded by this

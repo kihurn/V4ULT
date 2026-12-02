@@ -37,6 +37,7 @@ log = logging.getLogger(__name__)
 
 EXAMPLES = Path(__file__).with_name("organise_examples")
 _TITLE_WORDS = 12
+_TOPIC_BELOW = 5  # words in the line under a topic name
 _HEAD_WORDS = 3  # a line that only names a group
 _LABEL_WORDS = 3  # a section the model proposes
 _LIST_WORDS = 4  # a line this short can still belong to a list that a heading opened
@@ -58,6 +59,8 @@ _SYNONYMS = {
     "meetings": "meeting",
 }
 _SHOWN = {"to do": "To do", "grocery list": "Grocery list", "meeting": "Meeting", "ideas": "Ideas"}
+# What the model may answer: the small model is only safe and sensible with a closed list.
+CHOICES = ["sub", "same", "Meeting", "To do", "Grocery list", "Ideas", "Notes"]
 _SUB_LABELS = {"sub", "sub-point", "sub point", "subpoint"}
 _HEAD_LABELS = {"heading", "head"}
 _TODO_START = re.compile(
@@ -142,8 +145,8 @@ def _box(marks: list[re.Match]) -> str | None:
     return next((mark["box"].lower() for mark in marks if mark["box"] is not None), None)
 
 
-def organise_lock(before: list[str], after: list[str]) -> bool:
-    """Whether ``after`` is only the lines of ``before`` laid out differently.
+def lock_problem(before: list[str], after: list[str]) -> str:
+    """Empty if ``after`` is only the lines of ``before`` laid out differently, else why not.
 
     Every line of ``before`` with words appears once in ``after`` with its text unchanged, or,
     as a ``##`` heading, with its case and trailing ``?`` ``!`` ``:`` changed. Marks, indents,
@@ -178,11 +181,11 @@ def organise_lock(before: list[str], after: list[str]) -> bool:
         rest = rest.strip()
         heading = _HEADING.fullmatch(line.rstrip())
         if any(mark["quote"] for mark in marks) or not _words(rest):
-            return False
+            return "a quote mark or no words in a new line"
         if heading and len(heading[1]) > 2:
-            return False
+            return "a heading deeper than ##"
         if heading and len(heading[1]) == 1 and not top:
-            return False  # the title is the note's first line
+            return "a # heading that is not the first line"  # the title is the note's first line
         found = by_text.get(rest)
         if found:
             now = _box(marks)
@@ -192,14 +195,14 @@ def organise_lock(before: list[str], after: list[str]) -> bool:
                 None,
             )
             if at is None:
-                return False
+                return "a box ticked or unticked"
             found.pop(at)
             if not found:
                 del by_text[rest]
             by_words[_fuzzy(rest)].remove(rest)
             continue
         if not heading or len(heading[1]) != 2:
-            return False
+            return "a line whose text is not in the note"
         similar = by_words.get(_fuzzy(rest))
         if similar:  # an existing line made a heading
             text = similar.pop()
@@ -209,8 +212,15 @@ def organise_lock(before: list[str], after: list[str]) -> bool:
             continue
         words = rest.split()
         if len(words) > _LABEL_WORDS or not _NEW_LABEL.fullmatch(rest) or _box(marks):
-            return False
-    return not by_text and not +exact
+            return "a new heading that is not allowed"
+    if by_text or +exact:
+        return f"{sum(map(len, by_text.values())) + sum((+exact).values())} line(s) lost"
+    return ""
+
+
+def organise_lock(before: list[str], after: list[str]) -> bool:
+    """Whether ``lock_problem`` finds none."""
+    return not lock_problem(before, after)
 
 
 # -- reading the note
@@ -281,11 +291,22 @@ def _units(lines: list[str]) -> list[Unit]:
             and unit.marker is None
             and unit.box is None
             and len(text.split()) <= _HEAD_WORDS
-            and _starts_list(text)
+            and (_starts_list(text) or _names_topic(lines, i))
         ):
             unit.kind = "head"
         units.append(unit)
     return units
+
+
+def _names_topic(lines: list[str], i: int) -> bool:
+    """A word or two alone under a gap, with a longer line right below: the name of a topic."""
+    below = lines[i + 1] if i + 1 < len(lines) else ""
+    return (
+        i > 0
+        and not lines[i - 1].strip()
+        and len(below.split()) >= _TOPIC_BELOW
+        and re.fullmatch(r"[A-Za-z]+(?: [A-Za-z]+){0,2}", lines[i].strip()) is not None
+    )
 
 
 def _starts_list(text: str) -> bool:
@@ -306,7 +327,9 @@ def _shots() -> str:
         labels = folder / "labels.json"
         if labels.is_file():
             pairs = json.loads(labels.read_text(encoding="utf-8"))
-            shots.append("\n".join(f"{text} => {label}" for text, label in pairs))
+            shots.append(
+                "\n".join(f"{text} => {label}" for text, label in pairs if label != "heading")
+            )
     return "\n\n".join(shots)
 
 
@@ -330,8 +353,8 @@ def _task() -> Task:
         _TASK = Task(
             version=f"organise-{hashlib.sha256(text.encode()).hexdigest()[:8]}",
             prompt=text,
-            answer={"type": "string", "maxLength": 30},
-            valid=lambda answer: isinstance(answer, str) and 0 < len(answer.strip()) <= 30,
+            answer={"type": "string", "enum": CHOICES},
+            valid=lambda answer: answer in CHOICES,
             batch=1,
         )
     return _TASK
@@ -474,7 +497,11 @@ def _sort(units: list[Unit], labels: dict[int, str]) -> Sorted:
         if key in _SUB_LABELS and entry is not None:
             entry.subs.append(unit)
             continue
-        current = section(_label(label) if key not in _SUB_LABELS else "Notes")
+        if key == "same" and current is not None:
+            section_ = current
+        else:
+            section_ = section(_label(label) if key not in _SUB_LABELS | {"same"} else "Notes")
+        current = section_
         entry = Entry(unit)
         current.entries.append(entry)
     return result
@@ -590,6 +617,8 @@ def organise_text(text: str, labeller: Labeller | None = None) -> Organised:
     start = body_start(lines)
     bom = "﻿" if lines[0].startswith("﻿") else ""
     prefix = "".join(parts[: 2 * start])
+    if len(set(parts[1::2])) > 1:  # not guessed at: the note's own breaks stay as received
+        raise OrganiseError("the note mixes line endings (CRLF and LF); nothing was changed")
     newline = parts[1] if len(parts) > 1 else "\n"
     body = lines[start:]
     if bom and not start:
@@ -605,10 +634,13 @@ def organise_text(text: str, labeller: Labeller | None = None) -> Organised:
             return Organised(text=text, sections=[], todos=[])  # nothing to sort
         while out and not out[-1].strip():
             out.pop()
-        if organise_lock(body, out):
+        problem = lock_problem(body, out)
+        if not problem:
             break
         log.warning(
-            "organise: the result broke the lock%s", "; trying the rules" if use_model else ""
+            "organise: the result broke the lock (%s)%s",
+            problem,
+            "; trying the rules" if use_model else "",
         )
         if not use_model or labeller is None:
             raise OrganiseError("organising would change the note's words")

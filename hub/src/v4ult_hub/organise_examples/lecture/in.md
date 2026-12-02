@@ -8,6 +8,7 @@ learning rate too small and training is very slow
 backprop
 uses the chain rule to push the error back through the layers
 revise the chain rule before the midterm
+
 overfitting
 model memorises the training data
 dropout randomly switches off neurons while training
