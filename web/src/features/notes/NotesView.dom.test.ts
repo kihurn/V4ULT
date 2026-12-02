@@ -68,3 +68,17 @@ it('keeps the open note and its editor when the layout switches at 768px', async
   // No close happened, so the draft was neither named nor sent.
   expect(await store.docs()).toMatchObject([{ path: 'Notes/Untitled.md', draft: true }])
 })
+
+it('hides Tasks from the folder list, the note list and the counts', async () => {
+  const doc = (path: string, text: string) => ({ path, text, version: 'v', read_only: false, modified: 1 })
+  const docs = [doc('Notes/a.md', 'alpha'), doc('Tasks/Buy milk.md', 'milk'), doc('Tasks/Call.md', 'call'), doc('Ideas/b.md', 'beta')]
+  const noop = () => {}
+  const props = { docs, store, folder: 'Tasks', open: null, setFolder: noop, setOpen: noop, onOpenLink: noop, onChanged: noop }
+  await act(async () => root.render(createElement(Notes, props)))
+  await act(async () => media.flip()) // wide: the folder column shows
+  const folders = host.querySelector('nav[aria-label=Folders]')!.textContent!
+  expect(folders).toContain('Ideas')
+  expect(folders).not.toContain('Tasks')
+  expect(host.textContent).not.toContain('milk')
+  expect(host.textContent).toContain('alpha') // a stale `Tasks` folder falls back to Notes
+})

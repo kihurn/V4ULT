@@ -3,6 +3,7 @@ import type { EditorView } from '@codemirror/view'
 import { useEffect, useRef, useState } from 'react'
 import { Dialog } from '../../components/Dialog'
 import { ApiError, formatNote, TooLargeError } from '../../lib/api'
+import { CleanGroups } from './CleanGroups'
 import { applyHunks, hasLoneCr, mapChanges, sentText, type Hunk } from './cleanNote'
 
 type Result =
@@ -19,7 +20,7 @@ const failure = (e: unknown) =>
       ? `Clean up failed (${e.status}).`
       : 'Could not reach the hub, or it took too long.'
 
-/** The preview: every proposed change with a tick, applied to the editor in one step. */
+/** The preview: the proposed changes grouped by kind, each with a tick, applied to the editor in one step. */
 export function CleanSheet({ view, path, onClose }: { view: EditorView; path: string; onClose: () => void }) {
   const [result, setResult] = useState<Result>({ state: 'loading' })
   const [off, setOff] = useState<ReadonlySet<number>>(new Set())
@@ -57,11 +58,6 @@ export function CleanSheet({ view, path, onClose }: { view: EditorView; path: st
 
   const hunks = result.state === 'ready' ? result.hunks : []
   const picked = hunks.filter((_, i) => !off.has(i))
-  const toggle = (i: number) => {
-    const next = new Set(off)
-    if (!next.delete(i)) next.add(i)
-    setOff(next)
-  }
 
   return (
     <Dialog title="Clean up" onClose={onClose}>
@@ -81,21 +77,7 @@ export function CleanSheet({ view, path, onClose }: { view: EditorView; path: st
             Already tidy
           </p>
         ) : (
-          <ul className="changes">
-            {hunks.map((hunk, i) => (
-              <li key={i}>
-                <label className="change">
-                  <input type="checkbox" checked={!off.has(i)} onChange={() => toggle(i)} />
-                  <span className="change-text">
-                    <span className="sr-only">Before: </span>
-                    <span className="change-before">{hunk.before || '(empty line)'}</span>
-                    <span className="sr-only">After: </span>
-                    <span className="change-after">{hunk.after || '(empty line)'}</span>
-                  </span>
-                </label>
-              </li>
-            ))}
-          </ul>
+          <CleanGroups hunks={hunks} off={off} setOff={setOff} />
         ))}
       {result.state === 'ready' && result.skipped > 0 && (
         <p className="muted" role="status">

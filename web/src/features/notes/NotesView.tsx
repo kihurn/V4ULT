@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { Dialog } from '../../components/Dialog'
 import { DotText } from '../../components/DotText'
@@ -7,7 +7,7 @@ import { nameFromFirstLine } from '../../sync/names'
 import { Folders } from './Folders'
 import { NoteList } from './NoteList'
 import { NoteView } from './NoteView'
-import { folderLabel, folderOf } from './notes'
+import { folderLabel, folderOf, isTask, shownFolder } from './notes'
 import { settle, useSwipeBack } from './swipeBack'
 
 const query = typeof matchMedia === 'function' ? matchMedia('(min-width: 768px)') : null
@@ -58,7 +58,8 @@ const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-r
 
 export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLink, onChanged }: Props) {
   const wide = useWide()
-  const shown = folder ?? 'Notes'
+  const shown = shownFolder(folder)
+  const listed = useMemo(() => docs.filter((d) => !isTask(d.path)), [docs])
   const [picking, setPicking] = useState(false)
   // A note made with the pen opens ready to type.
   const fresh = useRef<string | null>(null)
@@ -123,7 +124,7 @@ export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLin
   )
   const list = (
     <NoteList
-      docs={docs}
+      docs={listed}
       folder={shown}
       // On a phone the list is covered while a note is open: `open` would only keep a blank draft listed.
       open={wide ? open : null}
@@ -141,7 +142,7 @@ export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLin
     />
   )
   const pick = (f: string) => (setPicking(false), setFolder(f), setOpen(null))
-  const folders = <Folders docs={docs} current={shown} onPick={pick} />
+  const folders = <Folders docs={listed} current={shown} onPick={pick} />
 
   // Phone screens push forward and pop back; the first render and wide layouts do not move. A note opening
   // from the list pushes over it (`push`); its close has animated already, so nothing moves again.

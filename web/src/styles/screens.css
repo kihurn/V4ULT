@@ -101,13 +101,30 @@
 .note-bar-end button:disabled,.note-tools button:disabled{cursor:default;opacity:.35}
 .note-tools button:disabled{pointer-events:none}
 
-/* Clean up preview: each change with its tick, the old lines dim above the new ones. */
-.changes{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
-.change{display:flex;align-items:flex-start;gap:12px;padding:12px;border-radius:14px;background:#ffffff0a;box-shadow:inset 0 0 0 1px var(--hairline);cursor:pointer}
-.change input{flex:none;width:22px;height:22px;min-height:0;margin:0;padding:0;accent-color:var(--accent)}
-.change-text{display:flex;flex-direction:column;gap:8px;min-width:0;flex:1;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere}
-.change-before{color:var(--text-faint)}
-.change-after{color:var(--text);border-top:1px solid var(--hairline);padding-top:8px}
+/* Clean up and Organise previews: collapsible graphite groups; one compact line per change. */
+.groups{display:flex;flex-direction:column;gap:8px}
+.group{border-radius:14px;background:#ffffff0a;box-shadow:inset 0 0 0 1px var(--hairline)}
+.group-head{display:flex;align-items:center;gap:12px;padding:0 12px}
+.group-head input,.change-line input{flex:none;width:22px;height:22px;min-height:0;margin:0;padding:0;accent-color:var(--accent)}
+/* A 44px hit area around the 22px box, without taking more room. */
+.tick{display:flex;align-items:center;justify-content:center;flex:none;width:44px;height:44px;margin:-11px;cursor:pointer}
+.group-toggle{flex:1;min-width:0;display:flex;align-items:center;gap:8px;min-height:48px;padding:0;background:none;border:0;color:var(--text);font:inherit;font-size:15px;text-align:left;cursor:pointer}
+.group-title{flex:1;min-width:0}
+.group-count{color:var(--text-faint);font-size:13px}
+.group-chevron{flex:none;color:var(--text-faint);transition:transform .2s var(--ease-out,ease-out)}
+.group[data-open=true] .group-chevron{transform:rotate(90deg)}
+.group-body{display:grid;grid-template-rows:0fr;transition:grid-template-rows .22s var(--ease-out,ease-out)}
+.group[data-open=true] .group-body{grid-template-rows:1fr}
+.group-inner{min-height:0;overflow:hidden}
+.change-lines{list-style:none;margin:0;padding:0 12px 6px;display:flex;flex-direction:column}
+.change-line{display:flex;align-items:flex-start;gap:12px;padding:8px 0;border-top:1px solid var(--hairline)}
+.change-line input{margin-top:1px}
+.change-main{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1}
+.change-after{display:block;width:100%;padding:0;background:none;border:0;color:var(--text);font:inherit;font-size:14px;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;cursor:pointer}
+.change-after.plain{cursor:default}
+.change-before{color:var(--text-faint);font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
+.todo-add{display:flex;align-items:flex-start;gap:12px;flex:1;cursor:pointer}
+.todo-hint{color:var(--text-faint);font-size:12px}
 /* Always in reach, however long the list. */
 .change-actions{position:sticky;bottom:-22px;margin-bottom:-22px;padding:12px 0 22px;background:var(--card-raised)}
 @media(max-width:767px){.change-actions{bottom:calc(-22px - var(--safe-bottom));margin-bottom:calc(-22px - var(--safe-bottom));padding-bottom:calc(22px + var(--safe-bottom))}}
