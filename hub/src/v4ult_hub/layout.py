@@ -49,6 +49,11 @@ _CHOSEN_END = re.compile(r"[,:]| \(| (?:is|are|which|-) ")  # what may follow th
 _NOT_A_LABEL = re.compile(r"->|=|_|:\s*\S|\d+\.\d+\.\d+|^e\.?g\.?$", re.IGNORECASE)
 _CHECKBOX = re.compile(r"^(?:- )?\[[ xX]\] ")
 _UNDER = 4  # lines below a possible heading that the model is shown
+_EMPTY_HEADING = re.compile(r" {0,3}#{1,6}[ \t]*")
+_BREAK = r"<br\s*/?>"
+_BREAKS = re.compile(rf"({_BREAK})(?:\s*{_BREAK})+", re.IGNORECASE)
+_BREAK_LINE = re.compile(rf"\s*(?:{_BREAK}\s*)+", re.IGNORECASE)
+_CODE_SPAN = re.compile(r"(`[^`]*`)")
 _NOT_A_TERM = frozenset(
     """a after all also although an and any are as at basically because before but by can could
     during e.g each eg either every example examples finally first firstly for from hence here
@@ -321,6 +326,8 @@ def _relayout(lines: list[str], kinds: list[str], name: str, judged: Judged) -> 
             continue
         if kind == "heading":
             todo = all_todo or _starts_list(line)
+            # Lines written right under the user's heading, with no gap, are its points.
+            under = under or (i + 1 < len(lines) and kinds[i + 1] in ("plain", "item"))
         if kind not in ("plain", "item"):
             continue
         short = len(line.split()) <= _TODO_WORDS and not line.rstrip().endswith((".", ":"))
@@ -399,12 +406,52 @@ def _space(lines: list[str], kinds: list[str], raw: bool) -> list[str]:
     return out + gap
 
 
+def _one_break(line: str) -> str:
+    """``line`` with each run of ``<br>`` made one, outside code spans."""
+    parts = _CODE_SPAN.split(line)
+    return "".join(part if i % 2 else _BREAKS.sub(r"\1", part) for i, part in enumerate(parts))
+
+
+def _tidy(lines: list[str], skip: set[int]) -> tuple[list[str], set[int]]:
+    """``lines`` without empty heading marks and with no two ``<br>`` in a row: a run of
+    lines that are blank or only ``<br>`` becomes one blank line, or one ``<br>`` if it
+    holds no blank. ``skip`` is returned for the new line numbers.
+    """
+    out: list[str] = []
+    new_skip: set[int] = set()
+    run: list[str] = []
+
+    def flush() -> None:
+        if len(run) > 1 and any(_BREAK_LINE.fullmatch(line) for line in run):
+            blank = next((line for line in run if not line.strip()), None)
+            out.append(run[0] if blank is None else blank)
+        else:
+            out.extend(run)
+        run.clear()
+
+    for i, line in enumerate(lines):
+        if i in skip:
+            flush()
+            new_skip.add(len(out))
+            out.append(line)
+        elif _EMPTY_HEADING.fullmatch(line):
+            continue
+        elif _BREAK_LINE.fullmatch(line) or not line.strip():
+            run.append(_one_break(line))
+        else:
+            flush()
+            out.append(_one_break(line))
+    flush()
+    return out, new_skip
+
+
 def layout_pass(
     lines: list[str], skip: set[int], name: str = "", judged: Judged | None = None
 ) -> list[str]:
     """``lines`` laid out by the rules, once. ``skip`` is what must not change; ``name`` the
     note's file name without its ending.
     """
+    lines, skip = _tidy(lines, skip)
     kinds = _kinds(lines, skip)
     raw = is_raw(lines, kinds)
     if raw:

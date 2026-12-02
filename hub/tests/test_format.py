@@ -556,8 +556,14 @@ def test_route_returns_changes_and_writes_nothing(tmp_path):
     changes = res.json()["changes"]
     assert all(change.pop("id") for change in changes)
     assert changes == [
-        {"start_line": 0, "end_line": 1, "before": "Shop", "after": "# Shop"},
-        {"start_line": 1, "end_line": 2, "before": "milk", "after": "- [ ] milk"},
+        {"start_line": 0, "end_line": 1, "before": "Shop", "after": "# Shop", "kind": "headings"},
+        {
+            "start_line": 1,
+            "end_line": 2,
+            "before": "milk",
+            "after": "- [ ] milk",
+            "kind": "checklist",
+        },
     ]
     assert not (tmp_path / "vault" / "Notes" / "todo.md").exists()
 

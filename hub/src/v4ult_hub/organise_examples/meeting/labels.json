@@ -1,0 +1,62 @@
+[
+ [
+  "talked to sarah about the q4 budget numbers she said the marketing spend is way over what we projected in october",
+  "Meeting"
+ ],
+ [
+  "needs to be cut by like 15% before friday or finance is gonna flag it",
+  "sub"
+ ],
+ [
+  "also check with david on the server migration",
+  "Meeting"
+ ],
+ [
+  "he mentioned the staging environment was throwing 502 errors all morning",
+  "sub"
+ ],
+ [
+  "something about the nginx config or maybe the load balancer timeout?? need to look at logs",
+  "sub"
+ ],
+ [
+  "grocery list??",
+  "heading"
+ ],
+ [
+  "eggs",
+  "Grocery list"
+ ],
+ [
+  "oat milk",
+  "Grocery list"
+ ],
+ [
+  "chicken breast (frozen bulk bag)",
+  "Grocery list"
+ ],
+ [
+  "dish soap",
+  "Grocery list"
+ ],
+ [
+  "dont forget to call the dentist back before 5pm",
+  "To do"
+ ],
+ [
+  "reschedule cleaning to next week wednesday or thursday afternoon",
+  "sub"
+ ],
+ [
+  "random idea for the app: what if we cache the api responses locally using indexeddb so it doesnt lag on slow wifi",
+  "Ideas"
+ ],
+ [
+  "test this on staging first before pushing to main",
+  "sub"
+ ],
+ [
+  "also ask reo if hes free for lunch tomorrow around 1",
+  "To do"
+ ]
+]
