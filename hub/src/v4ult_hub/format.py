@@ -46,6 +46,8 @@ _SPACE = re.compile("(?:(?![\u00a0\u2007\u202f])\\s)+")
 _CODE = re.compile(r"(?<![`\\])(`+)(?!`)(.+?)(?<!`)\1(?!`)")
 _EMPHASIS = re.compile(r"(?<![\w\\*_])(\*{1,3}|_{1,3})(?=[^\s*_])(.*?[^\s\\*_])\1(?![\w*_])")
 _HELD = re.compile("\ue000(\\d+)\ue001")
+# A line break is a mark, like a heading's #: it is not a word.
+_BREAK = re.compile(r"<br\s*/?>", re.IGNORECASE)
 _FENCE = re.compile(r"(?:[ \t>]|[-*+][ \t]|\d+[.)][ \t])*(`{3,}|~{3,})(.*)")
 _TABLE_RULE = re.compile(r"[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*(?::?-+:?)?[ \t]*)*")
 _LIST = re.compile(r"[ \t]*(?:[-*+]|\d+[.)])[ \t]")
@@ -98,13 +100,16 @@ def _tokens(lines: list[str]) -> tuple[list[list[str]], Counter, Counter, Counte
     for line in lines:
         marks, rest = _marks(line)
         plain, code = _plain(rest)
+        plain = _BREAK.sub(" ", plain)
         words.append([word for word in _SPACE.split(plain) if word])
         for mark in marks:
             if mark["number"] is not None:
                 numbers[count, mark["number"]] += 1
             if mark["box"] is not None:
                 boxes[count, mark["box"].lower()] += 1
-            if mark["heading"]:  # with its length: it may not be split or take more in
+            if (
+                mark["heading"] and words[-1]
+            ):  # with its length: it may not be split or take more in
                 kept["#", count, len(words[-1])] += 1
         if quotes := sum(bool(mark["quote"]) for mark in marks):
             kept[">", count, quotes] += 1
@@ -264,12 +269,53 @@ class Change(BaseModel):
     end_line: int  # exclusive
     before: str
     after: str
+    kind: str = "other"  # what the change is mostly about; see ``kind_of``
 
 
 @dataclass
 class Result:
     changes: list[Change] = field(default_factory=list)
     rejected: int = 0  # hunks the word lock or the guard dropped
+
+
+_BULLET = re.compile(r"[ \t]*[-*+][ \t]+(?!\[[ xX]\](?:[ \t]|$))")
+_BOXED = re.compile(r"[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?\[[ xX]\](?:[ \t]|$)")
+_BREAKS = re.compile(r"(?:<br\s*/?>\s*)+", re.IGNORECASE)
+_EMPTY = re.compile(r"\s*(?:(?:<br\s*/?>\s*)+|#{1,6}\s*)?", re.IGNORECASE)
+
+
+def kind_of(before: list[str], after: list[str]) -> str:
+    """``bullets``, ``headings``, ``bold``, ``checklist``, ``indent``, ``spacing`` or
+    ``other``: the first that a change does something of, in that order.
+    """
+
+    def count(pattern: re.Pattern, lines: list[str]) -> int:
+        return sum(bool(pattern.match(line)) for line in lines)
+
+    def heading(line: str) -> bool:
+        mark = _MARK.match(line)
+        return bool(mark and mark["heading"])
+
+    if count(_BULLET, after) > count(_BULLET, before):
+        return "bullets"
+    if sum(map(heading, after)) > sum(map(heading, before)):
+        return "headings"
+    if "".join(after).count("**") > "".join(before).count("**"):
+        return "bold"
+    if count(_BOXED, after) > count(_BOXED, before):
+        return "checklist"
+    full = [line for line in after if not _EMPTY.fullmatch(line)]
+    kept = [line for line in before if not _EMPTY.fullmatch(line)]
+    if len(full) == len(kept) and any(
+        len(a) - len(a.lstrip()) != len(b) - len(b.lstrip())
+        for a, b in zip(full, kept, strict=True)
+    ):
+        return "indent"
+    if [_BREAKS.sub("<br>", line.strip()) for line in full] == [
+        _BREAKS.sub("<br>", line.strip()) for line in kept
+    ]:
+        return "spacing"
+    return "other"
 
 
 def _hunks(old: list[str], new: list[str]) -> list[tuple[int, int, int, int]]:
@@ -376,6 +422,7 @@ def format_text(
                 end_line=start + b,
                 before=mark + "\n".join(before),
                 after=mark + "\n".join(after),
+                kind=kind_of(before, after),
             )
         )
     return result
@@ -429,19 +476,19 @@ class Changes(BaseModel):
     changes: list[Change]
 
 
-def format_router(route_class: type[APIRoute], settings: HubSettings) -> APIRouter:
+def make_labeller(settings: HubSettings) -> Labeller | None:
+    """The one local-model client Clean up and Organise share, so they take turns."""
+    if not settings.format_model:
+        return None
+    return Labeller(
+        settings.format_url, settings.format_model, settings.format_num_gpu, settings.data_dir
+    )
+
+
+def format_router(route_class: type[APIRoute], labeller: Labeller | None) -> APIRouter:
     """``POST /format``, for the dashboard's router. Reads and writes no note."""
     api = APIRouter(route_class=route_class)
-    layout = lay_out
-    if settings.format_model:
-        layout = model_layout(
-            Labeller(
-                settings.format_url,
-                settings.format_model,
-                settings.format_num_gpu,
-                settings.data_dir,
-            )
-        )
+    layout = model_layout(labeller) if labeller else lay_out
 
     @api.post("/format")
     def format_note(body: FormatBody) -> Changes:

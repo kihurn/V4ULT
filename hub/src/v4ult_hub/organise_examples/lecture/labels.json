@@ -1,0 +1,50 @@
+[
+ [
+  "gradient descent",
+  "heading"
+ ],
+ [
+  "updates the weights step by step to reduce the loss",
+  "same"
+ ],
+ [
+  "learning rate too big and it overshoots",
+  "sub"
+ ],
+ [
+  "learning rate too small and training is very slow",
+  "sub"
+ ],
+ [
+  "backprop",
+  "heading"
+ ],
+ [
+  "uses the chain rule to push the error back through the layers",
+  "same"
+ ],
+ [
+  "revise the chain rule before the midterm",
+  "To do"
+ ],
+ [
+  "overfitting",
+  "heading"
+ ],
+ [
+  "model memorises the training data",
+  "same"
+ ],
+ [
+  "dropout randomly switches off neurons while training",
+  "same"
+ ],
+ [
+  "early stopping, stop when the validation loss rises",
+  "same"
+ ],
+ [
+  "ask prof about the tutorial 3 question on batch norm",
+  "To do"
+ ]
+]
