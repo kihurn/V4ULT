@@ -7,7 +7,7 @@ import { nameFromFirstLine } from '../../sync/names'
 import { Folders } from './Folders'
 import { NoteList } from './NoteList'
 import { NoteView } from './NoteView'
-import { folderLabel, folderOf, isTask } from './notes'
+import { folderLabel, folderOf, isTask, shownFolder } from './notes'
 import { settle, useSwipeBack } from './swipeBack'
 
 const query = typeof matchMedia === 'function' ? matchMedia('(min-width: 768px)') : null
@@ -58,7 +58,7 @@ const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-r
 
 export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLink, onChanged }: Props) {
   const wide = useWide()
-  const shown = folder && folder !== 'Tasks' ? folder : 'Notes'
+  const shown = shownFolder(folder)
   const listed = useMemo(() => docs.filter((d) => !isTask(d.path)), [docs])
   const [picking, setPicking] = useState(false)
   // A note made with the pen opens ready to type.

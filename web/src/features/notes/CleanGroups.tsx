@@ -64,12 +64,14 @@ export function CleanGroups({
             <ul className="change-lines">
               {indexes.map((i) => (
                 <li key={i} className="change-line">
-                  <input
-                    type="checkbox"
-                    aria-label={`Apply: ${hunks[i].after || '(empty line)'}`}
-                    checked={!off.has(i)}
-                    onChange={() => setOff(flip(off, i))}
-                  />
+                  <label className="tick">
+                    <input
+                      type="checkbox"
+                      aria-label={`Apply: ${hunks[i].after || '(empty line)'}`}
+                      checked={!off.has(i)}
+                      onChange={() => setOff(flip(off, i))}
+                    />
+                  </label>
                   <div className="change-main">
                     <button
                       type="button"

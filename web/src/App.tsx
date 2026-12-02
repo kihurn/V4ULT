@@ -3,7 +3,7 @@ import { Assistant } from "./features/assistant/Assistant";
 import { useCalendar } from "./features/calendar/useCalendar";
 import { Cleanup } from "./features/cleanup/Cleanup";
 import { Notes, createNote, useWide } from "./features/notes/NotesView";
-import { finalizeNote, folderOf, isAssistant, useDocs } from "./features/notes/notes";
+import { finalizeNote, folderOf, isAssistant, shownFolder, useDocs } from "./features/notes/notes";
 import { Reminders } from "./features/reminders/RemindersView";
 import { stem, type Reminder } from "./features/reminders/reminders";
 import { SearchBox, SearchResults } from "./features/search/SearchBox";
@@ -174,7 +174,7 @@ export default function App() {
               onClick={async () => {
                 const name = missing;
                 setMissing(null);
-                const path = await createNote(store, folder ?? "Notes", `${name}\n`);
+                const path = await createNote(store, shownFolder(folder), `${name}\n`);
                 openNote(path);
                 sync.syncNow();
               }}

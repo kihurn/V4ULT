@@ -1,5 +1,5 @@
 import { isolateHistory } from '@codemirror/commands'
-import { Text } from '@codemirror/state'
+import type { EditorState } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import { useEffect, useRef, useState } from 'react'
 import { Dialog } from '../../components/Dialog'
@@ -8,16 +8,25 @@ import { frontmatterEnd } from '../../editor/livePreview'
 import { nameFromFirstLine } from '../../sync/names'
 import type { Store } from '../../sync/db'
 import { reminderText } from '../reminders/reminders'
-import { hasLoneCr } from './cleanNote'
 import { Group } from './Group'
 
 type Result =
   | { state: 'loading' }
-  | { state: 'ready'; doc: Text; from: number; organised: OrganiseResult }
+  | { state: 'ready'; doc: EditorState['doc']; from: number; organised: OrganiseResult }
   | { state: 'error'; message: string; final?: boolean }
 
 const MOVED = 'The note changed since this preview. Run Organise again.'
 const COLLAPSE_OVER = 5
+
+/** A line holding a CR or LF is a mixed-endings note (or a stray CR): its breaks would not survive the rewrite. */
+const mixedEndings = (state: EditorState) => {
+  for (const line of state.doc.iterLines()) if (/[\r\n]/.test(line)) return true
+  return false
+}
+/** The body as the hub sees it: lines joined with LF whatever the note's own break. */
+const body = (state: EditorState, from: number) => state.doc.sliceString(from, undefined, '\n')
+/** The to-do section is shown as the list below: any spelling of its title (To do, To-do, TODO:). */
+const isTodoTitle = (title: string) => title.toLowerCase().replace(/[^a-z]/g, '') === 'todo'
 
 const failure = (e: unknown) =>
   e instanceof TooLargeError
@@ -52,6 +61,7 @@ export function OrganiseSheet({
   const [added, setAdded] = useState<ReadonlySet<number>>(new Set())
   const [run, setRun] = useState(0)
   const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
   const latest = useRef(view)
   latest.current = view
 
@@ -59,13 +69,13 @@ export function OrganiseSheet({
     const request = new AbortController()
     const { state } = latest.current
     setAdded(new Set())
-    if (hasLoneCr(state)) {
-      const message = 'This note has a stray carriage return, so it cannot be organised.'
+    if (mixedEndings(state)) {
+      const message = 'This note has mixed line endings, so it cannot be organised.'
       return setResult({ state: 'error', message, final: true })
     }
     setResult({ state: 'loading' })
     const from = bodyStart(latest.current)
-    organiseNote(path, state.sliceDoc(from), request.signal).then(
+    organiseNote(path, body(state, from), request.signal).then(
       (organised) => !request.signal.aborted && setResult({ state: 'ready', doc: state.doc, from, organised }),
       (e) => !request.signal.aborted && setResult({ state: 'error', message: failure(e) }),
     )
@@ -75,21 +85,33 @@ export function OrganiseSheet({
   async function apply(r: Extract<Result, { state: 'ready' }>) {
     const v = latest.current
     if (v.state.doc !== r.doc) return setResult({ state: 'error', message: MOVED })
-    // One transaction for the body, apart from typing in the history: one Undo reverts it. The frontmatter is not in range.
-    v.dispatch({
-      changes: { from: r.from, to: v.state.doc.length, insert: Text.of(r.organised.text.split('\n')) },
-      annotations: isolateHistory.of('full'),
-      userEvent: 'format',
-    })
+    setBusy(true)
+    // One transaction for the body, apart from typing in the history: one Undo reverts it. The frontmatter is not
+    // in range. A body that comes back unchanged is left alone.
+    if (body(v.state, r.from) !== r.organised.text) {
+      v.dispatch({
+        // The hub answers with LF; the document's own break is what toText splits on.
+        changes: { from: r.from, to: v.state.doc.length, insert: v.state.toText(r.organised.text.replace(/\n/g, v.state.lineBreak)) },
+        annotations: isolateHistory.of('full'),
+        userEvent: 'format',
+      })
+    }
     const picked = r.organised.todos.filter((_, i) => added.has(i))
+    const made: string[] = []
     try {
       for (const { text } of picked) {
         const name = nameFromFirstLine(text, 'Tasks', await store.paths())
         await store.create(`Tasks/${name}`, reminderText(text, '', '', 'event'))
+        made.push(text)
       }
     } catch {
       onChanged()
-      return setNote("The note is organised, but not every to-do could be added to Reminders.")
+      const left = picked.map((t) => t.text).filter((t) => !made.includes(t))
+      setBusy(false)
+      return setNote(
+        `The note is organised, but these to-dos were not added to Reminders: ${left.join(', ')}.` +
+          (made.length ? ` Added: ${made.join(', ')}.` : ''),
+      )
     }
     if (picked.length) onChanged()
     onClose()
@@ -98,7 +120,8 @@ export function OrganiseSheet({
   const ready = result.state === 'ready' ? result : null
   const todos = ready?.organised.todos ?? []
   // The to-dos have their own list below, so their section is not shown twice.
-  const sections = (ready?.organised.sections ?? []).filter((s) => !(todos.length && /^to do$/i.test(s.title.trim())))
+  const sections = (ready?.organised.sections ?? []).filter((s) => !(todos.length && isTodoTitle(s.title)))
+  const empty = !!ready && !sections.length && !todos.length
 
   return (
     <Dialog title="Organise" onClose={onClose}>
@@ -117,7 +140,12 @@ export function OrganiseSheet({
           {note}
         </p>
       )}
-      {ready && !note && (
+      {empty && !note && (
+        <p className="muted" role="status">
+          Already organised
+        </p>
+      )}
+      {ready && !note && !empty && (
         <div className="groups">
           {sections.map((s, i) => (
             <Group key={`${i}-${s.title}`} title={s.title} count={s.lines.length} startOpen={s.lines.length <= COLLAPSE_OVER}>
@@ -160,15 +188,15 @@ export function OrganiseSheet({
       )}
       <div className="dialog-actions change-actions">
         <button type="button" className="ghost" onClick={onClose}>
-          {note ? 'Close' : 'Cancel'}
+          {note ? 'Close' : empty ? 'Done' : 'Cancel'}
         </button>
         {result.state === 'error' && !result.final && (
           <button type="button" className="primary" onClick={() => setRun(run + 1)}>
             Run again
           </button>
         )}
-        {ready && !note && (
-          <button type="button" className="primary" onClick={() => void apply(ready)}>
+        {ready && !note && !empty && (
+          <button type="button" className="primary" disabled={busy} onClick={() => void apply(ready)}>
             Apply
           </button>
         )}

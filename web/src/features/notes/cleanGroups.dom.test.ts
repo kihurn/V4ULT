@@ -144,3 +144,64 @@ it('Organise says it could not organise safely on a 422 and applies nothing', as
   expect(cm().state.doc.toString()).toBe(doc.text)
   expect(create).not.toHaveBeenCalled()
 })
+
+it('Organise leaves a CRLF note byte-exact when nothing changes, and writes no \r\r\n when it does', async () => {
+  const crlf = { ...doc, text: 'a\r\nb\r\n', version: 'v3' }
+  await render(crlf)
+  reply(200, { text: 'a\nb\n', sections: [{ title: 'Notes', lines: ['a', 'b'] }], todos: [] })
+  await open('Organise')
+  const dispatch = vi.spyOn(cm(), 'dispatch')
+  await click(button('Apply'))
+  expect(dispatch).not.toHaveBeenCalled()
+  await render({ ...crlf, version: 'v4' })
+  reply(200, { text: 'b\na\n', sections: [{ title: 'Notes', lines: ['b', 'a'] }], todos: [] })
+  await open('Organise')
+  await click(button('Apply'))
+  await act(() => vi.advanceTimersByTimeAsync(1000))
+  expect(saveLocal).toHaveBeenLastCalledWith('Notes/a.md', 'b\r\na\r\n', 'v4')
+})
+
+it('Organise refuses mixed line endings and sends nothing', async () => {
+  await render({ ...doc, text: 'a\r\nb\nc\n', version: 'v5' })
+  reply(200, organised)
+  await open('Organise')
+  expect(host.querySelector('[role=alert]')!.textContent).toContain('mixed line endings')
+  expect(fetchMock()).not.toHaveBeenCalled()
+})
+
+it('an already organised note: no transaction, ticked to-dos still added, "Already organised" when empty', async () => {
+  reply(200, { text: body, sections: [{ title: 'Notes', lines: ['x'] }], todos: [{ text: 'call Sam' }] })
+  await open('Organise')
+  await click(box('Add to Reminders: call Sam'))
+  const dispatch = vi.spyOn(cm(), 'dispatch')
+  await click(button('Apply'))
+  expect(dispatch).not.toHaveBeenCalled()
+  expect(create).toHaveBeenCalledTimes(1)
+  await render({ ...doc, version: 'v6' })
+  reply(200, { text: body, sections: [], todos: [] })
+  await open('Organise')
+  expect(host.querySelector('dialog')!.textContent).toContain('Already organised')
+  expect(button('Apply')).toBeUndefined()
+})
+
+it('shows a to-do section only once whatever its title, and disables Apply while applying', async () => {
+  reply(200, { ...organised, sections: [organised.sections[0], { title: 'TODO:', lines: ['x'] }] })
+  await open('Organise')
+  expect([...host.querySelectorAll('.group-title')].map((e) => e.textContent)).toEqual(['Notes', 'To do'])
+  create.mockImplementationOnce(() => new Promise(() => {}))
+  await click(box('Add to Reminders: call Sam'))
+  await click(button('Apply'))
+  expect((button('Apply') as HTMLButtonElement).disabled).toBe(true)
+})
+
+it('names the to-dos that were and were not added when adding fails partway', async () => {
+  reply(200, organised)
+  await open('Organise')
+  await click(box('Add to Reminders: call Sam'))
+  await click(box('Add to Reminders: buy milk'))
+  create.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('x'))
+  await click(button('Apply'))
+  const text = host.querySelector('[role=alert]')!.textContent
+  expect(text).toContain('not added to Reminders: buy milk')
+  expect(text).toContain('Added: call Sam')
+})

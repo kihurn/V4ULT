@@ -21,13 +21,15 @@ export function Group({
     <section className="group" data-open={open}>
       <div className="group-head">
         {tick && (
-          <input
-            type="checkbox"
-            aria-label={tick.label}
-            checked={tick.state === 'all'}
-            ref={(el) => void (el && (el.indeterminate = tick.state === 'some'))}
-            onChange={tick.onChange}
-          />
+          <label className="tick">
+            <input
+              type="checkbox"
+              aria-label={tick.label}
+              checked={tick.state === 'all'}
+              ref={(el) => void (el && (el.indeterminate = tick.state === 'some'))}
+              onChange={tick.onChange}
+            />
+          </label>
         )}
         <button type="button" className="group-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
           <span className="group-title">{title}</span>

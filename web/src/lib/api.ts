@@ -50,6 +50,7 @@ export class TooLargeError extends Error {
 
 const TIMEOUT_MS = 15_000
 const FORMAT_TIMEOUT_MS = 180_000 // a local model rewrites the whole note
+const ORGANISE_TIMEOUT_MS = 180_000 // the hub keeps its own total under 170 s
 const SLOW_LINK_BYTES_PER_S = 50_000 // weak mobile signal: big notes get longer to upload
 
 async function request(path: string, method = 'GET', body?: unknown, timeout = TIMEOUT_MS, cancel?: AbortSignal): Promise<Response> {
@@ -91,7 +92,7 @@ export const formatNote = async (path: string, text: string, cancel?: AbortSigna
   (await json<{ changes: FormatChange[] }>(request('format', 'POST', { path, text }, FORMAT_TIMEOUT_MS, cancel))).changes
 /** The note body sorted into sections. A 422 (ApiError) means the result was not safe to show. */
 export const organiseNote = (path: string, text: string, cancel?: AbortSignal) =>
-  json<OrganiseResult>(request('organise', 'POST', { path, text }, FORMAT_TIMEOUT_MS, cancel))
+  json<OrganiseResult>(request('organise', 'POST', { path, text }, ORGANISE_TIMEOUT_MS, cancel))
 export const search = async (query: string, options: SearchOptions = {}) =>
   (await json<{ hits: SearchHit[] }>(request('search', 'POST', { query, ...options }))).hits
 
