@@ -165,3 +165,21 @@ User decisions (after using the app):
 - Calendar `category` values: `event` | `deadline` (plus `auto` to reset). Stored overrides of `urgent` become `deadline`, `holiday` become `event` (one-time migration). Classification rules: deadline keywords as before plus the old urgent rule (title contains "urgent" or starts/ends with "!"); everything else `event`.
 - Calendar `notify` defaults to `true` for both categories; `nag` true for deadlines.
 - No new routes. Task notifications come from the hub scheduler reading task frontmatter.
+
+## Module 12 + 13: Organise, grouped preview, small fixes (added 2026-12-02)
+
+User decisions:
+- **Organise** (new, separate from Clean up): sorts a messy note's lines into sections, e.g. Meeting, To do, Grocery list, Ideas, Notes. Target example agreed in chat (meeting notes / grocery list / to do / ideas). To-do lines found by Organise can optionally be added to Reminders (a tick per item in the preview).
+- **Grouped preview** for Clean up: changes grouped by kind ("Bullet points", "Headings", "Bold", "Checklist", "Indentation", "Spacing"), each a collapsible group showing the result compactly (after-text only, one line per changed line), with a tick for the whole group and per-line ticks inside; tap a line to see its before-text. The long one-card-per-change list goes away.
+- **Notes tab** hides the `Tasks/` folder and its notes (they live in Reminders).
+- **No two `<br>` in a row** after Clean up: consecutive `<br>` (and `<br>` next to a blank line) collapse to one.
+
+PM calls:
+- Organise lock (in code, server side): every word of every original line appears exactly once, in its line's original word order; a line's words stay together on one line. Allowed changes: line order, list/heading/checkbox marks, indentation, blank lines, removing code fences around ordinary prose, and dropping trailing `?`/`!`/`:` plus case on a line that becomes a section heading. New words only in new `##` section headings: Meeting, To do, Grocery list, Ideas, Notes, or a model-proposed label of at most 3 words. Anything else is rejected and nothing is shown.
+- The model (`granite4.1:3b`, laptop CPU) only classifies each line: section, and main point vs sub-point of the line above. Rules render. A style guide plus worked examples (the agreed meeting-notes example, the DL Midterms style, the FAQ-and-prizes note) live in the repo as prompt examples AND golden tests; new good results from the user become new examples.
+- Clean up also removes empty heading marks (a line that is only `#`).
+
+API (fixed; dashboard auth):
+- `POST /app/v1/format` changes gain `kind`: `bullets` | `headings` | `bold` | `checklist` | `indent` | `spacing` | `other` (a hunk mixing kinds takes the first that applies in that order). Additive.
+- `POST /app/v1/organise` `{path, text}` -> `200 {text, sections: [{title, lines}], todos: [{text}]}` where `text` is the whole organised note (applied as one replacement of the body; frontmatter untouched), `todos` are to-do lines without their checkbox marks. `422 {detail}` if the lock fails (nothing to apply). Model unreachable -> rules-only sorting into "Notes" plus detected To do / Grocery list by keyword, never a 5xx.
+- To-dos are added to Reminders by the web app through the existing task-create path, `category: event`, one task per ticked item.
