@@ -53,7 +53,7 @@ _EMPTY_HEADING = re.compile(r" {0,3}#{1,6}[ \t]*")
 _BREAK = r"<br\s*/?>"
 _BREAKS = re.compile(rf"({_BREAK})(?:\s*{_BREAK})+", re.IGNORECASE)
 _BREAK_LINE = re.compile(rf"\s*(?:{_BREAK}\s*)+", re.IGNORECASE)
-_CODE_SPAN = re.compile(r"(`[^`]*`)")
+_CODE_SPAN = re.compile(r"(?<![`\\])(`+)(?!`).+?(?<!`)\1(?!`)")  # as format.py reads code
 _NOT_A_TERM = frozenset(
     """a after all also although an and any are as at basically because before but by can could
     during e.g each eg either every example examples finally first firstly for from hence here
@@ -293,6 +293,35 @@ def candidates(lines: list[str], skip: set[int]) -> tuple[dict[str, list[str]], 
     return headings, list(bullets)
 
 
+_PROSE_WORDS = 20  # a line longer than this, or ended like a sentence, is prose
+
+
+def _points_under_headings(lines: list[str], kinds: list[str]) -> set[int]:
+    """The plain lines written right under a heading the user wrote, with no gap, up to the
+    next heading (gaps inside are fine), when none of them reads as prose (a sentence, a letter, a
+    poem): those are the heading's points.
+    """
+    found: set[int] = set()
+    for i, kind in enumerate(kinds):
+        if kind != "heading" or i + 1 >= len(lines):
+            continue
+        run = []
+        for j in range(i + 1, len(lines)):
+            if kinds[j] == "blank":
+                continue
+            if kinds[j] not in ("plain", "item"):
+                break
+            run.append(j)
+        prose = any(
+            lines[j].rstrip().endswith((".", ",", ";", "!", "?", ":"))
+            or len(lines[j].split()) > _PROSE_WORDS
+            for j in run
+        )
+        if run and not prose and run[0] == i + 1:
+            found.update(j for j in run if kinds[j] == "plain")
+    return found
+
+
 def _relayout(lines: list[str], kinds: list[str], name: str, judged: Judged) -> list[str]:
     """A raw note's lines with headings, checkboxes, bullets and bold added."""
     headings = _headings(lines, kinds)
@@ -317,6 +346,7 @@ def _relayout(lines: list[str], kinds: list[str], name: str, judged: Judged) -> 
                 boxed.update(range(start, i))
             start = i + 1
     todo, under = all_todo, False
+    direct = _points_under_headings(lines, kinds)
     for i, line in enumerate(lines):
         kind = kinds[i]
         if i in headings:
@@ -326,15 +356,13 @@ def _relayout(lines: list[str], kinds: list[str], name: str, judged: Judged) -> 
             continue
         if kind == "heading":
             todo = all_todo or _starts_list(line)
-            # Lines written right under the user's heading, with no gap, are its points.
-            under = under or (i + 1 < len(lines) and kinds[i + 1] in ("plain", "item"))
         if kind not in ("plain", "item"):
             continue
         short = len(line.split()) <= _TODO_WORDS and not line.rstrip().endswith((".", ":"))
         if kind == "plain":
             if (todo or i in boxed) and short and not (i == 0 and all_todo):
                 out[i] = f"- [ ] {line}"
-            elif under and not _alone(lines, kinds, i):
+            elif (under or i in direct) and not _alone(lines, kinds, i):
                 out[i] = _bold(f"- {line}", judged)
         elif line.lstrip().startswith("["):
             indent = line[: len(line) - len(line.lstrip())]
@@ -408,8 +436,11 @@ def _space(lines: list[str], kinds: list[str], raw: bool) -> list[str]:
 
 def _one_break(line: str) -> str:
     """``line`` with each run of ``<br>`` made one, outside code spans."""
-    parts = _CODE_SPAN.split(line)
-    return "".join(part if i % 2 else _BREAKS.sub(r"\1", part) for i, part in enumerate(parts))
+    out, at = [], 0
+    for span in _CODE_SPAN.finditer(line):
+        out += [_BREAKS.sub(r"\1", line[at : span.start()]), span[0]]
+        at = span.end()
+    return "".join([*out, _BREAKS.sub(r"\1", line[at:])])
 
 
 def _tidy(lines: list[str], skip: set[int]) -> tuple[list[str], set[int]]:

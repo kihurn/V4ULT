@@ -61,6 +61,7 @@ _SYNONYMS = {
 _SHOWN = {"to do": "To do", "grocery list": "Grocery list", "meeting": "Meeting", "ideas": "Ideas"}
 # What the model may answer: the small model is only safe and sensible with a closed list.
 CHOICES = ["sub", "same", "Meeting", "To do", "Grocery list", "Ideas", "Notes"]
+_STANDARD = frozenset({"Meeting", "To do", "Grocery list", "Ideas", "Notes"})
 _SUB_LABELS = {"sub", "sub-point", "sub point", "subpoint"}
 _HEAD_LABELS = {"heading", "head"}
 _TODO_START = re.compile(
@@ -75,6 +76,7 @@ _PARSE = re.compile(
 )
 _HEADING = re.compile(r"[ \t]{0,3}(#{1,6})[ \t]+(.*)")
 _NEW_LABEL = re.compile(r"[\w' &/-]{1,30}")
+_BLOCK_MARK = re.compile(r"\s*(?:[#>|*+-]|\d+[.)])")  # Markdown would read it as more than words
 _PROSE_UNSAFE = re.compile(r"[{};=<>$|\\@]|(?:^|\s)-{1,2}[A-Za-z]|/")
 
 
@@ -91,36 +93,45 @@ def _prose(lines: list[str]) -> bool:
             and not _CODE_LIKE.match(line.strip())
             and not _PROSE_UNSAFE.search(line)
             and not _FENCE.match(line)
+            and not _BLOCK_MARK.match(line)
         )
         for line in lines
     )
 
 
+def _closing(lines: list[str], i: int, fence: re.Match) -> int | None:
+    """The line that closes the fence opened on line ``i``, as ``format.protected`` reads it."""
+    marker = fence[1]
+    if marker[0] == "`" and "`" in fence[2]:
+        return i  # inline: this line only
+    for j in range(i + 1, len(lines)):
+        end = _FENCE.match(lines[j])
+        if end and end[1].startswith(marker) and not end[2].strip():
+            return j
+    return None
+
+
 def unwrap_prose_fences(lines: list[str]) -> list[str]:
     """``lines`` without the bare code fences around ordinary prose; the prose loses its
-    indent. A fence around anything that could be code stays, with what is in it.
+    indent. A fence around anything that could be code stays, whole, through its closing fence.
     """
     skip = protected(lines)
     out: list[str] = []
     i = 0
     while i < len(lines):
         fence = _FENCE.match(lines[i]) if i in skip else None
-        if fence and not fence[2].strip() and lines[i].strip() == fence[1]:
-            end = next(
-                (
-                    j
-                    for j in range(i + 1, len(lines))
-                    if lines[j].strip().startswith(fence[1][0] * len(fence[1]))
-                    and set(lines[j].strip()) == {fence[1][0]}
-                ),
-                None,
-            )
-            if end is not None and _prose(lines[i + 1 : end]):
-                out += [line.strip() for line in lines[i + 1 : end]]
-                i = end + 1
-                continue
-        out.append(lines[i])
-        i += 1
+        if not fence:
+            out.append(lines[i])
+            i += 1
+            continue
+        end = _closing(lines, i, fence)
+        last = len(lines) - 1 if end is None else end  # an unclosed fence runs to the end
+        bare = not fence[2].strip() and lines[i].strip() == fence[1]
+        if bare and end is not None and end > i and _prose(lines[i + 1 : end]):
+            out += [line.strip() for line in lines[i + 1 : end]]
+        else:
+            out += lines[i : last + 1]
+        i = last + 1
     return out
 
 
@@ -145,37 +156,67 @@ def _box(marks: list[re.Match]) -> str | None:
     return next((mark["box"].lower() for mark in marks if mark["box"] is not None), None)
 
 
+def _made_heading(was: str, now: str) -> bool:
+    """Whether ``now`` is ``was`` with only the case of its first letter and trailing ``?`` ``!``
+    ``:`` changed: nothing inside, and no mark, is touched.
+    """
+    base = was.rstrip().rstrip("?!:").rstrip()
+    return bool(base) and now in (base, base[:1].upper() + base[1:], base[:1].lower() + base[1:])
+
+
+def _blocks(lines: list[str], fixed: set[int]) -> Counter[tuple[str, ...]]:
+    """The runs of protected lines (code, tables, math, comments), each whole."""
+    found: Counter[tuple[str, ...]] = Counter()
+    run: list[str] = []
+    for i, line in enumerate(lines):
+        if i in fixed:
+            run.append(line.rstrip())
+        elif run:
+            found[tuple(run)] += 1
+            run = []
+    if run:
+        found[tuple(run)] += 1
+    return found
+
+
 def lock_problem(before: list[str], after: list[str]) -> str:
     """Empty if ``after`` is only the lines of ``before`` laid out differently, else why not.
 
     Every line of ``before`` with words appears once in ``after`` with its text unchanged, or,
-    as a ``##`` heading, with its case and trailing ``?`` ``!`` ``:`` changed. Marks, indents,
-    blank lines and the order of lines may change; code, tables, quotes and the like must stay
-    as they are. New words are allowed only in new ``##`` headings of at most three words. A
-    ticked box stays ticked, and none is ticked.
+    as a ``##`` heading, with only the case of its first letter and a trailing ``?`` ``!`` ``:``
+    changed (not if it has a checkbox). Marks, indents, blank lines and the order of lines may
+    change. Each block of code, table, math or comment must come back whole, line for line, with
+    no prose in or out of it; quotes must stay as they are. New words are allowed only in new
+    ``##`` headings named Meeting, To do, Grocery list, Ideas or Notes that repeat no line of
+    the note. A ticked box stays ticked, and none is ticked.
     """
     old = unwrap_prose_fences(before)
-    fixed = protected(old)
-    exact: Counter[str] = Counter()  # lines that must come back as they are
+    fixed, fixed_after = protected(old), protected(after)
+    if _blocks(old, fixed) != _blocks(after, fixed_after):
+        return "a block of code or the like changed"
+    quotes: Counter[str] = Counter()  # lines that must come back as they are
     by_text: defaultdict[str, list[str | None]] = defaultdict(list)  # text -> box of each line
     by_words: defaultdict[tuple[str, ...], list[str]] = defaultdict(list)  # fuzzy key -> text
+    every: set[tuple[str, ...]] = set()  # what each line of the note says, as a heading would
     for i, line in enumerate(old):
-        if not line.strip():
+        if not line.strip() or i in fixed:
             continue
-        if i in fixed or line.lstrip().startswith(">"):
-            exact[line.rstrip()] += 1
+        if line.lstrip().startswith(">"):
+            quotes[line.rstrip()] += 1
             continue
         marks, rest = _marks(line)
         if _words(rest.strip()):
             by_text[rest.strip()].append(_box(marks))
-            by_words[_fuzzy(rest)].append(rest.strip())
+            if _box(marks) is None:  # a line with a checkbox is never made a heading
+                by_words[_fuzzy(rest)].append(rest.strip())
+            every.add(_fuzzy(rest))
     first = True
-    for line in after:
-        if not line.strip():
+    for i, line in enumerate(after):
+        if not line.strip() or i in fixed_after:
             continue
         top, first = first, False
-        if exact[line.rstrip()]:
-            exact[line.rstrip()] -= 1
+        if quotes[line.rstrip()]:
+            quotes[line.rstrip()] -= 1
             continue
         marks, rest = _marks(line)
         rest = rest.strip()
@@ -199,22 +240,25 @@ def lock_problem(before: list[str], after: list[str]) -> str:
             found.pop(at)
             if not found:
                 del by_text[rest]
-            by_words[_fuzzy(rest)].remove(rest)
+            if rest in by_words.get(_fuzzy(rest), ()):
+                by_words[_fuzzy(rest)].remove(rest)
             continue
         if not heading or len(heading[1]) != 2:
             return "a line whose text is not in the note"
-        similar = by_words.get(_fuzzy(rest))
-        if similar:  # an existing line made a heading
-            text = similar.pop()
+        if _box(marks):
+            return "a new heading with a checkbox"
+        similar = by_words.get(_fuzzy(rest), [])
+        text = next((t for t in similar if _made_heading(t, rest)), None)
+        if text is not None:  # an existing line made a heading
+            similar.remove(text)
             by_text[text].pop()
             if not by_text[text]:
                 del by_text[text]
             continue
-        words = rest.split()
-        if len(words) > _LABEL_WORDS or not _NEW_LABEL.fullmatch(rest) or _box(marks):
+        if rest not in _STANDARD or _fuzzy(rest) in every:
             return "a new heading that is not allowed"
-    if by_text or +exact:
-        return f"{sum(map(len, by_text.values())) + sum((+exact).values())} line(s) lost"
+    if by_text or +quotes:
+        return f"{sum(map(len, by_text.values())) + sum((+quotes).values())} line(s) lost"
     return ""
 
 
@@ -508,7 +552,9 @@ def _sort(units: list[Unit], labels: dict[int, str]) -> Sorted:
 
 
 def _is_block(line: str) -> bool:
-    return bool(_FENCE.match(line)) or line.lstrip().startswith("|")
+    return (
+        bool(_FENCE.match(line)) or line.lstrip().startswith("|") or line.startswith(("    ", "\t"))
+    )
 
 
 def _lines_of(section: Section) -> list[str]:
@@ -609,14 +655,13 @@ def _build(
 
 
 def organise_text(text: str, labeller: Labeller | None = None) -> Organised:
-    """``text`` organised; a note with no ``##`` heading only. Raises ``OrganiseError`` if
+    """The body of ``text`` (after its frontmatter) organised; a note with no ``##`` heading only. Raises ``OrganiseError`` if
     what the model and the rules made does not pass the lock.
     """
     parts = re.split(r"(\r\n|\r|\n)", text)
     lines = split_lines(text)
     start = body_start(lines)
     bom = "﻿" if lines[0].startswith("﻿") else ""
-    prefix = "".join(parts[: 2 * start])
     if len(set(parts[1::2])) > 1:  # not guessed at: the note's own breaks stay as received
         raise OrganiseError("the note mixes line endings (CRLF and LF); nothing was changed")
     newline = parts[1] if len(parts) > 1 else "\n"
@@ -626,12 +671,14 @@ def organise_text(text: str, labeller: Labeller | None = None) -> Organised:
     kinds = _kinds(body, protected(body))
     if not is_raw(body, kinds):
         found = _already(body)
-        found.text = text
+        found.text = "".join(parts[2 * start :]).removeprefix(bom)
         return found
     for use_model in (True, False):
         out, sorted_ = _build(body, labeller, use_model)
         if sum(len(sec.entries) for sec in sorted_.sections.values()) < 2:
-            return Organised(text=text, sections=[], todos=[])  # nothing to sort
+            return Organised(
+                text="".join(parts[2 * start :]).removeprefix(bom), sections=[], todos=[]
+            )
         while out and not out[-1].strip():
             out.pop()
         problem = lock_problem(body, out)
@@ -645,7 +692,7 @@ def organise_text(text: str, labeller: Labeller | None = None) -> Organised:
         if not use_model or labeller is None:
             raise OrganiseError("organising would change the note's words")
     ending = newline if text.endswith(("\n", "\r")) else ""
-    result = bom * (not start) + prefix + newline.join(out) + ending
+    result = newline.join(out) + ending
     sections = [SectionOut(title=s.title, lines=_lines_of(s)) for s in sorted_.sections.values()]
     todos = [
         Todo(text=e.unit.text)

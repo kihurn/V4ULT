@@ -169,11 +169,12 @@ def test_a_model_that_proposes_a_bad_label_cannot_break_the_note(tmp_path, monke
     assert "poem" not in out.text
 
 
-def test_frontmatter_bytes_and_line_endings_stay(tmp_path, monkeypatch):
+def test_the_text_is_the_body_only_with_its_line_endings(tmp_path, monkeypatch):
     Model(monkeypatch, {})
-    text = "---\r\ntitle: x\r\ntags: [a]\r\n---\r\nhello there friend\r\nsecond line here\r\n"
+    text = "---\r\ntitle: x\r\ntags: [a]\r\n---\r\ntitle here\r\nsome words here\r\nmore words\r\n"
     out = organise.organise_text(text, labeller(tmp_path))
-    assert out.text.startswith("---\r\ntitle: x\r\ntags: [a]\r\n---\r\n")
+    assert "title: x" not in out.text and "---" not in out.text
+    assert out.text.startswith("# title here\r\n")
     assert "\n" not in out.text.replace("\r\n", "")
     assert out.text.endswith("\r\n")
 
@@ -332,3 +333,88 @@ def test_an_exhausted_budget_falls_back_to_the_rules(tmp_path, monkeypatch):
 
 
 BUDGET_OK = labels.BUDGET_S < 170  # the web app waits 180 s; the model is bounded by this
+
+
+# -- review probes: blocks, fences, headings
+
+
+def lock(before, after):
+    return organise.lock_problem(before.split("\n"), after.split("\n"))
+
+
+FENCED = "intro words here\n```py\nx = 1\ny = 2\n```\nlast words here"
+
+
+def test_lock_refuses_lines_reordered_inside_a_fence():
+    assert lock(FENCED, "## Notes\n- intro words here\n```py\ny = 2\nx = 1\n```\n- last words here")
+
+
+def test_lock_refuses_prose_moved_into_or_out_of_a_fence():
+    assert lock(FENCED, "## Notes\n- intro words here\n```py\nx = 1\ny = 2\nlast words here\n```")
+    before = "```\nfoo bar baz\nx = 1\n```\nmore words here"
+    assert lock(before, "## Notes\nfoo bar baz\n```\nx = 1\n```\n- more words here")
+
+
+def test_lock_accepts_a_block_that_comes_back_whole():
+    assert not lock(
+        FENCED, "## Notes\n- intro words here\n- last words here\n```py\nx = 1\ny = 2\n```"
+    )
+
+
+def test_two_fences_with_prose_between_do_not_merge():
+    lines = ["```py", "x = 1", "```", "between these two blocks", "```py", "y = 2", "```"]
+    assert organise.unwrap_prose_fences(lines) == lines
+
+
+def test_an_unclosed_fence_is_copied_to_the_end():
+    lines = ["```", "some words here now", "```", "more words here too"]  # closes: prose
+    assert organise.unwrap_prose_fences(lines) == ["some words here now", "more words here too"]
+    open_ = ["```py", "a b c d", "```x"]
+    assert organise.unwrap_prose_fences(open_) == open_
+
+
+@pytest.mark.parametrize(
+    "inner",
+    [
+        "# install the thing first",
+        "> a quote of some words",
+        "- a list of some words",
+        "1. step one is this",
+    ],
+)
+def test_a_fence_around_a_block_mark_is_not_unwrapped(inner):
+    lines = ["```", inner, "```"]
+    assert organise.unwrap_prose_fences(lines) == lines
+
+
+def test_a_heading_made_of_a_line_may_change_only_the_first_letter_and_trailing_marks():
+    before = "a title here\n\n**bold** topic??\nitem one two three"
+    assert not lock(before, "# a title here\n\n## **bold** topic\n- item one two three")
+    assert lock(before, "# a title here\n\n## **Bold** topic\n- item one two three")
+    assert lock(before, "# a title here\n\n## bold topic\n- item one two three")  # dropped **
+    assert lock(before, "# a title here\n\n## **bold** Topic\n- item one two three")  # recased
+
+
+def test_a_line_with_a_checkbox_is_never_made_a_heading():
+    assert lock("a title here\n- [ ] groceries\nx y z", "# a title here\n## Groceries\n- x y z")
+
+
+def test_a_new_heading_may_not_repeat_a_line_and_must_be_a_listed_name():
+    assert lock("a title\nnotes\nx y z", "# a title\n- notes\n## Notes\n- x y z") == (
+        "a new heading that is not allowed"
+    )
+    assert lock("a title\nx y z", "# a title\n## Shopping\n- x y z")
+
+
+def test_a_user_heading_over_prose_does_not_bullet_it():
+    for text in [
+        "# Dear Sam\nI hope you are well.\nWrite back soon.\n",
+        "# Letter\nhello there my friend how are you,\nthe weather here is fine,\nsee you soon\n",
+        "# Notes\n" + "word " * 25 + "\nshort line\n",
+    ]:
+        assert not any(x.startswith("- ") for x in clean(text)[1].splitlines())
+
+
+def test_breaks_inside_double_backtick_code_are_literal():
+    text = "A sentence is here first.\n\n``a<br><br>b`` and x<br><br>y\n"
+    assert clean(text)[1] == "A sentence is here first.\n\n``a<br><br>b`` and x<br>y\n"
