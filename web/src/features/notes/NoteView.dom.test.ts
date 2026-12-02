@@ -62,7 +62,7 @@ it('applies the ticked changes, autosaves them, and Undo takes them back without
   expect(button('Undo').disabled).toBe(true)
   reply(200, { changes })
   await cleanUp()
-  await click(host.querySelectorAll('input[type=checkbox]')[1])
+  await click(host.querySelectorAll('input[type=checkbox]')[2])
   await click(button('Apply'))
   expect(host.querySelector('dialog')).toBeNull()
   expect(cm().state.doc.toString()).toBe('- a\nb\n')

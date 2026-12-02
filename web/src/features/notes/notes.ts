@@ -65,6 +65,8 @@ export function useDocs(): LocalDoc[] {
 }
 
 export const folderOf = (path: string) => path.split('/').slice(0, -1).join('/')
+/** Tasks live in Reminders: the Notes tab does not list them (search still finds them). */
+export const isTask = (path: string) => path.startsWith('Tasks/')
 export const isAssistant = (path: string) => path.startsWith('Assistant/')
 export const folderLabel = (folder: string) => folder || 'Unfiled'
 

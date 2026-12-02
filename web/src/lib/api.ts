@@ -20,7 +20,16 @@ export type SearchHit = {
   via_link: boolean
 }
 /** One proposed cleanup: lines [start_line, end_line) of the sent text, 0-based. */
-export type FormatChange = { id: string; start_line: number; end_line: number; before: string; after: string }
+export type FormatChange = {
+  id: string
+  start_line: number
+  end_line: number
+  before: string
+  after: string
+  /** What the change is about; missing from an older hub. */
+  kind?: string
+}
+export type OrganiseResult = { text: string; sections: { title: string; lines: string[] }[]; todos: { text: string }[] }
 export type SearchOptions = { k?: number; types?: string[]; folder?: string; expand_links?: boolean }
 
 export class ApiError extends Error {
@@ -80,6 +89,9 @@ export async function deleteDoc(path: string, baseVersion: string): Promise<void
 }
 export const formatNote = async (path: string, text: string, cancel?: AbortSignal) =>
   (await json<{ changes: FormatChange[] }>(request('format', 'POST', { path, text }, FORMAT_TIMEOUT_MS, cancel))).changes
+/** The note body sorted into sections. A 422 (ApiError) means the result was not safe to show. */
+export const organiseNote = (path: string, text: string, cancel?: AbortSignal) =>
+  json<OrganiseResult>(request('organise', 'POST', { path, text }, FORMAT_TIMEOUT_MS, cancel))
 export const search = async (query: string, options: SearchOptions = {}) =>
   (await json<{ hits: SearchHit[] }>(request('search', 'POST', { query, ...options }))).hits
 
