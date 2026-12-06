@@ -127,3 +127,28 @@ it('offers a desktop action to write the first note', async () => {
   await act(async () => write.click())
   await vi.waitFor(() => expect(setOpen).toHaveBeenCalledWith('Notes/Untitled.md'))
 })
+
+it('offers New note when no note is open on desktop', async () => {
+  const noop = () => {}
+  const setOpen = vi.fn()
+  media.flip()
+  await act(async () => root.render(createElement(Notes, {
+    docs: [{ path: 'Notes/A.md', text: 'a', version: 'v', read_only: false, modified: 1 }], store, folder: 'Notes', open: null, setFolder: noop, setOpen, onOpenLink: noop, onChanged: noop,
+  })))
+  const col = host.querySelector('.col-note')!
+  expect(col.textContent).toContain('No note open.')
+  const btn = [...col.querySelectorAll('button')].find((b) => b.textContent === 'New note')!
+  await act(async () => btn.click())
+  await vi.waitFor(() => expect(setOpen).toHaveBeenCalledWith('Notes/Untitled.md'))
+})
+
+it('gives a note row its full title as a tooltip', async () => {
+  const noop = () => {}
+  media.flip()
+  const docs = [{ path: 'Notes/A very long title.md', text: 'body', version: 'v', read_only: false, modified: 1 }]
+  await act(async () => root.render(createElement(Notes, {
+    docs, store, folder: 'Notes', open: null, setFolder: noop, setOpen: noop, onOpenLink: noop, onChanged: noop,
+  })))
+  const t = host.querySelector('.note-row .row-title')!
+  expect(t.getAttribute('title')).toBe(t.textContent)
+})

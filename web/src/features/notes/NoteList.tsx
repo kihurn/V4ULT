@@ -85,7 +85,9 @@ export function NoteList({
                 {blankDraft(doc) ? (
                   <span className="row-title muted">New Note</span>
                 ) : (
-                  <span className="row-title">{displayTitle(doc)}</span>
+                  <span className="row-title" title={displayTitle(doc)}>
+                    {displayTitle(doc)}
+                  </span>
                 )}
                 <span className="row-meta">
                   {doc.draft && !blankDraft(doc) && <span className="chip">not synced yet</span>}

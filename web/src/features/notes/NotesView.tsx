@@ -143,6 +143,13 @@ export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLin
       onChanged={onChanged}
     />
   )
+  const newNote = async () => {
+    if (!wide) holdKeyboard()
+    remember()
+    const path = await createNote(store, shown)
+    fresh.current = path
+    setOpen(path)
+  }
   const list = (
     <NoteList
       docs={listed}
@@ -153,13 +160,7 @@ export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLin
       compose={!wide}
       folderPicker={wide && multipleFolders ? folderSwitch : undefined}
       onOpen={(path) => (remember(), setLeaving(false), (fresh.current = null), setOpen(path))}
-      onNew={async () => {
-        if (!wide) holdKeyboard()
-        remember()
-        const path = await createNote(store, shown)
-        fresh.current = path
-        setOpen(path)
-      }}
+      onNew={newNote}
       onChanged={onChanged}
     />
   )
@@ -201,6 +202,9 @@ export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLin
           <>
             <div className="note-bar">{listControl}</div>
             <p className="empty">No note open.</p>
+            <button type="button" className="ghost" onClick={newNote}>
+              New note
+            </button>
           </>
         )}
       </div>
