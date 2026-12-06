@@ -43,3 +43,10 @@ it('reads the check time as epoch seconds or ISO text', () => {
   expect(checkedLine(now.getTime() / 1000, now)).toBe(checkedLine(now.toISOString(), now))
   expect(checkedLine(null)).toBe('Not checked yet')
 })
+
+it('adds the day when the check was not today', () => {
+  const now = new Date(2026, 11, 7, 12)
+  const earlier = new Date(2026, 11, 5, 3, 26)
+  expect(checkedLine(earlier.toISOString(), now)).toContain('Dec')
+  expect(checkedLine(new Date(2026, 11, 7, 3, 26).toISOString(), now)).not.toContain('Dec')
+})
