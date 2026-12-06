@@ -31,18 +31,13 @@ function Rows({ children }: { children: ReactNode }) {
   )
 }
 
-/** The sync state in a few words; the time alone when the last sync was today. */
-export function syncLine(sync: SyncStatus): string {
-  const base = [sync.state === 'pending' ? '' : sync.state, sync.pending ? `${sync.pending} waiting` : ''].filter(Boolean).join(' · ')
-  const at = sync.lastSynced
-  const last = at
-    ? `last synced ${
-        at.toDateString() === new Date().toDateString()
-          ? at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-          : at.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
-      }`
-    : 'not synced yet'
-  return `${base} · ${last}`
+/** The time alone when the last sync was today. */
+function lastSync(at: Date | null): string {
+  if (!at) return 'not synced yet'
+  const time = at.toDateString() === new Date().toDateString()
+    ? at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    : at.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+  return `last synced ${time}`
 }
 
 export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
@@ -98,6 +93,11 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
     [docs],
   )
   const dotState = sync.denied ? 'denied' : sync.state
+  const syncSummary = [
+    sync.denied ? 'signed out' : sync.state === 'pending' && sync.pending ? '' : sync.state,
+    sync.pending ? `${sync.pending} waiting` : '',
+    sync.tooLarge.length ? `${sync.tooLarge.length} too large` : '',
+  ].filter(Boolean).join(' · ')
   const row = (item: DayItem, day: string) =>
     item.event ? (
       <EventRow key={item.event.key} event={item.event} today={today} day={day} onShow={show} />
@@ -117,38 +117,26 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
         <h1 className="screen-title">
           <DotText text="Activity" />
         </h1>
-        <p className="screen-sub">
-          <span className={`sync-dot ${dotState}`} aria-hidden="true" />
-          <span role="status">{sync.denied ? 'signed out' : syncLine(sync)}</span>
-        </p>
       </header>
-      {(sync.denied || sync.tooLarge.length > 0) && (
-        <div className="glass card banner">
-          <div className="notice">
-            {sync.denied && <p>The hub refused this device. Sign in to Tailscale and reload.</p>}
-            {sync.tooLarge.length > 0 && <p>Too large to sync: {sync.tooLarge.map(stem).join(', ')}</p>}
-          </div>
-        </div>
-      )}
       {sync.conflicts.length > 0 && (
-        <section className="group" aria-label="Conflicts">
-          <h2 className="group-label">Kept both copies</h2>
-          <div className="glass card banner">
-            <p className="notice">An edit clashed with a change made elsewhere. Open the copy to compare:</p>
-            <ul className="rows" data-live={live}>
-              {sync.conflicts.map((path) => (
-                <li key={path}>
-                  <button type="button" className="row" onClick={() => onOpen(path)}>
-                    <span className="row-main row-title">{stem(path)}</span>
-                    <ChevronRight size={18} className="row-end" aria-hidden="true" />
-                  </button>
-                </li>
-              ))}
-            </ul>
+        <section className="conflicts glass card banner" aria-label="Conflicts">
+          <div className="notice">
+            <h2>Kept both copies</h2>
+            <p>Open a conflict copy to compare edits.</p>
           </div>
+          <ul className="rows" data-live={live}>
+            {sync.conflicts.map((path) => (
+              <li key={path}>
+                <button type="button" className="row" onClick={() => onOpen(path)}>
+                  <span className="row-main row-title">{stem(path)}</span>
+                  <ChevronRight size={18} className="row-end" aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ul>
         </section>
       )}
-      <div className="week" onTouchStart={swipeStart} onTouchEnd={swipeEnd} onTouchCancel={() => (touch.current = null)}>
+      <section className="week" aria-label="Agenda" onTouchStart={swipeStart} onTouchEnd={swipeEnd} onTouchCancel={() => (touch.current = null)}>
         <div className="week-bar glass card">
           <button type="button" className="week-step" aria-label="Previous week" onClick={() => go(offset - 1)}>
             <ChevronLeft size={20} aria-hidden="true" />
@@ -167,10 +155,6 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
             <ChevronRight size={20} aria-hidden="true" />
           </button>
         </div>
-        <CalendarNotice calendar={calendar} sheetOpen={sheet !== null} />
-        {calendar.loaded && covered !== 'all' && (
-          <p className="calendar-note">The calendar syncs 30 days back and 90 ahead. Events outside that are not shown.</p>
-        )}
         {/* Keyed by week: each one slides in from the side it was asked for. */}
         <div key={monday} className="week-days scroll-list" data-dir={dir}>
           {lateCount > 0 && (
@@ -193,7 +177,6 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
             <section key={day} className={`group ${day === today ? 'is-today' : ''}`} aria-label={dayName(day)}>
               <h2 className="group-label">
                 {day === today ? `Today · ${dayName(day)}` : dayName(day)}
-                <span className="count">{items.length}</span>
               </h2>
               <Rows>{items.map((item) => row(item, day))}</Rows>
             </section>
@@ -213,11 +196,15 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
             </>
           )}
         </div>
-      </div>
-      <section className="group" aria-label="Recent notes">
-        <h2 className="group-label">Recent</h2>
-        {recent.length ? (
-          <ul className="rows glass card" data-live={live}>
+        <CalendarNotice calendar={calendar} sheetOpen={sheet !== null} />
+        {calendar.loaded && covered !== 'all' && (
+          <p className="calendar-note">The calendar syncs 30 days back and 90 ahead. Events outside that are not shown.</p>
+        )}
+      </section>
+      {recent.length > 0 && (
+        <section className="group recent-notes" aria-label="Recent notes">
+          <h2 className="group-label">Recent</h2>
+          <ul className="rows" data-live={live}>
             {recent.map((doc) => (
               <li key={doc.path}>
                 <button type="button" className="row" onClick={() => onOpen(doc.path)}>
@@ -231,10 +218,25 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
               </li>
             ))}
           </ul>
-        ) : (
-          <p className="empty">No notes yet.</p>
-        )}
-      </section>
+        </section>
+      )}
+      <details className="group device-sync">
+        <summary className="group-label">
+          <span className="disclosure">
+            <ChevronRight size={14} aria-hidden="true" />
+            Device sync
+          </span>
+          <span className="device-sync-state" role="status">
+            <span className={`sync-dot ${dotState}`} aria-hidden="true" />
+            {syncSummary}
+          </span>
+        </summary>
+        <div className="device-sync-details">
+          <p>{lastSync(sync.lastSynced)}</p>
+          {sync.denied && <p>The hub refused this device. Sign in to Tailscale and reload.</p>}
+          {sync.tooLarge.length > 0 && <p>Too large to sync: {sync.tooLarge.map(stem).join(', ')}</p>}
+        </div>
+      </details>
       {sheet}
     </div>
   )

@@ -32,7 +32,9 @@ const reply = (status: number, json: unknown) =>
   vi.stubGlobal('fetch', vi.fn(async (_u: string, _i?: RequestInit) => new Response(JSON.stringify(json), { status })))
 const cm = () => EditorView.findFromDOM(host.querySelector('.cm-editor') as HTMLElement)!
 const button = (name: string) =>
-  [...host.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent?.trim()) === name)!
+  [...(host.querySelector('dialog') ?? host).querySelectorAll('button')].find(
+    (b) => (b.getAttribute('aria-label') ?? b.textContent?.trim()) === name,
+  )!
 const box = (label: string) => host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!
 const click = (el: Element) => act(async () => void el.dispatchEvent(new MouseEvent('click', { bubbles: true })))
 const open = async (action: string) => {
@@ -126,7 +128,7 @@ it('Organise replaces only the body in one transaction, adds a task per ticked t
   expect(box('Add to Reminders: call Sam').checked).toBe(false)
   await click(box('Add to Reminders: buy milk'))
   const dispatch = vi.spyOn(cm(), 'dispatch')
-  await click(button('Apply'))
+  await click(button('Organise & add 1 reminder'))
   expect(dispatch).toHaveBeenCalledTimes(1)
   expect(cm().state.doc.toString()).toBe(`---\ntitle: T\n---\n${organised.text}`)
   expect(create).toHaveBeenCalledTimes(1)
@@ -136,11 +138,24 @@ it('Organise replaces only the body in one transaction, adds a task per ticked t
   expect(cm().state.doc.toString()).toBe(doc.text)
 })
 
+it('Organise preserves a blank prefix and frontmatter, and sends leading horizontal rules as body text', async () => {
+  const prefix = '\n\n---\ntitle: T\ntags: [draft]\n---\n'
+  const between = '\n---\nKeep this body text.\n---\n\n'
+  const text = `${between}## Notes\nhello\n`
+  await render({ ...doc, version: 'prefix', text: `${prefix}${text}` })
+  reply(200, { text: `${between}${organised.text}`, sections: organised.sections, todos: organised.todos })
+  await open('Organise')
+  expect(fetchMock().mock.calls[0][0]).toBe('/app/v1/organise/body')
+  expect(JSON.parse(fetchMock().mock.calls[0][1].body)).toEqual({ path: doc.path, text })
+  await click(button('Organise'))
+  expect(cm().state.doc.toString()).toBe(`${prefix}${between}${organised.text}`)
+})
+
 it('Organise says it could not organise safely on a 422 and applies nothing', async () => {
   reply(422, { detail: 'lock' })
   await open('Organise')
   expect(host.querySelector('[role=alert]')!.textContent).toBe("Couldn't organise this note safely.")
-  expect(button('Apply')).toBeUndefined()
+  expect(button('Organise')).toBeUndefined()
   expect(cm().state.doc.toString()).toBe(doc.text)
   expect(create).not.toHaveBeenCalled()
 })
@@ -155,7 +170,7 @@ it('Organise leaves a CRLF note byte-exact when nothing changes, and writes no \
   await render({ ...crlf, version: 'v4' })
   reply(200, { text: 'b\na\n', sections: [{ title: 'Notes', lines: ['b', 'a'] }], todos: [] })
   await open('Organise')
-  await click(button('Apply'))
+  await click(button('Organise'))
   await act(() => vi.advanceTimersByTimeAsync(1000))
   expect(saveLocal).toHaveBeenLastCalledWith('Notes/a.md', 'b\r\na\r\n', 'v4')
 })
@@ -173,24 +188,24 @@ it('an already organised note: no transaction, ticked to-dos still added, "Alrea
   await open('Organise')
   await click(box('Add to Reminders: call Sam'))
   const dispatch = vi.spyOn(cm(), 'dispatch')
-  await click(button('Apply'))
+  await click(button('Add 1 reminder'))
   expect(dispatch).not.toHaveBeenCalled()
   expect(create).toHaveBeenCalledTimes(1)
   await render({ ...doc, version: 'v6' })
   reply(200, { text: body, sections: [], todos: [] })
   await open('Organise')
   expect(host.querySelector('dialog')!.textContent).toContain('Already organised')
-  expect(button('Apply')).toBeUndefined()
+  expect(button('Organise')).toBeUndefined()
 })
 
-it('shows a to-do section only once whatever its title, and disables Apply while applying', async () => {
+it('shows a to-do section only once whatever its title, and disables Organise while applying', async () => {
   reply(200, { ...organised, sections: [organised.sections[0], { title: 'TODO:', lines: ['x'] }] })
   await open('Organise')
   expect([...host.querySelectorAll('.group-title')].map((e) => e.textContent)).toEqual(['Notes', 'To do'])
   create.mockImplementationOnce(() => new Promise(() => {}))
   await click(box('Add to Reminders: call Sam'))
-  await click(button('Apply'))
-  expect((button('Apply') as HTMLButtonElement).disabled).toBe(true)
+  await click(button('Organise & add 1 reminder'))
+  expect((button('Organise & add 1 reminder') as HTMLButtonElement).disabled).toBe(true)
 })
 
 it('names the to-dos that were and were not added when adding fails partway', async () => {
@@ -199,7 +214,7 @@ it('names the to-dos that were and were not added when adding fails partway', as
   await click(box('Add to Reminders: call Sam'))
   await click(box('Add to Reminders: buy milk'))
   create.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('x'))
-  await click(button('Apply'))
+  await click(button('Organise & add 2 reminders'))
   const text = host.querySelector('[role=alert]')!.textContent
   expect(text).toContain('not added to Reminders: buy milk')
   expect(text).toContain('Added: call Sam')
@@ -209,7 +224,7 @@ it('says "Already organised" for an unchanged body even when sections come back'
   reply(200, { text: body, sections: [{ title: 'Notes', lines: ['x'] }], todos: [] })
   await open('Organise')
   expect(host.querySelector('dialog')!.textContent).toContain('Already organised')
-  expect(button('Apply')).toBeUndefined()
+  expect(button('Organise')).toBeUndefined()
 })
 
 it('tracks created to-dos by position, so two with the same text are told apart', async () => {
@@ -219,7 +234,7 @@ it('tracks created to-dos by position, so two with the same text are told apart'
   await click(boxes[0])
   await click(boxes[1])
   create.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('x'))
-  await click(button('Apply'))
+  await click(button('Organise & add 2 reminders'))
   const text = host.querySelector('[role=alert]')!.textContent
   expect(text).toContain('not added to Reminders: call Sam.')
   expect(text).toContain('Added: call Sam.')

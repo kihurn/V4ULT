@@ -33,11 +33,13 @@ const media = vi.hoisted(() => {
 Range.prototype.getClientRects = () => [] as unknown as DOMRectList
 Range.prototype.getBoundingClientRect = () => new DOMRect()
 document.elementFromPoint = () => null
+HTMLDialogElement.prototype.showModal = function () { this.open = true }
 
 let store: Store
 let host: HTMLElement
 let root: Root
 beforeEach(async () => {
+  if (media.query.matches) media.flip()
   globalThis.indexedDB = new IDBFactory()
   store = await openStore()
   host = document.body.appendChild(document.createElement('div'))
@@ -69,16 +71,59 @@ it('keeps the open note and its editor when the layout switches at 768px', async
   expect(await store.docs()).toMatchObject([{ path: 'Notes/Untitled.md', draft: true }])
 })
 
-it('hides Tasks from the folder list, the note list and the counts', async () => {
+it('hides Tasks from the desktop folder picker, the note list and the counts', async () => {
   const doc = (path: string, text: string) => ({ path, text, version: 'v', read_only: false, modified: 1 })
-  const docs = [doc('Notes/a.md', 'alpha'), doc('Tasks/Buy milk.md', 'milk'), doc('Tasks/Call.md', 'call'), doc('Ideas/b.md', 'beta')]
+  const docs = [doc('Notes/a.md', 'alpha'), doc('Tasks/Buy milk.md', 'milk'), doc('Ideas/b.md', 'beta'), doc('root.md', 'unfiled')]
   const noop = () => {}
-  const props = { docs, store, folder: 'Tasks', open: null, setFolder: noop, setOpen: noop, onOpenLink: noop, onChanged: noop }
+  const setFolder = vi.fn()
+  const props = { docs, store, folder: 'Tasks', open: null, setFolder, setOpen: noop, onOpenLink: noop, onChanged: noop }
+  media.flip()
   await act(async () => root.render(createElement(Notes, props)))
-  await act(async () => media.flip()) // wide: the folder column shows
-  const folders = host.querySelector('nav[aria-label=Folders]')!.textContent!
-  expect(folders).toContain('Ideas')
-  expect(folders).not.toContain('Tasks')
+  expect(host.querySelector('nav[aria-label=Folders]')).toBeNull()
   expect(host.textContent).not.toContain('milk')
   expect(host.textContent).toContain('alpha') // a stale `Tasks` folder falls back to Notes
+  await act(async () => host.querySelector<HTMLButtonElement>('.pane-bar .folder-switch')!.click())
+  const folders = host.querySelector('dialog nav[aria-label=Folders]')!
+  expect(folders.textContent).toContain('Ideas')
+  expect(folders.textContent).not.toContain('Tasks')
+  const unfiled = [...folders.querySelectorAll('button')].find((b) => b.textContent!.startsWith('Unfiled'))!
+  await act(async () => unfiled.click())
+  expect(setFolder).toHaveBeenCalledWith('')
+  await act(async () => root.render(createElement(Notes, { ...props, docs: [docs[0]], folder: '' })))
+  expect(host.querySelector('.pane-bar .folder-switch')!.textContent).toBe('Unfiled')
+})
+
+it('lets the desktop note list hide and return without replacing the editor', async () => {
+  const open = await createNote(store, 'Notes')
+  await store.saveLocal(open, 'Typed')
+  const docs = await store.docs()
+  const noop = () => {}
+  media.flip()
+  await act(async () => root.render(createElement(Notes, {
+    docs, store, folder: 'Notes', open, setFolder: noop, setOpen: noop, onOpenLink: noop, onChanged: noop,
+  })))
+  const list = host.querySelector<HTMLElement>('#notes-list')!
+  const editor = host.querySelector('.cm-editor')
+  const toggle = host.querySelector<HTMLButtonElement>('[aria-controls="notes-list"]')!
+  expect(editor).not.toBeNull()
+  expect(host.querySelector('.folder-switch')).toBeNull()
+  await act(async () => toggle.click())
+  expect(list.hidden).toBe(true)
+  expect(toggle.getAttribute('aria-label')).toBe('Show note list')
+  expect(host.querySelector('.cm-editor')).toBe(editor)
+  await act(async () => toggle.click())
+  expect(list.hidden).toBe(false)
+  expect(host.querySelector('.cm-editor')).toBe(editor)
+})
+
+it('offers a desktop action to write the first note', async () => {
+  const noop = () => {}
+  const setOpen = vi.fn()
+  media.flip()
+  await act(async () => root.render(createElement(Notes, {
+    docs: [], store, folder: 'Notes', open: null, setFolder: noop, setOpen, onOpenLink: noop, onChanged: noop,
+  })))
+  const write = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Write a note')!
+  await act(async () => write.click())
+  await vi.waitFor(() => expect(setOpen).toHaveBeenCalledWith('Notes/Untitled.md'))
 })

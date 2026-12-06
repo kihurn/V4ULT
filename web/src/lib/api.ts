@@ -92,7 +92,7 @@ export const formatNote = async (path: string, text: string, cancel?: AbortSigna
   (await json<{ changes: FormatChange[] }>(request('format', 'POST', { path, text }, FORMAT_TIMEOUT_MS, cancel))).changes
 /** The note body sorted into sections. A 422 (ApiError) means the result was not safe to show. */
 export const organiseNote = (path: string, text: string, cancel?: AbortSignal) =>
-  json<OrganiseResult>(request('organise', 'POST', { path, text }, ORGANISE_TIMEOUT_MS, cancel))
+  json<OrganiseResult>(request('organise/body', 'POST', { path, text }, ORGANISE_TIMEOUT_MS, cancel))
 export const search = async (query: string, options: SearchOptions = {}) =>
   (await json<{ hits: SearchHit[] }>(request('search', 'POST', { query, ...options }))).hits
 

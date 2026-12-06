@@ -667,14 +667,12 @@ def _build(
     return _render(sorted_), sorted_
 
 
-def organise_text(text: str, labeller: Labeller | None = None) -> Organised:
-    """The body of ``text`` (after its frontmatter) organised; a note with no ``##`` heading only. Raises ``OrganiseError`` if
-    what the model and the rules made does not pass the lock.
-    """
+def organise_text(text: str, labeller: Labeller | None = None, *, body_only: bool = False) -> Organised:
+    """Organise a note with no ``##`` headings. Skip frontmatter when given the whole note."""
     parts = re.split(r"(\r\n|\r|\n)", text)
     lines = split_lines(text)
-    start = body_start(lines)
-    bom = "﻿" if lines[0].startswith("﻿") else ""
+    start = 0 if body_only else body_start(lines)
+    bom = "﻿" if not body_only and lines[0].startswith("﻿") else ""
     if len(set(parts[1::2])) > 1:  # not guessed at: the note's own breaks stay as received
         raise OrganiseError("the note mixes line endings (CRLF and LF); nothing was changed")
     newline = parts[1] if len(parts) > 1 else "\n"
@@ -726,18 +724,25 @@ class OrganiseBody(BaseModel):
 
 
 def organise_router(route_class: type[APIRoute], labeller: Labeller | None = None) -> APIRouter:
-    """``POST /organise``, for the dashboard's router. Reads and writes no note."""
+    """Preview Organise for a full note or a body supplied by the editor."""
     api = APIRouter(route_class=route_class)
 
-    @api.post("/organise")
-    def organise_note(body: OrganiseBody) -> Organised:
+    def run(body: OrganiseBody, *, body_only: bool) -> Organised:
         if len(body.text) > MAX_CHARS:
             raise HTTPException(413, "note too long to organise")
         try:
-            result = organise_text(body.text, labeller)
+            result = organise_text(body.text, labeller, body_only=body_only)
         except OrganiseError as error:
             raise HTTPException(422, str(error)) from None
         log.info("organise: %d section(s), %d to-do(s)", len(result.sections), len(result.todos))
         return result
+
+    @api.post("/organise")
+    def organise_note(body: OrganiseBody) -> Organised:
+        return run(body, body_only=False)
+
+    @api.post("/organise/body")
+    def organise_body(body: OrganiseBody) -> Organised:
+        return run(body, body_only=True)
 
     return api

@@ -12,6 +12,7 @@ export function NoteList({
   open,
   store,
   compose,
+  folderPicker,
   onOpen,
   onNew,
   onChanged,
@@ -23,6 +24,7 @@ export function NoteList({
   store: Store
   /** Phone layout: a compose button at the bottom and swipe to delete. The screen header is the caller's. */
   compose: boolean
+  folderPicker?: ReactNode
   onOpen: (path: string) => void
   onNew: () => void
   onChanged: () => void
@@ -51,7 +53,7 @@ export function NoteList({
     <section className={`note-list-pane ${compose ? 'phone' : ''}`}>
       {!compose && (
         <header className="pane-bar">
-          <h2 className="pane-title">{folderLabel(folder)}</h2>
+          {folderPicker ?? <h2 className="pane-title">{folderLabel(folder)}</h2>}
           {newNote}
         </header>
       )}
@@ -97,7 +99,13 @@ export function NoteList({
             </ul>
           </li>
         ))}
-        {!list.length && <li className="empty">No notes here yet. Tap the pen to write one.</li>}
+        {!list.length && (
+          <li className="empty">
+            {compose ? 'No notes here yet. Tap the pen to write one.' : (
+              <button type="button" className="ghost" onClick={onNew}>Write a note</button>
+            )}
+          </li>
+        )}
       </ul>
       {compose && newNote}
       {toast.mounted && (

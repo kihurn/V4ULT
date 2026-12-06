@@ -1,3 +1,4 @@
+import { ChevronRight } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { screenGap, screenHeight, viewportStats } from '../../lib/viewport'
 
@@ -5,7 +6,9 @@ import { screenGap, screenHeight, viewportStats } from '../../lib/viewport'
 export function About() {
   const probe = useRef<HTMLDivElement>(null)
   const [rows, setRows] = useState<[string, string][]>([])
+  const [open, setOpen] = useState(false)
   useEffect(() => {
+    if (!open) return
     const measure = () => {
       const style = probe.current && getComputedStyle(probe.current)
       const vv = window.visualViewport
@@ -35,12 +38,17 @@ export function About() {
       clearInterval(timer)
       removeEventListener('resize', measure)
     }
-  }, [])
+  }, [open])
   return (
-    <section className="about" aria-label="About this app">
+    <details className="about group" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary className="group-label">
+        <span className="disclosure">
+          <ChevronRight size={14} aria-hidden="true" />
+          Device diagnostics
+        </span>
+      </summary>
       {/* Real env() values, not the app's own variables (which a test may override); --top-clear as the app uses it. */}
       <div ref={probe} className="safe-probe" aria-hidden="true" />
-      <h2 className="group-label">About this app</h2>
       <dl>
         {rows.map(([k, v]) => (
           <div key={k}>
@@ -49,6 +57,6 @@ export function About() {
           </div>
         ))}
       </dl>
-    </section>
+    </details>
   )
 }

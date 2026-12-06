@@ -21,10 +21,10 @@ function activeLines(state: EditorState) {
 // ---- frontmatter ----
 
 /** End offset of a leading `---` ... `---` block, or null. */
-export function frontmatterEnd(state: EditorState): number | null {
+export function frontmatterEnd(state: EditorState, first = 1): number | null {
   const { doc } = state
-  if (doc.lines < 2 || doc.line(1).text.trimEnd() !== '---') return null
-  for (let n = 2; n <= doc.lines; n++) if (doc.line(n).text.trimEnd() === '---') return doc.line(n).to
+  if (first >= doc.lines || doc.line(first).text.replace(/^\uFEFF/, '').trimEnd() !== '---') return null
+  for (let n = first + 1; n <= doc.lines; n++) if (doc.line(n).text.trimEnd() === '---') return doc.line(n).to
   return null
 }
 

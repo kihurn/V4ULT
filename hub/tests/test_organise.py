@@ -275,6 +275,15 @@ def test_the_route_organises_and_reports_to_dos(tmp_path):
     assert not (tmp_path / "vault" / "Notes" / "m.md").exists()
 
 
+def test_the_body_route_keeps_content_between_leading_horizontal_rules(tmp_path):
+    from test_format import app_client
+
+    text = "\n---\nKeep this body text.\n---\n\n## Notes\nKeep this too.\n"
+    res = app_client(tmp_path).post("/app/v1/organise/body", json={"path": "Notes/m.md", "text": text})
+    assert res.status_code == 200
+    assert res.json()["text"] == text
+
+
 def test_the_route_refuses_a_long_note(tmp_path):
     from test_format import app_client
 

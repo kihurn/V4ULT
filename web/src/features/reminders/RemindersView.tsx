@@ -62,6 +62,9 @@ const SECTIONS = [
 
 type Finished = { when: string } & ({ task: Reminder; event?: undefined } | { event: CalendarEvent; task?: undefined })
 
+type ReminderDraft = { text: string; date: string; time: string; category: Category; saving: boolean }
+export const EMPTY_REMINDER_DRAFT: ReminderDraft = { text: '', date: '', time: '', category: 'event', saving: false }
+
 /** Done tasks and completed deadlines as one list, newest first by their own date; undated tasks last. */
 function finished(tasks: Reminder[], events: CalendarEvent[]): Finished[] {
   return [
@@ -78,6 +81,8 @@ export function Reminders({
   docs,
   store,
   calendar,
+  draft,
+  setDraft,
   onTick,
   onOpen,
   onChanged,
@@ -85,6 +90,8 @@ export function Reminders({
   docs: LocalDoc[]
   store: Store
   calendar: Calendar
+  draft: ReminderDraft
+  setDraft: (draft: ReminderDraft) => void
   onTick: (item: Reminder) => void
   onOpen: (path: string) => void
   onChanged: () => void
@@ -92,10 +99,7 @@ export function Reminders({
   const live = useLive()
   const today = useToday()
   const groups = useMemo(() => groupReminders(docs, today), [docs, today])
-  const [text, setText] = useState('')
-  const [date, setDate] = useState('')
-  const [time, setTime] = useState('')
-  const [category, setCategory] = useState<Category>('event')
+  const { text, date, time, category, saving } = draft
   const [error, setError] = useState('')
   const due = deadlines(calendar.events)
   const done = finished(groups.done, due.done)
@@ -110,17 +114,17 @@ export function Reminders({
 
   async function add(event: FormEvent) {
     event.preventDefault()
-    if (!text.trim()) return
+    if (saving || !text.trim()) return
+    setDraft({ ...draft, saving: true })
+    setError('')
     try {
       const name = nameFromFirstLine(text.trim(), 'Tasks', await store.paths())
       await store.create(`Tasks/${name}`, reminderText(text.trim(), date, time, category))
-      setText('')
-      setTime('')
-      setCategory('event')
-      setError('')
+      setDraft(EMPTY_REMINDER_DRAFT)
       onChanged()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'could not add the reminder')
+      setDraft(draft)
     }
   }
 
@@ -135,25 +139,26 @@ export function Reminders({
         <div className="quick-line">
           <input
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => setDraft({ ...draft, text: e.target.value })}
             placeholder="New reminder"
             aria-label="New reminder"
             enterKeyHint="done"
+            disabled={saving}
           />
-          <button type="submit" className="add" aria-label="Add reminder" disabled={!text.trim()}>
+          <button type="submit" className="add" aria-label="Add reminder" disabled={saving || !text.trim()}>
             <Plus size={20} strokeWidth={2.25} aria-hidden="true" />
           </button>
         </div>
-        <CategoryPicker value={category} onPick={setCategory} />
+        <CategoryPicker value={category} disabled={saving} onPick={(category) => setDraft({ ...draft, category })} />
         <div className="quick-when">
           <label className="when">
             Date
-            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+            <input type="date" value={date} disabled={saving} onChange={(e) => setDraft({ ...draft, date: e.target.value })} />
           </label>
           {date && (
             <label className="when">
               Time
-              <input type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+              <input type="time" value={time} disabled={saving} onChange={(e) => setDraft({ ...draft, time: e.target.value })} />
             </label>
           )}
         </div>

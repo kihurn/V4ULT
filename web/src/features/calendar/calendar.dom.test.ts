@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import { act, createElement } from 'react'
+import { act, createElement, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { CalendarEvent } from '../../lib/api'
 import type { Store } from '../../sync/db'
-import { Reminders } from '../reminders/RemindersView'
+import { EMPTY_REMINDER_DRAFT, Reminders } from '../reminders/RemindersView'
 import { Activity } from '../activity/Activity'
 import { dayName } from './calendar'
 import { useCalendar } from './useCalendar'
@@ -92,12 +92,15 @@ const create = vi.fn(async (_path: string, _text: string) => {})
 const store = { create, paths: async () => [] } as unknown as Store
 function Screen({ view }: { view: 'activity' | 'reminders' }) {
   const calendar = useCalendar()
+  const [draft, setDraft] = useState(EMPTY_REMINDER_DRAFT)
   return view === 'activity'
     ? createElement(Activity, { docs: docs as never, sync, calendar, onTick: none, onOpen: none })
     : createElement(Reminders, {
         docs: docs as never,
         store,
         calendar,
+        draft,
+        setDraft,
         onTick: none,
         onOpen: none,
         onChanged: none,
@@ -431,6 +434,8 @@ it('quick adds an event by default, a deadline when chosen, with exactly these b
     '---\ntype: task\nstatus: todo\ncategory: deadline\ndue: 2026-12-04\nremind: 2026-12-04T09:30\n---\n- [ ] Hand in\n',
   )
   expect(pressed(form())).toBe('event')
+  expect(host.querySelector<HTMLInputElement>('input[type=date]')!.value).toBe('')
+  expect(host.querySelector('input[type=time]')).toBeNull()
 })
 
 it('keeps done tasks and completed deadlines in one Done group, newest first', async () => {

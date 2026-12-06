@@ -18,7 +18,7 @@ export function Group({
 }) {
   const [open, setOpen] = useState(startOpen)
   return (
-    <section className="group" data-open={open}>
+    <section className="change-group" data-open={open}>
       <div className="group-head">
         {tick && (
           <label className="tick">

@@ -1,6 +1,6 @@
 import type { EditorView } from '@codemirror/view'
 import { ChevronLeft, ListTree, MoreHorizontal, PenLine, Sparkles, Trash2 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { Dialog } from '../../components/Dialog'
 import { usePresence } from '../../lib/presence'
@@ -19,6 +19,7 @@ type Props = {
   onBack: () => void
   /** What back returns to, shown beside the chevron. */
   backLabel: string
+  listControl?: ReactNode
   /** Focus the editor on open, cursor on the first line: a note just made with the pen. */
   autoFocus?: boolean
   onOpenLink: (target: string) => void
@@ -28,7 +29,7 @@ type Props = {
 }
 
 /** One open note. Mount it with `key={path}`: a closed note is named or dropped in the cleanup below. */
-export function NoteView({ doc, store, onBack, backLabel, autoFocus, onOpenLink, onMoved, onChanged }: Props) {
+export function NoteView({ doc, store, onBack, backLabel, listControl, autoFocus, onOpenLink, onMoved, onChanged }: Props) {
   const { path } = doc
   const [menu, setMenu] = useState(false)
   const menuShown = usePresence(menu, 160)
@@ -64,6 +65,7 @@ export function NoteView({ doc, store, onBack, backLabel, autoFocus, onOpenLink,
           <ChevronLeft size={26} aria-hidden="true" />
           {backLabel}
         </button>
+        {listControl}
         <div className="note-bar-end">
           {!doc.read_only && view && <HistoryButtons view={view} depth={depth} className="icon-button" />}
           {!doc.read_only && (

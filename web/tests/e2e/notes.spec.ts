@@ -19,6 +19,33 @@ const paths = async (request: APIRequestContext): Promise<string[]> =>
 const vaultText = async (request: APIRequestContext, path: string): Promise<string> =>
   (await (await request.get(`/app/v1/documents/${path.split('/').map(encodeURIComponent).join('/')}`)).json()).text
 
+test('expands the desktop editor when the note list is hidden and restores the list', async ({ page, request }) => {
+  await page.setViewportSize({ width: 1033, height: 866 })
+  const put = await request.put('/app/v1/documents/Notes/Desktop panes.md', {
+    data: { text: 'Desktop panes\nKeep this text', base_version: null },
+  })
+  expect(put.ok()).toBe(true)
+  await page.goto('/')
+  await nav(page, 'Notes').click()
+  const list = page.getByRole('list', { name: 'Notes' })
+  await list.getByRole('button', { name: /Desktop panes/ }).click()
+  const editor = page.locator('.cm-content')
+  const pane = page.locator('.col-note')
+  const width = async () => (await pane.boundingBox())!.width
+  const originalWidth = await width()
+  await editor.click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.type(' and edit it')
+  await page.getByRole('button', { name: 'Hide note list' }).click()
+  await expect(list).toBeHidden()
+  await expect.poll(width).toBeGreaterThan(originalWidth)
+  await expect(editor).toContainText('Keep this text and edit it')
+  await page.getByRole('button', { name: 'Show note list' }).click()
+  await expect(list).toBeVisible()
+  await expect.poll(width).toBe(originalWidth)
+  await expect(editor).toContainText('Keep this text and edit it')
+})
+
 test('a note made by typing is listed under its first line', async ({ page, request }) => {
   await page.goto('/')
   await openFolder(page)

@@ -38,9 +38,11 @@ const failure = (e: unknown) =>
         : 'Could not reach the hub, or it took too long.'
 
 /** Where the body starts: after the frontmatter block and its line break; frontmatter is never sent or touched. */
-const bodyStart = (view: EditorView) => {
-  const end = frontmatterEnd(view.state)
-  return end === null ? 0 : Math.min(end + 1, view.state.doc.length)
+const bodyStart = (state: EditorState) => {
+  let first = 1
+  while (first < state.doc.lines && !state.doc.line(first).text.trim()) first++
+  const end = frontmatterEnd(state, first)
+  return end === null ? 0 : Math.min(end + 1, state.doc.length)
 }
 
 /** The body, sorted into sections: applied as one replacement of the body, and the ticked to-dos become reminders. */
@@ -74,7 +76,7 @@ export function OrganiseSheet({
       return setResult({ state: 'error', message, final: true })
     }
     setResult({ state: 'loading' })
-    const from = bodyStart(latest.current)
+    const from = bodyStart(state)
     organiseNote(path, body(state, from), request.signal).then(
       (organised) => !request.signal.aborted && setResult({ state: 'ready', doc: state.doc, from, organised }),
       (e) => !request.signal.aborted && setResult({ state: 'error', message: failure(e) }),
@@ -123,7 +125,11 @@ export function OrganiseSheet({
   // The to-dos have their own list below, so their section is not shown twice.
   const sections = (ready?.organised.sections ?? []).filter((s) => !(todos.length && isTodoTitle(s.title)))
   // Nothing to apply and nothing to add: the body already reads as it would come back.
-  const empty = !!ready && !todos.length && body(latest.current.state, ready.from) === ready.organised.text
+  const rewrites = !!ready && ready.doc.sliceString(ready.from, undefined, '\n') !== ready.organised.text
+  const empty = !!ready && !todos.length && !rewrites
+  const action = added.size
+    ? `${rewrites ? 'Organise & add' : 'Add'} ${added.size} reminder${added.size === 1 ? '' : 's'}`
+    : 'Organise'
 
   return (
     <Dialog title="Organise" onClose={onClose}>
@@ -198,8 +204,8 @@ export function OrganiseSheet({
           </button>
         )}
         {ready && !note && !empty && (
-          <button type="button" className="primary" disabled={busy} onClick={() => void apply(ready)}>
-            Apply
+          <button type="button" className="primary" disabled={busy || (!rewrites && !added.size)} onClick={() => void apply(ready)}>
+            {action}
           </button>
         )}
       </div>

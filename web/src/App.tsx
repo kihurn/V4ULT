@@ -4,7 +4,7 @@ import { useCalendar } from "./features/calendar/useCalendar";
 import { Cleanup } from "./features/cleanup/Cleanup";
 import { Notes, createNote, useWide } from "./features/notes/NotesView";
 import { finalizeNote, folderOf, isAssistant, shownFolder, useDocs } from "./features/notes/notes";
-import { Reminders } from "./features/reminders/RemindersView";
+import { EMPTY_REMINDER_DRAFT, Reminders } from "./features/reminders/RemindersView";
 import { stem, type Reminder } from "./features/reminders/reminders";
 import { SearchBox, SearchResults } from "./features/search/SearchBox";
 import { Activity } from "./features/activity/Activity";
@@ -31,6 +31,7 @@ export default function App() {
   const [folder, setFolder] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [reminderDraft, setReminderDraft] = useState(EMPTY_REMINDER_DRAFT);
   const [missing, setMissing] = useState<string | null>(null);
   // A note shows in an editor: a new build waits for it to close.
   const editorOpen =
@@ -136,6 +137,8 @@ export default function App() {
               docs={docs}
               store={store}
               calendar={calendar}
+              draft={reminderDraft}
+              setDraft={setReminderDraft}
               onTick={tick}
               onOpen={openNote}
               onChanged={sync.syncNow}

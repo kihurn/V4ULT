@@ -1,17 +1,17 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { Dialog } from '../../components/Dialog'
 import { DotText } from '../../components/DotText'
 import type { LocalDoc, Store } from '../../sync/db'
 import { nameFromFirstLine } from '../../sync/names'
-import { Folders } from './Folders'
+import { Folders, folderNames } from './Folders'
 import { NoteList } from './NoteList'
 import { NoteView } from './NoteView'
 import { folderLabel, folderOf, isTask, shownFolder } from './notes'
 import { settle, useSwipeBack } from './swipeBack'
 
 const query = typeof matchMedia === 'function' ? matchMedia('(min-width: 768px)') : null
-/** Three columns from 768px up. */
+/** Side-by-side panes from 768px up. */
 export function useWide() {
   return useSyncExternalStore(
     (cb) => (query?.addEventListener('change', cb), () => query?.removeEventListener('change', cb)),
@@ -60,7 +60,9 @@ export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLin
   const wide = useWide()
   const shown = shownFolder(folder)
   const listed = useMemo(() => docs.filter((d) => !isTask(d.path)), [docs])
+  const multipleFolders = useMemo(() => folderNames(listed, shown).length > 1, [listed, shown])
   const [picking, setPicking] = useState(false)
+  const [listHidden, setListHidden] = useState(false)
   // A note made with the pen opens ready to type.
   const fresh = useRef<string | null>(null)
   const doc = open ? docs.find((d) => d.path === open) : undefined
@@ -109,12 +111,31 @@ export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLin
 
   const edge = useSwipeBack(stack && !leaving, { note: noteCol, list: listCol, scrim }, () => setOpen(null))
 
+  const listControl = wide && (
+    <button
+      type="button"
+      className="icon-button sidebar-toggle"
+      aria-label={listHidden ? 'Show note list' : 'Hide note list'}
+      aria-controls="notes-list"
+      aria-expanded={!listHidden}
+      onClick={() => setListHidden(!listHidden)}
+    >
+      {listHidden ? <PanelLeftOpen size={19} aria-hidden="true" /> : <PanelLeftClose size={19} aria-hidden="true" />}
+    </button>
+  )
+  const folderSwitch = (
+    <button type="button" className="folder-switch" aria-haspopup="dialog" onClick={() => setPicking(true)}>
+      <span>{folderLabel(shown)}</span>
+      <ChevronDown size={16} aria-hidden="true" />
+    </button>
+  )
   const note = doc && (
     <NoteView
       key={doc.path}
       doc={doc}
       store={store}
       backLabel={folderLabel(folderOf(doc.path))}
+      listControl={listControl}
       autoFocus={fresh.current === doc.path}
       onBack={back}
       onOpenLink={onOpenLink}
@@ -130,9 +151,10 @@ export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLin
       open={wide ? open : null}
       store={store}
       compose={!wide}
+      folderPicker={wide && multipleFolders ? folderSwitch : undefined}
       onOpen={(path) => (remember(), setLeaving(false), (fresh.current = null), setOpen(path))}
       onNew={async () => {
-        holdKeyboard()
+        if (!wide) holdKeyboard()
         remember()
         const path = await createNote(store, shown)
         fresh.current = path
@@ -157,31 +179,30 @@ export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLin
   // Narrow, one column shows at a time, except the list lying under an open note.
   return (
     <div
-      className={`notes ${wide ? 'three' : ''} ${stack ? 'stack' : ''} ${leaving ? 'leaving' : ''}`}
+      className={`notes ${wide ? 'wide' : ''} ${stack ? 'stack' : ''} ${leaving ? 'leaving' : ''}`}
       data-dir={dir}
       style={stack ? ({ '--under-top': `${under.current.top}px` } as CSSProperties) : undefined}
     >
-      <div className="col col-folders" hidden={!wide}>
-        {wide && folders}
-      </div>
-      <div ref={listCol} className="col col-list" inert={stack} aria-hidden={stack || undefined}>
+      <div id="notes-list" ref={listCol} className="col col-list" hidden={wide && listHidden} inert={stack} aria-hidden={stack || undefined}>
         {!wide && (
           // The same header as every tab; the folder is picked here, not behind a back link.
           <header className="screen-head screen-head-row">
             <h1 className="screen-title">
               <DotText text="Notes" />
             </h1>
-            <button type="button" className="folder-switch" aria-haspopup="dialog" onClick={() => setPicking(true)}>
-              <span>{folderLabel(shown)}</span>
-              <ChevronDown size={16} aria-hidden="true" />
-            </button>
+            {folderSwitch}
           </header>
         )}
         {list}
       </div>
       {stack && <div ref={scrim} className="push-scrim" aria-hidden="true" />}
       <div ref={noteCol} className={`col col-note ${wide ? 'glass' : ''}`} hidden={!wide && !note}>
-        {note ?? <p className="empty">Pick a note, or start one with the pen.</p>}
+        {note ?? (
+          <>
+            <div className="note-bar">{listControl}</div>
+            <p className="empty">No note open.</p>
+          </>
+        )}
       </div>
       {stack && !leaving && <div ref={edge} className="edge-swipe" aria-hidden="true" />}
       {picking && (
