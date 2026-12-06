@@ -4,7 +4,7 @@ import * as api from '../../lib/api'
 import type { LocalDoc } from '../../sync/db'
 import { folderLabel, folderOf } from '../notes/notes'
 import { stem } from '../reminders/reminders'
-import { plain, searchLocal } from './searchLocal'
+import { groupHits, plain, searchLocal } from './searchLocal'
 import { useLive } from '../../lib/presence'
 
 const isUnreachable = (error: unknown) =>
@@ -16,6 +16,21 @@ type Result = { path: string; title: string; snippet: string }
 
 /** The search field. Results are shown by `SearchResults` so the screen below can be replaced. */
 export function SearchBox({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null
+      const typing = !!t?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')
+      const hotkey = (e.key === 'k' || e.key === 'K') && (e.ctrlKey || e.metaKey)
+      const slash = e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !typing
+      if (!(hotkey || slash) || document.querySelector('dialog[open]')) return
+      const input = document.querySelector<HTMLInputElement>('.search input[type=search]')
+      if (!input) return
+      e.preventDefault()
+      input.focus()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
   return (
     <div className="search" role="search">
       <Search size={17} aria-hidden="true" />
@@ -48,24 +63,22 @@ export function SearchResults({
   onOpen: (path: string) => void
 }) {
   const live = useLive()
-  const [found, setFound] = useState<{ query: string; hits: Result[]; offline: boolean; error?: string } | null>(null)
+  const [found, setFound] = useState<{ query: string; hits: Result[]; related?: Result[]; offline: boolean; error?: string } | null>(null)
   const q = query.trim()
   useEffect(() => {
     if (!q) return
     let stale = false
     const timer = setTimeout(async () => {
-      let next: { hits: Result[]; offline: boolean; error?: string }
+      let next: { hits: Result[]; related?: Result[]; offline: boolean; error?: string }
       try {
         if (navigator.onLine === false) throw new TypeError('offline')
         const hits = await api.search(q, { k: 20 })
         // The hub returns passages: keep the best one per note.
         const seen = new Set<string>()
-        next = {
-          offline: false,
-          hits: hits
-            .filter((h) => !seen.has(h.note_path) && seen.add(h.note_path))
-            .map((h) => ({ path: h.note_path, title: stem(h.note_path), snippet: plain(h.text).slice(0, 140) })),
-        }
+        const hub = hits
+          .filter((h) => !seen.has(h.note_path) && seen.add(h.note_path))
+          .map((h) => ({ path: h.note_path, title: stem(h.note_path), snippet: plain(h.text).slice(0, 140) }))
+        next = { offline: false, ...groupHits(searchLocal(docs, q), hub) }
       } catch (error) {
         // Only a missing network (or a hub that does not answer) falls back; other errors are shown.
         next = isUnreachable(error)
@@ -82,6 +95,19 @@ export function SearchResults({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q])
   const shown = found?.query === q ? found : null
+  const renderRow = (hit: Result) => (
+    <li key={hit.path}>
+      <button type="button" className="row note-row" onClick={() => onOpen(hit.path)}>
+        <span className="row-main">
+          <span className="row-title">{hit.title}</span>
+          <span className="row-meta">
+            <span className="row-time">{folderLabel(folderOf(hit.path))}</span>
+            <span className="preview">{hit.snippet}</span>
+          </span>
+        </span>
+      </button>
+    </li>
+  )
   return (
     <section className="screen" aria-label="Search results">
       <div className="group">
@@ -95,23 +121,21 @@ export function SearchResults({
           </p>
         )}
         <ul className="rows glass card" data-live={live}>
-          {shown?.hits.map((hit) => (
-            <li key={hit.path}>
-              <button type="button" className="row note-row" onClick={() => onOpen(hit.path)}>
-                <span className="row-main">
-                  <span className="row-title">{hit.title}</span>
-                  <span className="row-meta">
-                    <span className="row-time">{folderLabel(folderOf(hit.path))}</span>
-                    <span className="preview">{hit.snippet}</span>
-                  </span>
-                </span>
-              </button>
-            </li>
-          ))}
+          {shown?.hits.map(renderRow)}
           {shown && !shown.error && !shown.hits.length && <li className="empty">No matches for “{q}”.</li>}
           {!shown && <li className="empty">Searching…</li>}
         </ul>
       </div>
+      {!!shown?.related?.length && (
+        <div className="group">
+          <h2 className="group-label">
+            Related<span className="count">{shown.related.length}</span>
+          </h2>
+          <ul className="rows glass card" data-live={live}>
+            {shown.related.map(renderRow)}
+          </ul>
+        </div>
+      )}
     </section>
   )
 }

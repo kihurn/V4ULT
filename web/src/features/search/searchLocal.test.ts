@@ -1,5 +1,17 @@
 import { expect, it } from 'vitest'
-import { searchLocal } from './searchLocal'
+import { groupHits, searchLocal } from './searchLocal'
+
+it('groups keyword hits first and the rest of the hub hits as related', () => {
+  const kw = [{ path: 'a.md', title: 'a', snippet: 'kw' }]
+  const hub = [
+    { path: 'b.md', title: 'b', snippet: 'hub b' },
+    { path: 'a.md', title: 'a', snippet: 'hub a' },
+  ]
+  const g = groupHits(kw, hub)
+  expect(g.hits).toEqual([{ path: 'a.md', title: 'a', snippet: 'hub a' }])
+  expect(g.related.map((h) => h.path)).toEqual(['b.md'])
+  expect(groupHits([], hub).hits).toEqual([])
+})
 
 const docs = [
   { path: 'Notes/Body only.md', text: 'Body only\nbuy MILK today' },

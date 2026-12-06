@@ -31,3 +31,13 @@ export function searchLocal(docs: { path: string; text: string }[], query: strin
   // Array.sort is stable: equal ranks keep the order given.
   return hits.sort((a, b) => Number(b.inTitle) - Number(a.inTitle)).map(({ inTitle: _, ...hit }) => hit)
 }
+
+/** Keyword hits first (hub snippet preferred), then hub hits that are not keyword hits. */
+export function groupHits(keyword: LocalHit[], hub: LocalHit[]) {
+  const snippets = new Map(hub.map((h) => [h.path, h.snippet]))
+  const paths = new Set(keyword.map((h) => h.path))
+  return {
+    hits: keyword.map((h) => ({ ...h, snippet: snippets.get(h.path) ?? h.snippet })),
+    related: hub.filter((h) => !paths.has(h.path)),
+  }
+}
