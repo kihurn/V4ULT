@@ -108,10 +108,77 @@ class Labeller:
         self._model, self._num_gpu, self._clock = model, num_gpu, clock
         self._store = data_dir / "format" / "labels.json"
         self._lock = threading.Lock()  # one note at a time: the model has the cores to itself
+        self.stats: list[dict] = []  # Ollama's counts and timings for each ask_json call
 
-    def deadline(self) -> float:
+    @property
+    def model(self) -> str:
+        return self._model
+
+    def deadline(self, budget_s: float = BUDGET_S) -> float:
         """When a request that starts now must stop asking."""
-        return self._clock() + BUDGET_S
+        return self._clock() + budget_s
+
+    def ask_json(
+        self,
+        version: str,
+        system: str,
+        user: str,
+        schema: dict,
+        *,
+        num_ctx: int,
+        num_predict: int,
+        deadline: float,
+    ) -> dict | None:
+        """One whole answer shaped by ``schema``, or None. Cached by model, version and text."""
+        key = self._key(Task(version, system, schema, lambda _: True, 1), user)
+        if not self._lock.acquire(timeout=max(0.0, deadline - self._clock())):
+            log.warning("format model busy with another note")
+            return None
+        try:
+            cache = self._read()
+            if isinstance(cache.get(key), dict):
+                return cache[key]
+            left = deadline - self._clock()
+            if left <= 1:
+                return None
+            body = {
+                "model": self._model,
+                "stream": False,
+                "think": False,
+                "keep_alive": "2m",
+                "options": {
+                    "temperature": 0,
+                    "seed": 1,
+                    "num_gpu": self._num_gpu,
+                    "num_ctx": num_ctx,
+                    "num_predict": num_predict,
+                },
+                "format": schema,
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            }
+            try:
+                with requests.Session() as session:
+                    session.trust_env = False  # the model is local: no proxy
+                    reply = session.post(self._url, json=body, timeout=(3, left))
+                    reply.raise_for_status()
+                    data = reply.json()
+                    found = json.loads(data["message"]["content"])
+            except requests.RequestException as error:
+                log.warning("format model unavailable: %s", error)
+                return None
+            except (ValueError, KeyError, TypeError):
+                log.warning("format model gave an unusable answer")
+                return None
+            self.stats.append(
+                {k: data.get(k) for k in ("prompt_eval_count", "eval_count", "prompt_eval_duration", "eval_duration", "total_duration")}
+            )
+            if not isinstance(found, dict):
+                return None
+            cache[key] = found
+            self._write(cache)
+            return found
+        finally:
+            self._lock.release()
 
     def answers(self, asked: list[tuple[Task, list[str]]], deadline: float) -> list[list[object]]:
         """For each ``(task, questions)``, an answer per question; None where there is none."""

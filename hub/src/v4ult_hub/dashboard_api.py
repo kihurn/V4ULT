@@ -26,6 +26,7 @@ from v4ult_hub.dashboard_models import (
     TickBody,
 )
 from v4ult_hub.format import format_router, make_labeller
+from v4ult_hub.labels import Labeller
 from v4ult_hub.organise import organise_router
 from v4ult_hub.vault_api import GuardedRoute, run_search
 from v4ult_hub.vault_models import VaultSearchRequest
@@ -72,9 +73,23 @@ def _router(core: HubCore) -> APIRouter:
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    labeller = make_labeller(core.settings)
+    settings = core.settings
+    labeller = make_labeller(settings)
     api.include_router(format_router(_Route, labeller))
-    api.include_router(organise_router(_Route, labeller))
+    organiser = labeller
+    if settings.organise_model and settings.organise_model != settings.format_model:
+        organiser = Labeller(
+            settings.format_url, settings.organise_model, settings.format_num_gpu, settings.data_dir
+        )
+    api.include_router(
+        organise_router(
+            _Route,
+            organiser,
+            mode=settings.organise_mode,
+            ctx=settings.organise_ctx,
+            budget_s=settings.organise_budget_s,
+        )
+    )
 
     # Plain "def": the core blocks, so FastAPI runs these in its thread pool.
     @api.post("/search")

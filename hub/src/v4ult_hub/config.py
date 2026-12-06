@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Literal
 
 from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -31,6 +32,13 @@ class HubSettings(BaseSettings):
     format_model: str = "granite4.1:3b"
     format_url: str = "http://127.0.0.1:11434"
     format_num_gpu: int = 0  # 0: CPU only
+
+    # Organise: "lines" asks the model about one line at a time (the default); "plan" asks it
+    # for one plan of the whole note. An empty model name means format_model.
+    organise_mode: Literal["lines", "plan"] = "lines"
+    organise_model: str = ""
+    organise_ctx: int = 8192  # tokens the model is given for a plan
+    organise_budget_s: float = 150.0  # the dashboard waits 180 s for the whole request
 
     # iCloud Calendar, read only: the Apple ID and an app-specific password. Without both
     # there is no calendar.

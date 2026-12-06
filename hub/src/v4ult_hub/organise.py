@@ -12,13 +12,14 @@ import json
 import logging
 import re
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
 
+from v4ult_hub import plan as planner
 from v4ult_hub.format import (
     _BREAK,
     _FENCE,
@@ -30,7 +31,7 @@ from v4ult_hub.format import (
     protected,
     split_lines,
 )
-from v4ult_hub.labels import Labeller, Task
+from v4ult_hub.labels import BUDGET_S, Labeller, Task
 from v4ult_hub.layout import _CODE_LIKE, _LIST_LABEL, _NOT_A_HEADING, _kinds, _short, is_raw
 
 log = logging.getLogger(__name__)
@@ -181,7 +182,9 @@ def _blocks(lines: list[str], fixed: set[int]) -> Counter[tuple[str, ...]]:
     return found
 
 
-def lock_problem(before: list[str], after: list[str]) -> str:
+def lock_problem(
+    before: list[str], after: list[str], headings: frozenset[str] = _STANDARD
+) -> str:
     """Empty if ``after`` is only the lines of ``before`` laid out differently, else why not.
 
     Every line of ``before`` with words appears once in ``after`` with its text unchanged, or,
@@ -189,8 +192,8 @@ def lock_problem(before: list[str], after: list[str]) -> str:
     changed (not if it has a checkbox). Marks, indents, blank lines and the order of lines may
     change. Each block of code, table, math or comment must come back whole, line for line, with
     no prose in or out of it; quotes must stay as they are. New words are allowed only in new
-    ``##`` headings named Meeting, To do, Grocery list, Ideas or Notes that repeat no line of
-    the note. A ticked box stays ticked, and none is ticked.
+    ``##`` headings named Meeting, To do, Grocery list, Ideas or Notes (or ``headings``, when
+    given) that repeat no line of the note. A ticked box stays ticked, and none is ticked.
     """
     old = unwrap_prose_fences(before)
     fixed, fixed_after = protected(old), protected(after)
@@ -254,7 +257,7 @@ def lock_problem(before: list[str], after: list[str]) -> str:
             return "a new heading with a checkbox"
         similar = by_words.get(_fuzzy(rest), [])
         text = next((t for t in similar if _made_heading(t, rest)), None)
-        if text is not None and rest in _STANDARD and plain[text] >= len(by_text[text]):
+        if text is not None and rest in headings and plain[text] >= len(by_text[text]):
             text = None  # every such line comes back as a point: this heading is a new one
         if text is not None:  # an existing line made a heading
             similar.remove(text)
@@ -262,7 +265,7 @@ def lock_problem(before: list[str], after: list[str]) -> str:
             if not by_text[text]:
                 del by_text[text]
             continue
-        if rest not in _STANDARD:
+        if rest not in headings:
             return "a new heading that is not allowed"
     if by_text or +quotes:
         return f"{sum(map(len, by_text.values())) + sum((+quotes).values())} line(s) lost"
@@ -619,6 +622,8 @@ class Organised(BaseModel):
     text: str
     sections: list[SectionOut]
     todos: list[Todo]
+    planned: bool | None = None  # plan mode: True if the model's plan was used, False if the rules
+    new_headings: list[str] = []  # headings whose words are not lines of the note
 
 
 class OrganiseError(Exception):
@@ -667,7 +672,83 @@ def _build(
     return _render(sorted_), sorted_
 
 
-def organise_text(text: str, labeller: Labeller | None = None, *, body_only: bool = False) -> Organised:
+def _arranged(units: list[Unit], arrangement: "planner.Arrangement") -> Sorted:
+    """The model's plan as sections, in the note's own order within each section."""
+    result = Sorted()
+    made: list[Section] = []
+    for n, (heading, source) in enumerate(arrangement.sections):
+        head = Unit("head", text=units[source].text) if source is not None else None
+        made.append(Section(f"plan#{n}", heading, head))
+    heads = {source: made[n] for n, (_, source) in enumerate(arrangement.sections) if source is not None}
+    entries: dict[int, Entry] = {}  # unit index -> the entry it is or hangs under
+    last: Entry | Section | None = None
+    for i, unit in enumerate(units):
+        if unit.kind == "title":
+            result.title = unit
+            continue
+        if unit.kind == "kept":
+            if isinstance(last, Entry):
+                last.extra.append(unit.raw)
+            elif isinstance(last, Section):
+                last.lead.append(unit.raw)
+            else:
+                result.preamble.append(unit.raw)
+            continue
+        if i in heads:
+            last = heads[i]
+            continue
+        placed = arrangement.blocks[i]
+        if placed.task and unit.box is None:
+            unit = replace(unit, box=" ")
+        section = made[placed.section]
+        holder = entries.get(placed.parent) if placed.parent is not None else None
+        if holder is not None and holder in section.entries:
+            holder.subs.append(unit)
+            entries[i] = last = holder
+        else:
+            entries[i] = last = Entry(unit)
+            section.entries.append(last)
+    for section in made:
+        if section.entries or section.lead:
+            key = _key(section.title)
+            result.sections[key if key not in result.sections else f"{key}#{len(result.sections)}"] = section
+    return result
+
+
+def _planned(
+    lines: list[str], labeller: Labeller, *, variant: str, ctx: int, budget_s: float
+) -> tuple[list[str], Sorted, frozenset[str]] | str:
+    units = _units(unwrap_prose_fences(lines))
+    found = planner.ask(labeller, units, variant=variant, ctx=ctx, deadline=labeller.deadline(budget_s))
+    if isinstance(found, str):
+        return found
+    sorted_ = _arranged(units, found)
+    new = frozenset(s.title for s in sorted_.sections.values() if s.head is None)
+    return _render(sorted_), sorted_, new
+
+
+def _todos(sorted_: Sorted, tasks: bool) -> list[Todo]:
+    """To do items: in plan mode the lines given a box; otherwise the To do section's."""
+    return [
+        Todo(text=unit.text)
+        for s in sorted_.sections.values()
+        if tasks or _key(s.head.text if s.head else s.label) == "to do"
+        for e in s.entries
+        for unit in ([e.unit, *e.subs] if tasks else [e.unit])
+        if (unit.box == " " if tasks else unit.box != "x")
+    ]
+
+
+def organise_text(
+    text: str,
+    labeller: Labeller | None = None,
+    *,
+    body_only: bool = False,
+    mode: str = "lines",
+    variant: str = "ids",
+    ctx: int = 8192,
+    budget_s: float = BUDGET_S,
+) -> Organised:
     """Organise a note with no ``##`` headings. Skip frontmatter when given the whole note."""
     parts = re.split(r"(\r\n|\r|\n)", text)
     lines = split_lines(text)
@@ -684,11 +765,34 @@ def organise_text(text: str, labeller: Labeller | None = None, *, body_only: boo
         found = _already(body)
         found.text = "".join(parts[2 * start :]).removeprefix(bom)
         return found
-    for use_model in (True, False):
+    planned: bool | None = None
+    new: frozenset[str] = frozenset()
+    if mode == "plan":
+        planned = False
+        found = (
+            _planned(body, labeller, variant=variant, ctx=ctx, budget_s=budget_s)
+            if labeller is not None
+            else "no model"
+        )
+        if isinstance(found, str):
+            log.warning("organise: no plan (%s); using the rules", found)
+        else:
+            out, sorted_, new = found
+            while out and not out[-1].strip():
+                out.pop()
+            problem = lock_problem(body, out, new)
+            if not problem and sum(len(sec.entries) for sec in sorted_.sections.values()) >= 1:
+                planned = True
+            else:
+                log.warning("organise: the plan broke the lock (%s); using the rules", problem)
+    for use_model in (() if planned else (mode == "lines", False)):
         out, sorted_ = _build(body, labeller, use_model)
         if sum(len(sec.entries) for sec in sorted_.sections.values()) < 2:
             return Organised(
-                text="".join(parts[2 * start :]).removeprefix(bom), sections=[], todos=[]
+                text="".join(parts[2 * start :]).removeprefix(bom),
+                sections=[],
+                todos=[],
+                planned=planned,
             )
         while out and not out[-1].strip():
             out.pop()
@@ -705,14 +809,13 @@ def organise_text(text: str, labeller: Labeller | None = None, *, body_only: boo
     ending = newline if text.endswith(("\n", "\r")) else ""
     result = newline.join(out) + ending
     sections = [SectionOut(title=s.title, lines=_lines_of(s)) for s in sorted_.sections.values()]
-    todos = [
-        Todo(text=e.unit.text)
-        for s in sorted_.sections.values()
-        if _key(s.head.text if s.head else s.label) == "to do"
-        for e in s.entries
-        if e.unit.box != "x"
-    ]
-    return Organised(text=result, sections=sections, todos=todos)
+    return Organised(
+        text=result,
+        sections=sections,
+        todos=_todos(sorted_, tasks=bool(planned)),
+        planned=planned,
+        new_headings=sorted(new) if planned else [],
+    )
 
 
 # -- the route
@@ -723,7 +826,14 @@ class OrganiseBody(BaseModel):
     text: str
 
 
-def organise_router(route_class: type[APIRoute], labeller: Labeller | None = None) -> APIRouter:
+def organise_router(
+    route_class: type[APIRoute],
+    labeller: Labeller | None = None,
+    *,
+    mode: str = "lines",
+    ctx: int = 8192,
+    budget_s: float = BUDGET_S,
+) -> APIRouter:
     """Preview Organise for a full note or a body supplied by the editor."""
     api = APIRouter(route_class=route_class)
 
@@ -731,7 +841,9 @@ def organise_router(route_class: type[APIRoute], labeller: Labeller | None = Non
         if len(body.text) > MAX_CHARS:
             raise HTTPException(413, "note too long to organise")
         try:
-            result = organise_text(body.text, labeller, body_only=body_only)
+            result = organise_text(
+                body.text, labeller, body_only=body_only, mode=mode, ctx=ctx, budget_s=budget_s
+            )
         except OrganiseError as error:
             raise HTTPException(422, str(error)) from None
         log.info("organise: %d section(s), %d to-do(s)", len(result.sections), len(result.todos))
