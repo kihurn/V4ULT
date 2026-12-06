@@ -65,6 +65,36 @@ test('a note made by typing is listed under its first line', async ({ page, requ
   expect(await vaultText(request, 'Notes/Typed title.md')).toBe('Typed title\nsecond line')
 })
 
+test('Tab indents Notes list markers and Enter continues them one line at a time', async ({ page, request }) => {
+  const path = 'Notes/List shortcuts.md'
+  const initial = 'List shortcuts\n\n- Parent\n\n- Child'
+  const seeded = await request.put('/app/v1/documents/Notes/List shortcuts.md', {
+    data: { text: initial, base_version: null },
+  })
+  expect(seeded.ok()).toBe(true)
+  await page.goto('/')
+  await openFolder(page)
+  await page.getByRole('list', { name: 'Notes' }).getByText('List shortcuts', { exact: true }).click()
+  const editor = page.locator('.cm-content')
+  await editor.click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('Next')
+  await page.keyboard.press('Tab')
+  await expect(editor).toBeFocused()
+  await expect(editor.locator('.cm-line').filter({ hasText: '- Next' })).toHaveJSProperty('textContent', '  - Next')
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('Done')
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Tab')
+  await expect(editor).not.toBeFocused()
+
+  await page.getByRole('button', { name: 'Back' }).click()
+  await expect.poll(() => vaultText(request, path), { timeout: 30_000 }).toBe(initial + '\n- Next\nDone')
+})
+
 test('a new note left empty leaves no row behind, not even for a frame', async ({ page, request }) => {
   await page.goto('/')
   await openFolder(page)

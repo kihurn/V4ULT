@@ -28,6 +28,11 @@ const render = (o: Opts) =>
 const cm = () => EditorView.findFromDOM(host.querySelector('.cm-editor') as HTMLElement)!
 const doc = () => cm().state.doc.toString()
 const hidden = () => host.querySelector('.cm-content')!.textContent
+function pressKey(key: string, keyCode: number, shiftKey = false) {
+  const event = new KeyboardEvent('keydown', { key, keyCode, shiftKey, bubbles: true, cancelable: true })
+  act(() => void cm().contentDOM.dispatchEvent(event))
+  return event.defaultPrevented
+}
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -105,6 +110,60 @@ describe('task list markers', () => {
     act(() => cm().dispatch({ selection: { anchor: 4 } }))
     expect(host.querySelector('.cm-mark-dim')?.textContent).toBe('- ')
     expect(doc()).toBe(text)
+  })
+})
+
+describe('list keyboard editing', () => {
+  it('indents the marker, keeps the cursor with the text and lets Escape release Tab', async () => {
+    await render({ text: '- parent\n- child' })
+    act(() => {
+      cm().focus()
+      cm().dispatch({ selection: { anchor: doc().length } })
+    })
+    expect(pressKey('Tab', 9)).toBe(true)
+    expect(doc()).toBe('- parent\n  - child')
+    expect(cm().state.selection.main.head).toBe(doc().length)
+    expect(pressKey('Tab', 9, true)).toBe(true)
+    expect(doc()).toBe('- parent\n- child')
+    pressKey('Escape', 27)
+    expect(pressKey('Tab', 9)).toBe(false)
+  })
+
+  it.each([
+    ['- one', '- one\n- '],
+    ['- one\n\n- two', '- one\n\n- two\n- '],
+    ['- one\n- ', '- one\n'],
+    ['- one\n  - two', '- one\n  - two\n  - '],
+    ['- one\n  - ', '- one\n- '],
+    ['- one\n  - [ ] ', '- one\n- '],
+    ['- [x] done', '- [x] done\n- [ ] '],
+    ['1. [x] done', '1. [x] done\n2. [ ] '],
+    ['```\n- code', '```\n- code\n'],
+  ])('handles Enter at the end of %j', async (before, after) => {
+    await render({ text: before })
+    act(() => cm().dispatch({ selection: { anchor: doc().length } }))
+    expect(pressKey('Enter', 13)).toBe(true)
+    expect(doc()).toBe(after)
+    expect(cm().state.selection.main.head).toBe(after.length)
+  })
+
+  it('splits a CRLF list item at the cursor and saves exact line endings', async () => {
+    await render({ text: 'title\r\n\r\n- one two\r\n' })
+    act(() => cm().dispatch({ selection: { anchor: doc().indexOf(' two') + 1 } }))
+    expect(pressKey('Enter', 13)).toBe(true)
+    expect(doc()).toBe('title\n\n- one \n- two\n')
+    expect(cm().state.selection.main.head).toBe(doc().lastIndexOf('two'))
+    act(() => void vi.advanceTimersByTime(1000))
+    expect(saveLocal).toHaveBeenLastCalledWith('Notes/a.md', 'title\r\n\r\n- one \r\n- two\r\n', 'v1')
+  })
+
+  it('increments consecutive ordered siblings in a loose list and preserves explicit jumps', async () => {
+    const first = '1. [x] first'
+    await render({ text: first + '\n\n2. second\n7. seven' })
+    act(() => cm().dispatch({ selection: { anchor: first.length } }))
+    expect(pressKey('Enter', 13)).toBe(true)
+    expect(doc()).toBe(first + '\n2. [ ] \n\n3. second\n7. seven')
+    expect(cm().state.selection.main.head).toBe(first.length + '\n2. [ ] '.length)
   })
 })
 

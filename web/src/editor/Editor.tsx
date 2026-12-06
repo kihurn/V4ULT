@@ -1,10 +1,11 @@
-import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
+import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { markdown } from '@codemirror/lang-markdown'
 import { Annotation, Compartment, EditorState, Transaction } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
 import { useEffect, useRef, useState } from 'react'
 import type { Store } from '../sync/db'
 import { depthOf, NO_DEPTH, type Depth } from './history'
+import { markdownEditingKeys } from './keyboard'
 import { livePreview } from './livePreview'
 import { createAutosave, joinText, lineBreaks, splitText } from './text'
 import { Toolbar } from './toolbar'
@@ -79,9 +80,9 @@ export function Editor({ path, text, version, readOnly = false, autoFocus = fals
           EditorView.editable.of(!readOnly),
           EditorView.lineWrapping,
           past.of(history()),
-          keymap.of([...defaultKeymap, ...historyKeymap]),
+          keymap.of([...(readOnly ? [] : [...markdownEditingKeys, indentWithTab]), ...defaultKeymap, ...historyKeymap]),
           EditorView.updateListener.of((u) => setDepth((d) => depthOf(u.state, d))),
-          markdown(),
+          markdown({ addKeymap: false }),
           livePreview((t) => latest.current.onOpenLink(t)),
           ...(readOnly
             ? []
