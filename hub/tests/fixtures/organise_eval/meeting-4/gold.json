@@ -1,0 +1,23 @@
+{
+ "groups": [
+  [
+   "budget is about 8k, not final",
+   "timeline: launch before summer"
+  ],
+  [
+   "raj thinks wordpress is overkill",
+   "jo prefers it though bc the team already knows it"
+  ]
+ ],
+ "tasks": [
+  "raj to draft a comparison of options",
+  "me: collect the current page list",
+  "ask mia about the brand guide"
+ ],
+ "not_tasks": [
+  "budget is about 8k, not final",
+  "raj thinks wordpress is overkill",
+  "action items due fri"
+ ],
+ "must_stay": []
+}

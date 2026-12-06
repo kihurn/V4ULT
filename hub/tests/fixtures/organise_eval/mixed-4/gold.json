@@ -1,0 +1,27 @@
+{
+ "groups": [
+  [
+   "finish the quarterly slides",
+   "the client wants blue not green (again)",
+   "send revised deck friday"
+  ],
+  [
+   "garden: tomatoes are dying, too much water? [[Garden log]]",
+   "buy tomato feed",
+   "water the herbs"
+  ]
+ ],
+ "tasks": [
+  "finish the quarterly slides",
+  "send revised deck friday",
+  "buy tomato feed"
+ ],
+ "not_tasks": [
+  "water the herbs",
+  "random: why is the wifi slow after 9pm",
+  "the client wants blue not green (again)"
+ ],
+ "must_stay": [
+  "[[Garden log]]"
+ ]
+}

@@ -1,0 +1,36 @@
+{
+ "groups": [
+  [
+   "tent",
+   "sleeping bag (the warm one)",
+   "stove + gas",
+   "water filter",
+   "headtorch + spare batteries",
+   "first aid kit"
+  ],
+  [
+   "porridge oats",
+   "nuts n dried fruit",
+   "3 dehydrated meals",
+   "tea bags"
+  ]
+ ],
+ "tasks": [
+  "tent",
+  "sleeping bag (the warm one)",
+  "stove + gas",
+  "headtorch + spare batteries",
+  "first aid kit",
+  "porridge oats",
+  "nuts n dried fruit",
+  "3 dehydrated meals",
+  "tea bags",
+  "charge the power bank",
+  "check weather sat morning"
+ ],
+ "not_tasks": [
+  "water filter",
+  "car leaves at 7"
+ ],
+ "must_stay": []
+}

@@ -1,0 +1,30 @@
+{
+ "groups": [
+  [
+   "milk, eggs, spinach, oat milk",
+   "bread and the good butter",
+   "need to buy lentils + carrots for it"
+  ],
+  [
+   "idea: a little script that renames screenshots by date",
+   "maybe use exif?? idk if screenshots have it"
+  ]
+ ],
+ "tasks": [
+  "call dentist reschedule the cleaning",
+  "pick up parcel from the locker",
+  "milk, eggs, spinach, oat milk",
+  "bread and the good butter",
+  "need to buy lentils + carrots for it",
+  "mum's birthday is the 19th, dont forget a card"
+ ],
+ "not_tasks": [
+  "pay the water bill",
+  "idea: a little script that renames screenshots by date",
+  "https://example.com/recipes/lentil-soup  made this last week, was good"
+ ],
+ "must_stay": [
+  "https://example.com/recipes/lentil-soup",
+  "[[Gift ideas]]"
+ ]
+}

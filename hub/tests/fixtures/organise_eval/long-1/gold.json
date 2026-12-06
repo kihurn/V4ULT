@@ -1,0 +1,409 @@
+{
+ "groups": [
+  [
+   "mon paper by lin says the effect is tiny",
+   "mon their sample was only 40 people tho",
+   "mon methods section is a mess",
+   "mon cite it but flag the sample size",
+   "mon discussion section is better, quote the second para"
+  ],
+  [
+   "mon the boiler is making that noise again",
+   "mon landlord is slow to reply as always",
+   "mon heating bill went up a lot",
+   "mon window in the kitchen sticks",
+   "mon neighbour upstairs is loud after 11"
+  ],
+  [
+   "mon knee is ok now, slow build up",
+   "mon did 5k easy, felt fine",
+   "mon plan: 3 runs a week",
+   "mon long run on sundays",
+   "mon new shoes are better than the old ones"
+  ],
+  [
+   "mon lentil stew works well in the slow cooker",
+   "mon too much salt last time",
+   "mon try cumin and smoked paprika",
+   "mon freeze half the batch",
+   "mon bread was dense, more water next time"
+  ],
+  [
+   "tue paper by lin says the effect is tiny",
+   "tue their sample was only 40 people tho",
+   "tue methods section is a mess",
+   "tue cite it but flag the sample size",
+   "tue discussion section is better, quote the second para"
+  ],
+  [
+   "tue the boiler is making that noise again",
+   "tue landlord is slow to reply as always",
+   "tue heating bill went up a lot",
+   "tue window in the kitchen sticks",
+   "tue neighbour upstairs is loud after 11"
+  ],
+  [
+   "tue knee is ok now, slow build up",
+   "tue did 5k easy, felt fine",
+   "tue plan: 3 runs a week",
+   "tue long run on sundays",
+   "tue new shoes are better than the old ones"
+  ],
+  [
+   "tue lentil stew works well in the slow cooker",
+   "tue too much salt last time",
+   "tue try cumin and smoked paprika",
+   "tue freeze half the batch",
+   "tue bread was dense, more water next time"
+  ],
+  [
+   "wed paper by lin says the effect is tiny",
+   "wed their sample was only 40 people tho",
+   "wed methods section is a mess",
+   "wed cite it but flag the sample size",
+   "wed discussion section is better, quote the second para"
+  ],
+  [
+   "wed the boiler is making that noise again",
+   "wed landlord is slow to reply as always",
+   "wed heating bill went up a lot",
+   "wed window in the kitchen sticks",
+   "wed neighbour upstairs is loud after 11"
+  ],
+  [
+   "wed knee is ok now, slow build up",
+   "wed did 5k easy, felt fine",
+   "wed plan: 3 runs a week",
+   "wed long run on sundays",
+   "wed new shoes are better than the old ones"
+  ],
+  [
+   "wed lentil stew works well in the slow cooker",
+   "wed too much salt last time",
+   "wed try cumin and smoked paprika",
+   "wed freeze half the batch",
+   "wed bread was dense, more water next time"
+  ],
+  [
+   "thu paper by lin says the effect is tiny",
+   "thu their sample was only 40 people tho",
+   "thu methods section is a mess",
+   "thu cite it but flag the sample size",
+   "thu discussion section is better, quote the second para"
+  ],
+  [
+   "thu the boiler is making that noise again",
+   "thu landlord is slow to reply as always",
+   "thu heating bill went up a lot",
+   "thu window in the kitchen sticks",
+   "thu neighbour upstairs is loud after 11"
+  ],
+  [
+   "thu knee is ok now, slow build up",
+   "thu did 5k easy, felt fine",
+   "thu plan: 3 runs a week",
+   "thu long run on sundays",
+   "thu new shoes are better than the old ones"
+  ],
+  [
+   "thu lentil stew works well in the slow cooker",
+   "thu too much salt last time",
+   "thu try cumin and smoked paprika",
+   "thu freeze half the batch",
+   "thu bread was dense, more water next time"
+  ],
+  [
+   "fri paper by lin says the effect is tiny",
+   "fri their sample was only 40 people tho",
+   "fri methods section is a mess",
+   "fri cite it but flag the sample size",
+   "fri discussion section is better, quote the second para"
+  ],
+  [
+   "fri the boiler is making that noise again",
+   "fri landlord is slow to reply as always",
+   "fri heating bill went up a lot",
+   "fri window in the kitchen sticks",
+   "fri neighbour upstairs is loud after 11"
+  ],
+  [
+   "fri knee is ok now, slow build up",
+   "fri did 5k easy, felt fine",
+   "fri plan: 3 runs a week",
+   "fri long run on sundays",
+   "fri new shoes are better than the old ones"
+  ],
+  [
+   "fri lentil stew works well in the slow cooker",
+   "fri too much salt last time",
+   "fri try cumin and smoked paprika",
+   "fri freeze half the batch",
+   "fri bread was dense, more water next time"
+  ],
+  [
+   "sat paper by lin says the effect is tiny",
+   "sat their sample was only 40 people tho",
+   "sat methods section is a mess",
+   "sat cite it but flag the sample size",
+   "sat discussion section is better, quote the second para"
+  ],
+  [
+   "sat the boiler is making that noise again",
+   "sat landlord is slow to reply as always",
+   "sat heating bill went up a lot",
+   "sat window in the kitchen sticks",
+   "sat neighbour upstairs is loud after 11"
+  ],
+  [
+   "sat knee is ok now, slow build up",
+   "sat did 5k easy, felt fine",
+   "sat plan: 3 runs a week",
+   "sat long run on sundays",
+   "sat new shoes are better than the old ones"
+  ],
+  [
+   "sat lentil stew works well in the slow cooker",
+   "sat too much salt last time",
+   "sat try cumin and smoked paprika",
+   "sat freeze half the batch",
+   "sat bread was dense, more water next time"
+  ],
+  [
+   "sun paper by lin says the effect is tiny",
+   "sun their sample was only 40 people tho",
+   "sun methods section is a mess",
+   "sun cite it but flag the sample size",
+   "sun discussion section is better, quote the second para"
+  ],
+  [
+   "sun the boiler is making that noise again",
+   "sun landlord is slow to reply as always",
+   "sun heating bill went up a lot",
+   "sun window in the kitchen sticks",
+   "sun neighbour upstairs is loud after 11"
+  ],
+  [
+   "sun knee is ok now, slow build up",
+   "sun did 5k easy, felt fine",
+   "sun plan: 3 runs a week",
+   "sun long run on sundays",
+   "sun new shoes are better than the old ones"
+  ],
+  [
+   "sun lentil stew works well in the slow cooker",
+   "sun too much salt last time",
+   "sun try cumin and smoked paprika",
+   "sun freeze half the batch",
+   "sun bread was dense, more water next time"
+  ],
+  [
+   "mon2 paper by lin says the effect is tiny",
+   "mon2 their sample was only 40 people tho",
+   "mon2 methods section is a mess",
+   "mon2 cite it but flag the sample size",
+   "mon2 discussion section is better, quote the second para"
+  ],
+  [
+   "mon2 the boiler is making that noise again",
+   "mon2 landlord is slow to reply as always",
+   "mon2 heating bill went up a lot",
+   "mon2 window in the kitchen sticks",
+   "mon2 neighbour upstairs is loud after 11"
+  ],
+  [
+   "mon2 knee is ok now, slow build up",
+   "mon2 did 5k easy, felt fine",
+   "mon2 plan: 3 runs a week",
+   "mon2 long run on sundays",
+   "mon2 new shoes are better than the old ones"
+  ],
+  [
+   "mon2 lentil stew works well in the slow cooker",
+   "mon2 too much salt last time",
+   "mon2 try cumin and smoked paprika",
+   "mon2 freeze half the batch",
+   "mon2 bread was dense, more water next time"
+  ],
+  [
+   "tue2 paper by lin says the effect is tiny",
+   "tue2 their sample was only 40 people tho",
+   "tue2 methods section is a mess",
+   "tue2 cite it but flag the sample size",
+   "tue2 discussion section is better, quote the second para"
+  ],
+  [
+   "tue2 the boiler is making that noise again",
+   "tue2 landlord is slow to reply as always",
+   "tue2 heating bill went up a lot",
+   "tue2 window in the kitchen sticks",
+   "tue2 neighbour upstairs is loud after 11"
+  ],
+  [
+   "tue2 knee is ok now, slow build up",
+   "tue2 did 5k easy, felt fine",
+   "tue2 plan: 3 runs a week",
+   "tue2 long run on sundays",
+   "tue2 new shoes are better than the old ones"
+  ],
+  [
+   "tue2 lentil stew works well in the slow cooker",
+   "tue2 too much salt last time",
+   "tue2 try cumin and smoked paprika",
+   "tue2 freeze half the batch",
+   "tue2 bread was dense, more water next time"
+  ],
+  [
+   "wed2 paper by lin says the effect is tiny",
+   "wed2 their sample was only 40 people tho",
+   "wed2 methods section is a mess",
+   "wed2 cite it but flag the sample size",
+   "wed2 discussion section is better, quote the second para"
+  ],
+  [
+   "wed2 the boiler is making that noise again",
+   "wed2 landlord is slow to reply as always",
+   "wed2 heating bill went up a lot",
+   "wed2 window in the kitchen sticks",
+   "wed2 neighbour upstairs is loud after 11"
+  ],
+  [
+   "wed2 knee is ok now, slow build up",
+   "wed2 did 5k easy, felt fine",
+   "wed2 plan: 3 runs a week",
+   "wed2 long run on sundays",
+   "wed2 new shoes are better than the old ones"
+  ],
+  [
+   "wed2 lentil stew works well in the slow cooker",
+   "wed2 too much salt last time",
+   "wed2 try cumin and smoked paprika",
+   "wed2 freeze half the batch",
+   "wed2 bread was dense, more water next time"
+  ]
+ ],
+ "tasks": [
+  "mon buy the printed copy for annotating",
+  "mon email lin for the dataset",
+  "mon text landlord about the boiler",
+  "mon buy draught tape",
+  "mon book physio check up",
+  "mon buy energy gels",
+  "mon buy red lentils",
+  "mon buy yeast",
+  "tue buy the printed copy for annotating",
+  "tue email lin for the dataset",
+  "tue text landlord about the boiler",
+  "tue buy draught tape",
+  "tue book physio check up",
+  "tue buy energy gels",
+  "tue buy red lentils",
+  "tue buy yeast",
+  "wed buy the printed copy for annotating",
+  "wed email lin for the dataset",
+  "wed text landlord about the boiler",
+  "wed buy draught tape",
+  "wed book physio check up",
+  "wed buy energy gels",
+  "wed buy red lentils",
+  "wed buy yeast",
+  "thu buy the printed copy for annotating",
+  "thu email lin for the dataset",
+  "thu text landlord about the boiler",
+  "thu buy draught tape",
+  "thu book physio check up",
+  "thu buy energy gels",
+  "thu buy red lentils",
+  "thu buy yeast",
+  "fri buy the printed copy for annotating",
+  "fri email lin for the dataset",
+  "fri text landlord about the boiler",
+  "fri buy draught tape",
+  "fri book physio check up",
+  "fri buy energy gels",
+  "fri buy red lentils",
+  "fri buy yeast",
+  "sat buy the printed copy for annotating",
+  "sat email lin for the dataset",
+  "sat text landlord about the boiler",
+  "sat buy draught tape",
+  "sat book physio check up",
+  "sat buy energy gels",
+  "sat buy red lentils",
+  "sat buy yeast",
+  "sun buy the printed copy for annotating",
+  "sun email lin for the dataset",
+  "sun text landlord about the boiler",
+  "sun buy draught tape",
+  "sun book physio check up",
+  "sun buy energy gels",
+  "sun buy red lentils",
+  "sun buy yeast",
+  "mon2 buy the printed copy for annotating",
+  "mon2 email lin for the dataset",
+  "mon2 text landlord about the boiler",
+  "mon2 buy draught tape",
+  "mon2 book physio check up",
+  "mon2 buy energy gels",
+  "mon2 buy red lentils",
+  "mon2 buy yeast",
+  "tue2 buy the printed copy for annotating",
+  "tue2 email lin for the dataset",
+  "tue2 text landlord about the boiler",
+  "tue2 buy draught tape",
+  "tue2 book physio check up",
+  "tue2 buy energy gels",
+  "tue2 buy red lentils",
+  "tue2 buy yeast",
+  "wed2 buy the printed copy for annotating",
+  "wed2 email lin for the dataset",
+  "wed2 text landlord about the boiler",
+  "wed2 buy draught tape",
+  "wed2 book physio check up",
+  "wed2 buy energy gels",
+  "wed2 buy red lentils",
+  "wed2 buy yeast"
+ ],
+ "not_tasks": [
+  "mon paper by lin says the effect is tiny",
+  "mon the boiler is making that noise again",
+  "mon knee is ok now, slow build up",
+  "mon lentil stew works well in the slow cooker",
+  "tue paper by lin says the effect is tiny",
+  "tue the boiler is making that noise again",
+  "tue knee is ok now, slow build up",
+  "tue lentil stew works well in the slow cooker",
+  "wed paper by lin says the effect is tiny",
+  "wed the boiler is making that noise again",
+  "wed knee is ok now, slow build up",
+  "wed lentil stew works well in the slow cooker",
+  "thu paper by lin says the effect is tiny",
+  "thu the boiler is making that noise again",
+  "thu knee is ok now, slow build up",
+  "thu lentil stew works well in the slow cooker",
+  "fri paper by lin says the effect is tiny",
+  "fri the boiler is making that noise again",
+  "fri knee is ok now, slow build up",
+  "fri lentil stew works well in the slow cooker",
+  "sat paper by lin says the effect is tiny",
+  "sat the boiler is making that noise again",
+  "sat knee is ok now, slow build up",
+  "sat lentil stew works well in the slow cooker",
+  "sun paper by lin says the effect is tiny",
+  "sun the boiler is making that noise again",
+  "sun knee is ok now, slow build up",
+  "sun lentil stew works well in the slow cooker",
+  "mon2 paper by lin says the effect is tiny",
+  "mon2 the boiler is making that noise again",
+  "mon2 knee is ok now, slow build up",
+  "mon2 lentil stew works well in the slow cooker",
+  "tue2 paper by lin says the effect is tiny",
+  "tue2 the boiler is making that noise again",
+  "tue2 knee is ok now, slow build up",
+  "tue2 lentil stew works well in the slow cooker",
+  "wed2 paper by lin says the effect is tiny",
+  "wed2 the boiler is making that noise again",
+  "wed2 knee is ok now, slow build up",
+  "wed2 lentil stew works well in the slow cooker"
+ ],
+ "must_stay": []
+}

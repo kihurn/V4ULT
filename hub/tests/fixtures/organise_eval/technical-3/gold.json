@@ -1,0 +1,27 @@
+{
+ "groups": [
+  [
+   "services needed: hub, ollama, caddy",
+   "ports: hub 8767, ollama 11434"
+  ],
+  [
+   "gotcha: volume path must be absolute on windows"
+  ]
+ ],
+ "tasks": [
+  "write the healthcheck"
+ ],
+ "not_tasks": [
+  "pin the ollama image",
+  "services needed: hub, ollama, caddy"
+ ],
+ "must_stay": [
+  "services:",
+  "    image: v4ult-hub:dev",
+  "      - \"8767:8767\"",
+  "      - ./data:/data",
+  "| name | default | what |",
+  "| HUB_TOKEN | none | api auth |",
+  "| HUB_MODEL | granite4.1:3b | labeller |"
+ ]
+}

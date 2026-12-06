@@ -1,0 +1,11 @@
+{
+ "groups": [],
+ "tasks": [],
+ "not_tasks": [],
+ "must_stay": [
+  "## Wins",
+  "## Misses",
+  "## Next week"
+ ],
+ "structured": true
+}

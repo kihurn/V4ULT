@@ -1,0 +1,409 @@
+{
+ "groups": [
+  [
+   "mon tomatoes need more sun",
+   "mon the fence is leaning after the storm",
+   "mon compost heap is finally ready",
+   "mon slugs ate the lettuce again",
+   "mon roses need pruning in feb"
+  ],
+  [
+   "mon the api is returning stale data",
+   "mon cache ttl was set way too high",
+   "mon the dashboard needs a loading state",
+   "mon demo is next thursday",
+   "mon tests are flaky on ci"
+  ],
+  [
+   "mon flights are cheaper on tuesdays apparently",
+   "mon hotel near the station is best",
+   "mon museum closes at 5",
+   "mon need a rail pass maybe",
+   "mon weather will probably be cold"
+  ],
+  [
+   "mon practicing scales 10 mins a day",
+   "mon barre chords still buzz",
+   "mon metronome at 80 is comfortable",
+   "mon learning a song by ear",
+   "mon strings need changing"
+  ],
+  [
+   "tue tomatoes need more sun",
+   "tue the fence is leaning after the storm",
+   "tue compost heap is finally ready",
+   "tue slugs ate the lettuce again",
+   "tue roses need pruning in feb"
+  ],
+  [
+   "tue the api is returning stale data",
+   "tue cache ttl was set way too high",
+   "tue the dashboard needs a loading state",
+   "tue demo is next thursday",
+   "tue tests are flaky on ci"
+  ],
+  [
+   "tue flights are cheaper on tuesdays apparently",
+   "tue hotel near the station is best",
+   "tue museum closes at 5",
+   "tue need a rail pass maybe",
+   "tue weather will probably be cold"
+  ],
+  [
+   "tue practicing scales 10 mins a day",
+   "tue barre chords still buzz",
+   "tue metronome at 80 is comfortable",
+   "tue learning a song by ear",
+   "tue strings need changing"
+  ],
+  [
+   "wed tomatoes need more sun",
+   "wed the fence is leaning after the storm",
+   "wed compost heap is finally ready",
+   "wed slugs ate the lettuce again",
+   "wed roses need pruning in feb"
+  ],
+  [
+   "wed the api is returning stale data",
+   "wed cache ttl was set way too high",
+   "wed the dashboard needs a loading state",
+   "wed demo is next thursday",
+   "wed tests are flaky on ci"
+  ],
+  [
+   "wed flights are cheaper on tuesdays apparently",
+   "wed hotel near the station is best",
+   "wed museum closes at 5",
+   "wed need a rail pass maybe",
+   "wed weather will probably be cold"
+  ],
+  [
+   "wed practicing scales 10 mins a day",
+   "wed barre chords still buzz",
+   "wed metronome at 80 is comfortable",
+   "wed learning a song by ear",
+   "wed strings need changing"
+  ],
+  [
+   "thu tomatoes need more sun",
+   "thu the fence is leaning after the storm",
+   "thu compost heap is finally ready",
+   "thu slugs ate the lettuce again",
+   "thu roses need pruning in feb"
+  ],
+  [
+   "thu the api is returning stale data",
+   "thu cache ttl was set way too high",
+   "thu the dashboard needs a loading state",
+   "thu demo is next thursday",
+   "thu tests are flaky on ci"
+  ],
+  [
+   "thu flights are cheaper on tuesdays apparently",
+   "thu hotel near the station is best",
+   "thu museum closes at 5",
+   "thu need a rail pass maybe",
+   "thu weather will probably be cold"
+  ],
+  [
+   "thu practicing scales 10 mins a day",
+   "thu barre chords still buzz",
+   "thu metronome at 80 is comfortable",
+   "thu learning a song by ear",
+   "thu strings need changing"
+  ],
+  [
+   "fri tomatoes need more sun",
+   "fri the fence is leaning after the storm",
+   "fri compost heap is finally ready",
+   "fri slugs ate the lettuce again",
+   "fri roses need pruning in feb"
+  ],
+  [
+   "fri the api is returning stale data",
+   "fri cache ttl was set way too high",
+   "fri the dashboard needs a loading state",
+   "fri demo is next thursday",
+   "fri tests are flaky on ci"
+  ],
+  [
+   "fri flights are cheaper on tuesdays apparently",
+   "fri hotel near the station is best",
+   "fri museum closes at 5",
+   "fri need a rail pass maybe",
+   "fri weather will probably be cold"
+  ],
+  [
+   "fri practicing scales 10 mins a day",
+   "fri barre chords still buzz",
+   "fri metronome at 80 is comfortable",
+   "fri learning a song by ear",
+   "fri strings need changing"
+  ],
+  [
+   "sat tomatoes need more sun",
+   "sat the fence is leaning after the storm",
+   "sat compost heap is finally ready",
+   "sat slugs ate the lettuce again",
+   "sat roses need pruning in feb"
+  ],
+  [
+   "sat the api is returning stale data",
+   "sat cache ttl was set way too high",
+   "sat the dashboard needs a loading state",
+   "sat demo is next thursday",
+   "sat tests are flaky on ci"
+  ],
+  [
+   "sat flights are cheaper on tuesdays apparently",
+   "sat hotel near the station is best",
+   "sat museum closes at 5",
+   "sat need a rail pass maybe",
+   "sat weather will probably be cold"
+  ],
+  [
+   "sat practicing scales 10 mins a day",
+   "sat barre chords still buzz",
+   "sat metronome at 80 is comfortable",
+   "sat learning a song by ear",
+   "sat strings need changing"
+  ],
+  [
+   "sun tomatoes need more sun",
+   "sun the fence is leaning after the storm",
+   "sun compost heap is finally ready",
+   "sun slugs ate the lettuce again",
+   "sun roses need pruning in feb"
+  ],
+  [
+   "sun the api is returning stale data",
+   "sun cache ttl was set way too high",
+   "sun the dashboard needs a loading state",
+   "sun demo is next thursday",
+   "sun tests are flaky on ci"
+  ],
+  [
+   "sun flights are cheaper on tuesdays apparently",
+   "sun hotel near the station is best",
+   "sun museum closes at 5",
+   "sun need a rail pass maybe",
+   "sun weather will probably be cold"
+  ],
+  [
+   "sun practicing scales 10 mins a day",
+   "sun barre chords still buzz",
+   "sun metronome at 80 is comfortable",
+   "sun learning a song by ear",
+   "sun strings need changing"
+  ],
+  [
+   "mon2 tomatoes need more sun",
+   "mon2 the fence is leaning after the storm",
+   "mon2 compost heap is finally ready",
+   "mon2 slugs ate the lettuce again",
+   "mon2 roses need pruning in feb"
+  ],
+  [
+   "mon2 the api is returning stale data",
+   "mon2 cache ttl was set way too high",
+   "mon2 the dashboard needs a loading state",
+   "mon2 demo is next thursday",
+   "mon2 tests are flaky on ci"
+  ],
+  [
+   "mon2 flights are cheaper on tuesdays apparently",
+   "mon2 hotel near the station is best",
+   "mon2 museum closes at 5",
+   "mon2 need a rail pass maybe",
+   "mon2 weather will probably be cold"
+  ],
+  [
+   "mon2 practicing scales 10 mins a day",
+   "mon2 barre chords still buzz",
+   "mon2 metronome at 80 is comfortable",
+   "mon2 learning a song by ear",
+   "mon2 strings need changing"
+  ],
+  [
+   "tue2 tomatoes need more sun",
+   "tue2 the fence is leaning after the storm",
+   "tue2 compost heap is finally ready",
+   "tue2 slugs ate the lettuce again",
+   "tue2 roses need pruning in feb"
+  ],
+  [
+   "tue2 the api is returning stale data",
+   "tue2 cache ttl was set way too high",
+   "tue2 the dashboard needs a loading state",
+   "tue2 demo is next thursday",
+   "tue2 tests are flaky on ci"
+  ],
+  [
+   "tue2 flights are cheaper on tuesdays apparently",
+   "tue2 hotel near the station is best",
+   "tue2 museum closes at 5",
+   "tue2 need a rail pass maybe",
+   "tue2 weather will probably be cold"
+  ],
+  [
+   "tue2 practicing scales 10 mins a day",
+   "tue2 barre chords still buzz",
+   "tue2 metronome at 80 is comfortable",
+   "tue2 learning a song by ear",
+   "tue2 strings need changing"
+  ],
+  [
+   "wed2 tomatoes need more sun",
+   "wed2 the fence is leaning after the storm",
+   "wed2 compost heap is finally ready",
+   "wed2 slugs ate the lettuce again",
+   "wed2 roses need pruning in feb"
+  ],
+  [
+   "wed2 the api is returning stale data",
+   "wed2 cache ttl was set way too high",
+   "wed2 the dashboard needs a loading state",
+   "wed2 demo is next thursday",
+   "wed2 tests are flaky on ci"
+  ],
+  [
+   "wed2 flights are cheaper on tuesdays apparently",
+   "wed2 hotel near the station is best",
+   "wed2 museum closes at 5",
+   "wed2 need a rail pass maybe",
+   "wed2 weather will probably be cold"
+  ],
+  [
+   "wed2 practicing scales 10 mins a day",
+   "wed2 barre chords still buzz",
+   "wed2 metronome at 80 is comfortable",
+   "wed2 learning a song by ear",
+   "wed2 strings need changing"
+  ]
+ ],
+ "tasks": [
+  "mon buy slug pellets",
+  "mon order compost bags",
+  "mon fix the cache ttl",
+  "mon write a test for the stale data",
+  "mon book the hotel",
+  "mon check passport expiry",
+  "mon buy new strings",
+  "mon find a teacher nearby",
+  "tue buy slug pellets",
+  "tue order compost bags",
+  "tue fix the cache ttl",
+  "tue write a test for the stale data",
+  "tue book the hotel",
+  "tue check passport expiry",
+  "tue buy new strings",
+  "tue find a teacher nearby",
+  "wed buy slug pellets",
+  "wed order compost bags",
+  "wed fix the cache ttl",
+  "wed write a test for the stale data",
+  "wed book the hotel",
+  "wed check passport expiry",
+  "wed buy new strings",
+  "wed find a teacher nearby",
+  "thu buy slug pellets",
+  "thu order compost bags",
+  "thu fix the cache ttl",
+  "thu write a test for the stale data",
+  "thu book the hotel",
+  "thu check passport expiry",
+  "thu buy new strings",
+  "thu find a teacher nearby",
+  "fri buy slug pellets",
+  "fri order compost bags",
+  "fri fix the cache ttl",
+  "fri write a test for the stale data",
+  "fri book the hotel",
+  "fri check passport expiry",
+  "fri buy new strings",
+  "fri find a teacher nearby",
+  "sat buy slug pellets",
+  "sat order compost bags",
+  "sat fix the cache ttl",
+  "sat write a test for the stale data",
+  "sat book the hotel",
+  "sat check passport expiry",
+  "sat buy new strings",
+  "sat find a teacher nearby",
+  "sun buy slug pellets",
+  "sun order compost bags",
+  "sun fix the cache ttl",
+  "sun write a test for the stale data",
+  "sun book the hotel",
+  "sun check passport expiry",
+  "sun buy new strings",
+  "sun find a teacher nearby",
+  "mon2 buy slug pellets",
+  "mon2 order compost bags",
+  "mon2 fix the cache ttl",
+  "mon2 write a test for the stale data",
+  "mon2 book the hotel",
+  "mon2 check passport expiry",
+  "mon2 buy new strings",
+  "mon2 find a teacher nearby",
+  "tue2 buy slug pellets",
+  "tue2 order compost bags",
+  "tue2 fix the cache ttl",
+  "tue2 write a test for the stale data",
+  "tue2 book the hotel",
+  "tue2 check passport expiry",
+  "tue2 buy new strings",
+  "tue2 find a teacher nearby",
+  "wed2 buy slug pellets",
+  "wed2 order compost bags",
+  "wed2 fix the cache ttl",
+  "wed2 write a test for the stale data",
+  "wed2 book the hotel",
+  "wed2 check passport expiry",
+  "wed2 buy new strings",
+  "wed2 find a teacher nearby"
+ ],
+ "not_tasks": [
+  "mon tomatoes need more sun",
+  "mon the api is returning stale data",
+  "mon flights are cheaper on tuesdays apparently",
+  "mon practicing scales 10 mins a day",
+  "tue tomatoes need more sun",
+  "tue the api is returning stale data",
+  "tue flights are cheaper on tuesdays apparently",
+  "tue practicing scales 10 mins a day",
+  "wed tomatoes need more sun",
+  "wed the api is returning stale data",
+  "wed flights are cheaper on tuesdays apparently",
+  "wed practicing scales 10 mins a day",
+  "thu tomatoes need more sun",
+  "thu the api is returning stale data",
+  "thu flights are cheaper on tuesdays apparently",
+  "thu practicing scales 10 mins a day",
+  "fri tomatoes need more sun",
+  "fri the api is returning stale data",
+  "fri flights are cheaper on tuesdays apparently",
+  "fri practicing scales 10 mins a day",
+  "sat tomatoes need more sun",
+  "sat the api is returning stale data",
+  "sat flights are cheaper on tuesdays apparently",
+  "sat practicing scales 10 mins a day",
+  "sun tomatoes need more sun",
+  "sun the api is returning stale data",
+  "sun flights are cheaper on tuesdays apparently",
+  "sun practicing scales 10 mins a day",
+  "mon2 tomatoes need more sun",
+  "mon2 the api is returning stale data",
+  "mon2 flights are cheaper on tuesdays apparently",
+  "mon2 practicing scales 10 mins a day",
+  "tue2 tomatoes need more sun",
+  "tue2 the api is returning stale data",
+  "tue2 flights are cheaper on tuesdays apparently",
+  "tue2 practicing scales 10 mins a day",
+  "wed2 tomatoes need more sun",
+  "wed2 the api is returning stale data",
+  "wed2 flights are cheaper on tuesdays apparently",
+  "wed2 practicing scales 10 mins a day"
+ ],
+ "must_stay": []
+}

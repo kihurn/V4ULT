@@ -1,0 +1,25 @@
+{
+ "groups": [
+  [
+   "she liked the onboarding doc",
+   "wants me to lead the next release",
+   "feedback: speak up more in the big meetings"
+  ],
+  [
+   "worried about on call load",
+   "write up on-call proposal"
+  ]
+ ],
+ "tasks": [
+  "write up on-call proposal",
+  "follow up in 2 weeks if nothing"
+ ],
+ "not_tasks": [
+  "she liked the onboarding doc",
+  "feedback: speak up more in the big meetings",
+  "she'll talk to HR about the title thing, idk when"
+ ],
+ "must_stay": [
+  "[[Rota]]"
+ ]
+}

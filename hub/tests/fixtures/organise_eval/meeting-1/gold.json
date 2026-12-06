@@ -1,0 +1,22 @@
+{
+ "groups": [
+  [
+   "present: sam, lee, ana, me",
+   "ana says the beta slipped a week",
+   "lee: login bug is fixed, needs retest",
+   "sam wants a demo for the board on the 20th",
+   "decided: no new features until beta ships"
+  ]
+ ],
+ "tasks": [
+  "retest login on android",
+  "sam to send board deck outline",
+  "i book the demo room"
+ ],
+ "not_tasks": [
+  "ana says the beta slipped a week",
+  "decided: no new features until beta ships",
+  "next meeting same time next week"
+ ],
+ "must_stay": []
+}

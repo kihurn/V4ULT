@@ -1,0 +1,11 @@
+{
+ "groups": [],
+ "tasks": [],
+ "not_tasks": [],
+ "must_stay": [
+  "## Fiction",
+  "## Non-fiction",
+  "## Next"
+ ],
+ "structured": true
+}

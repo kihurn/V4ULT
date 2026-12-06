@@ -1,0 +1,29 @@
+{
+ "groups": [
+  [
+   "monet, renoir, degas, pissarro",
+   "started 1870s in paris",
+   "rejected by the salon so they held their own show in 1874"
+  ],
+  [
+   "short visible brushstrokes",
+   "painting outdoors (en plein air)",
+   "light and colour over detail"
+  ],
+  [
+   "broke from academic painting",
+   "paved the way for post impressionism"
+  ]
+ ],
+ "tasks": [
+  "pick a painting for the essay"
+ ],
+ "not_tasks": [
+  "started 1870s in paris",
+  "painting outdoors (en plein air)",
+  "essay due the 12th, 1500 words"
+ ],
+ "must_stay": [
+  "https://example.com/museum/impression-sunrise"
+ ]
+}

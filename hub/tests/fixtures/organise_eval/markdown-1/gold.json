@@ -1,0 +1,11 @@
+{
+ "groups": [],
+ "tasks": [],
+ "not_tasks": [],
+ "must_stay": [
+  "## Flights",
+  "## To do",
+  "[[Visa notes]]"
+ ],
+ "structured": true
+}

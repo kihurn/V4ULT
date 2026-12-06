@@ -1,0 +1,44 @@
+{
+ "groups": [
+  [
+   "3 tshirts",
+   "2 jeans",
+   "rain jacket",
+   "swim shorts",
+   "socks x5"
+  ],
+  [
+   "phone charger",
+   "adapter (eu)",
+   "kindle",
+   "headphones"
+  ],
+  [
+   "passport!!",
+   "sunscreen"
+  ],
+  [
+   "print boarding pass",
+   "check in online 24h before"
+  ]
+ ],
+ "tasks": [
+  "3 tshirts",
+  "2 jeans",
+  "rain jacket",
+  "swim shorts",
+  "phone charger",
+  "adapter (eu)",
+  "kindle",
+  "headphones",
+  "passport!!",
+  "sunscreen",
+  "print boarding pass",
+  "check in online 24h before"
+ ],
+ "not_tasks": [
+  "socks x5",
+  "flight at 6am so sleep early"
+ ],
+ "must_stay": []
+}

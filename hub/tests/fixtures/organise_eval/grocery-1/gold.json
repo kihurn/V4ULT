@@ -1,0 +1,35 @@
+{
+ "groups": [
+  [
+   "milk",
+   "eggs (12)",
+   "bread",
+   "bananas",
+   "coffee",
+   "chicken thighs",
+   "rice",
+   "tinned tomatos",
+   "cheese, the strong one",
+   "yoghurt",
+   "toilet roll!!",
+   "dont forget the bin bags"
+  ]
+ ],
+ "tasks": [
+  "milk",
+  "eggs (12)",
+  "bread",
+  "bananas",
+  "chicken thighs",
+  "rice",
+  "tinned tomatos",
+  "cheese, the strong one",
+  "yoghurt",
+  "toilet roll!!",
+  "dont forget the bin bags"
+ ],
+ "not_tasks": [
+  "coffee"
+ ],
+ "must_stay": []
+}

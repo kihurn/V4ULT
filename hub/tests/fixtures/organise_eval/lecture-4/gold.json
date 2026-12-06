@@ -1,0 +1,26 @@
+{
+ "groups": [
+  [
+   "fcfs: simple but convoy effect",
+   "sjf: optimal avg wait but needs to know burst time",
+   "round robin: time quantum, fair",
+   "if quantum too big it becomes fcfs",
+   "if too small, too much context switching"
+  ],
+  [
+   "starvation is the issue",
+   "fix = aging"
+  ]
+ ],
+ "tasks": [
+  "finish lab 3 (implement round robin)",
+  "ask prof why linux uses cfs now"
+ ],
+ "not_tasks": [
+  "fcfs: simple but convoy effect",
+  "fix = aging",
+  "midterm covers up to deadlocks",
+  "sign up for the tutorial slot"
+ ],
+ "must_stay": []
+}

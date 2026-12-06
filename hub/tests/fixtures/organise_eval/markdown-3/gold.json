@@ -1,0 +1,11 @@
+{
+ "groups": [],
+ "tasks": [],
+ "not_tasks": [],
+ "must_stay": [
+  "## Before",
+  "## After",
+  "https://example.com/announce"
+ ],
+ "structured": true
+}

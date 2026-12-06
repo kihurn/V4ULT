@@ -1,0 +1,24 @@
+{
+ "groups": [
+  [
+   "protein shake stuff: whey, bananas, peanut butter"
+  ],
+  [
+   "thinking about learning rust this winter",
+   "book: the pragmatic programmer, ch 3 was good",
+   "read ch 4 tonight"
+  ]
+ ],
+ "tasks": [
+  "email priya about the invoice",
+  "return bike lights before the 30th",
+  "read ch 4 tonight",
+  "protein shake stuff: whey, bananas, peanut butter"
+ ],
+ "not_tasks": [
+  "standup went ok, nothing blocked",
+  "book train tickets for the 14th",
+  "the new bike lights are too bright, return them?"
+ ],
+ "must_stay": []
+}

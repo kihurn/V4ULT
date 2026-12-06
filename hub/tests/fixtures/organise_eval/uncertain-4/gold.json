@@ -1,0 +1,22 @@
+{
+ "groups": [
+  [
+   "sat: market in the morning, unless it rains",
+   "check the weather forecast"
+  ],
+  [
+   "sun: maybe the lake, maybe not, depends on sam",
+   "text sam about sunday"
+  ]
+ ],
+ "tasks": [
+  "text sam about sunday",
+  "check the weather forecast"
+ ],
+ "not_tasks": [
+  "idk if the car is free",
+  "lunch maybe at 1, or 2??",
+  "could try the new climbing gym?? they have a day pass i think"
+ ],
+ "must_stay": []
+}

@@ -1,0 +1,409 @@
+{
+ "groups": [
+  [
+   "mon rent and food take most of it",
+   "mon subscriptions add up to 60 a month",
+   "mon the gym is worth it",
+   "mon savings goal is 2k by june",
+   "mon dont forget the annual insurance"
+  ],
+  [
+   "mon this months pick is a long one",
+   "mon half the group hasnt started",
+   "mon meeting is at jos place",
+   "mon discuss the ending first",
+   "mon next pick should be shorter"
+  ],
+  [
+   "mon service due soon",
+   "mon brakes squeak when cold",
+   "mon tyre pressure was low",
+   "mon insurance renews in march",
+   "mon parking permit expires"
+  ],
+  [
+   "mon the parser handles nested lists now",
+   "mon edge case with tabs still broken",
+   "mon need a better name",
+   "mon readme is outdated",
+   "mon maybe add a cli flag for quiet mode"
+  ],
+  [
+   "tue rent and food take most of it",
+   "tue subscriptions add up to 60 a month",
+   "tue the gym is worth it",
+   "tue savings goal is 2k by june",
+   "tue dont forget the annual insurance"
+  ],
+  [
+   "tue this months pick is a long one",
+   "tue half the group hasnt started",
+   "tue meeting is at jos place",
+   "tue discuss the ending first",
+   "tue next pick should be shorter"
+  ],
+  [
+   "tue service due soon",
+   "tue brakes squeak when cold",
+   "tue tyre pressure was low",
+   "tue insurance renews in march",
+   "tue parking permit expires"
+  ],
+  [
+   "tue the parser handles nested lists now",
+   "tue edge case with tabs still broken",
+   "tue need a better name",
+   "tue readme is outdated",
+   "tue maybe add a cli flag for quiet mode"
+  ],
+  [
+   "wed rent and food take most of it",
+   "wed subscriptions add up to 60 a month",
+   "wed the gym is worth it",
+   "wed savings goal is 2k by june",
+   "wed dont forget the annual insurance"
+  ],
+  [
+   "wed this months pick is a long one",
+   "wed half the group hasnt started",
+   "wed meeting is at jos place",
+   "wed discuss the ending first",
+   "wed next pick should be shorter"
+  ],
+  [
+   "wed service due soon",
+   "wed brakes squeak when cold",
+   "wed tyre pressure was low",
+   "wed insurance renews in march",
+   "wed parking permit expires"
+  ],
+  [
+   "wed the parser handles nested lists now",
+   "wed edge case with tabs still broken",
+   "wed need a better name",
+   "wed readme is outdated",
+   "wed maybe add a cli flag for quiet mode"
+  ],
+  [
+   "thu rent and food take most of it",
+   "thu subscriptions add up to 60 a month",
+   "thu the gym is worth it",
+   "thu savings goal is 2k by june",
+   "thu dont forget the annual insurance"
+  ],
+  [
+   "thu this months pick is a long one",
+   "thu half the group hasnt started",
+   "thu meeting is at jos place",
+   "thu discuss the ending first",
+   "thu next pick should be shorter"
+  ],
+  [
+   "thu service due soon",
+   "thu brakes squeak when cold",
+   "thu tyre pressure was low",
+   "thu insurance renews in march",
+   "thu parking permit expires"
+  ],
+  [
+   "thu the parser handles nested lists now",
+   "thu edge case with tabs still broken",
+   "thu need a better name",
+   "thu readme is outdated",
+   "thu maybe add a cli flag for quiet mode"
+  ],
+  [
+   "fri rent and food take most of it",
+   "fri subscriptions add up to 60 a month",
+   "fri the gym is worth it",
+   "fri savings goal is 2k by june",
+   "fri dont forget the annual insurance"
+  ],
+  [
+   "fri this months pick is a long one",
+   "fri half the group hasnt started",
+   "fri meeting is at jos place",
+   "fri discuss the ending first",
+   "fri next pick should be shorter"
+  ],
+  [
+   "fri service due soon",
+   "fri brakes squeak when cold",
+   "fri tyre pressure was low",
+   "fri insurance renews in march",
+   "fri parking permit expires"
+  ],
+  [
+   "fri the parser handles nested lists now",
+   "fri edge case with tabs still broken",
+   "fri need a better name",
+   "fri readme is outdated",
+   "fri maybe add a cli flag for quiet mode"
+  ],
+  [
+   "sat rent and food take most of it",
+   "sat subscriptions add up to 60 a month",
+   "sat the gym is worth it",
+   "sat savings goal is 2k by june",
+   "sat dont forget the annual insurance"
+  ],
+  [
+   "sat this months pick is a long one",
+   "sat half the group hasnt started",
+   "sat meeting is at jos place",
+   "sat discuss the ending first",
+   "sat next pick should be shorter"
+  ],
+  [
+   "sat service due soon",
+   "sat brakes squeak when cold",
+   "sat tyre pressure was low",
+   "sat insurance renews in march",
+   "sat parking permit expires"
+  ],
+  [
+   "sat the parser handles nested lists now",
+   "sat edge case with tabs still broken",
+   "sat need a better name",
+   "sat readme is outdated",
+   "sat maybe add a cli flag for quiet mode"
+  ],
+  [
+   "sun rent and food take most of it",
+   "sun subscriptions add up to 60 a month",
+   "sun the gym is worth it",
+   "sun savings goal is 2k by june",
+   "sun dont forget the annual insurance"
+  ],
+  [
+   "sun this months pick is a long one",
+   "sun half the group hasnt started",
+   "sun meeting is at jos place",
+   "sun discuss the ending first",
+   "sun next pick should be shorter"
+  ],
+  [
+   "sun service due soon",
+   "sun brakes squeak when cold",
+   "sun tyre pressure was low",
+   "sun insurance renews in march",
+   "sun parking permit expires"
+  ],
+  [
+   "sun the parser handles nested lists now",
+   "sun edge case with tabs still broken",
+   "sun need a better name",
+   "sun readme is outdated",
+   "sun maybe add a cli flag for quiet mode"
+  ],
+  [
+   "mon2 rent and food take most of it",
+   "mon2 subscriptions add up to 60 a month",
+   "mon2 the gym is worth it",
+   "mon2 savings goal is 2k by june",
+   "mon2 dont forget the annual insurance"
+  ],
+  [
+   "mon2 this months pick is a long one",
+   "mon2 half the group hasnt started",
+   "mon2 meeting is at jos place",
+   "mon2 discuss the ending first",
+   "mon2 next pick should be shorter"
+  ],
+  [
+   "mon2 service due soon",
+   "mon2 brakes squeak when cold",
+   "mon2 tyre pressure was low",
+   "mon2 insurance renews in march",
+   "mon2 parking permit expires"
+  ],
+  [
+   "mon2 the parser handles nested lists now",
+   "mon2 edge case with tabs still broken",
+   "mon2 need a better name",
+   "mon2 readme is outdated",
+   "mon2 maybe add a cli flag for quiet mode"
+  ],
+  [
+   "tue2 rent and food take most of it",
+   "tue2 subscriptions add up to 60 a month",
+   "tue2 the gym is worth it",
+   "tue2 savings goal is 2k by june",
+   "tue2 dont forget the annual insurance"
+  ],
+  [
+   "tue2 this months pick is a long one",
+   "tue2 half the group hasnt started",
+   "tue2 meeting is at jos place",
+   "tue2 discuss the ending first",
+   "tue2 next pick should be shorter"
+  ],
+  [
+   "tue2 service due soon",
+   "tue2 brakes squeak when cold",
+   "tue2 tyre pressure was low",
+   "tue2 insurance renews in march",
+   "tue2 parking permit expires"
+  ],
+  [
+   "tue2 the parser handles nested lists now",
+   "tue2 edge case with tabs still broken",
+   "tue2 need a better name",
+   "tue2 readme is outdated",
+   "tue2 maybe add a cli flag for quiet mode"
+  ],
+  [
+   "wed2 rent and food take most of it",
+   "wed2 subscriptions add up to 60 a month",
+   "wed2 the gym is worth it",
+   "wed2 savings goal is 2k by june",
+   "wed2 dont forget the annual insurance"
+  ],
+  [
+   "wed2 this months pick is a long one",
+   "wed2 half the group hasnt started",
+   "wed2 meeting is at jos place",
+   "wed2 discuss the ending first",
+   "wed2 next pick should be shorter"
+  ],
+  [
+   "wed2 service due soon",
+   "wed2 brakes squeak when cold",
+   "wed2 tyre pressure was low",
+   "wed2 insurance renews in march",
+   "wed2 parking permit expires"
+  ],
+  [
+   "wed2 the parser handles nested lists now",
+   "wed2 edge case with tabs still broken",
+   "wed2 need a better name",
+   "wed2 readme is outdated",
+   "wed2 maybe add a cli flag for quiet mode"
+  ]
+ ],
+ "tasks": [
+  "mon cancel the two unused subscriptions",
+  "mon buy a budgeting notebook",
+  "mon finish chapter 12",
+  "mon buy snacks for the meeting",
+  "mon book the service",
+  "mon buy a tyre gauge",
+  "mon fix the tab bug",
+  "mon update the readme",
+  "tue cancel the two unused subscriptions",
+  "tue buy a budgeting notebook",
+  "tue finish chapter 12",
+  "tue buy snacks for the meeting",
+  "tue book the service",
+  "tue buy a tyre gauge",
+  "tue fix the tab bug",
+  "tue update the readme",
+  "wed cancel the two unused subscriptions",
+  "wed buy a budgeting notebook",
+  "wed finish chapter 12",
+  "wed buy snacks for the meeting",
+  "wed book the service",
+  "wed buy a tyre gauge",
+  "wed fix the tab bug",
+  "wed update the readme",
+  "thu cancel the two unused subscriptions",
+  "thu buy a budgeting notebook",
+  "thu finish chapter 12",
+  "thu buy snacks for the meeting",
+  "thu book the service",
+  "thu buy a tyre gauge",
+  "thu fix the tab bug",
+  "thu update the readme",
+  "fri cancel the two unused subscriptions",
+  "fri buy a budgeting notebook",
+  "fri finish chapter 12",
+  "fri buy snacks for the meeting",
+  "fri book the service",
+  "fri buy a tyre gauge",
+  "fri fix the tab bug",
+  "fri update the readme",
+  "sat cancel the two unused subscriptions",
+  "sat buy a budgeting notebook",
+  "sat finish chapter 12",
+  "sat buy snacks for the meeting",
+  "sat book the service",
+  "sat buy a tyre gauge",
+  "sat fix the tab bug",
+  "sat update the readme",
+  "sun cancel the two unused subscriptions",
+  "sun buy a budgeting notebook",
+  "sun finish chapter 12",
+  "sun buy snacks for the meeting",
+  "sun book the service",
+  "sun buy a tyre gauge",
+  "sun fix the tab bug",
+  "sun update the readme",
+  "mon2 cancel the two unused subscriptions",
+  "mon2 buy a budgeting notebook",
+  "mon2 finish chapter 12",
+  "mon2 buy snacks for the meeting",
+  "mon2 book the service",
+  "mon2 buy a tyre gauge",
+  "mon2 fix the tab bug",
+  "mon2 update the readme",
+  "tue2 cancel the two unused subscriptions",
+  "tue2 buy a budgeting notebook",
+  "tue2 finish chapter 12",
+  "tue2 buy snacks for the meeting",
+  "tue2 book the service",
+  "tue2 buy a tyre gauge",
+  "tue2 fix the tab bug",
+  "tue2 update the readme",
+  "wed2 cancel the two unused subscriptions",
+  "wed2 buy a budgeting notebook",
+  "wed2 finish chapter 12",
+  "wed2 buy snacks for the meeting",
+  "wed2 book the service",
+  "wed2 buy a tyre gauge",
+  "wed2 fix the tab bug",
+  "wed2 update the readme"
+ ],
+ "not_tasks": [
+  "mon rent and food take most of it",
+  "mon this months pick is a long one",
+  "mon service due soon",
+  "mon the parser handles nested lists now",
+  "tue rent and food take most of it",
+  "tue this months pick is a long one",
+  "tue service due soon",
+  "tue the parser handles nested lists now",
+  "wed rent and food take most of it",
+  "wed this months pick is a long one",
+  "wed service due soon",
+  "wed the parser handles nested lists now",
+  "thu rent and food take most of it",
+  "thu this months pick is a long one",
+  "thu service due soon",
+  "thu the parser handles nested lists now",
+  "fri rent and food take most of it",
+  "fri this months pick is a long one",
+  "fri service due soon",
+  "fri the parser handles nested lists now",
+  "sat rent and food take most of it",
+  "sat this months pick is a long one",
+  "sat service due soon",
+  "sat the parser handles nested lists now",
+  "sun rent and food take most of it",
+  "sun this months pick is a long one",
+  "sun service due soon",
+  "sun the parser handles nested lists now",
+  "mon2 rent and food take most of it",
+  "mon2 this months pick is a long one",
+  "mon2 service due soon",
+  "mon2 the parser handles nested lists now",
+  "tue2 rent and food take most of it",
+  "tue2 this months pick is a long one",
+  "tue2 service due soon",
+  "tue2 the parser handles nested lists now",
+  "wed2 rent and food take most of it",
+  "wed2 this months pick is a long one",
+  "wed2 service due soon",
+  "wed2 the parser handles nested lists now"
+ ],
+ "must_stay": []
+}

@@ -1,0 +1,31 @@
+{
+ "groups": [
+  [
+   "dedupe keeping order",
+   "works bc set.add returns None",
+   "slow for unhashables"
+  ],
+  [
+   "dict.fromkeys is simpler, use that",
+   "replace dedupe in utils.py"
+  ]
+ ],
+ "tasks": [
+  "replace dedupe in utils.py"
+ ],
+ "not_tasks": [
+  "works bc set.add returns None",
+  "slow for unhashables"
+ ],
+ "must_stay": [
+  "def dedupe(xs):",
+  "    seen = set()",
+  "    return [x for x in xs if not (x in seen or seen.add(x))]",
+  "Counter(\"banana\").most_common(1)",
+  "| method | order kept | speed |",
+  "|--------|-----------|-------|",
+  "| set()  | no        | fast  |",
+  "| dict.fromkeys | yes | fast  |",
+  "[[Python tips]] https://example.com/py/dedupe"
+ ]
+}

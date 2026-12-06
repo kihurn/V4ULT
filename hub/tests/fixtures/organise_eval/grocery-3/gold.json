@@ -1,0 +1,26 @@
+{
+ "groups": [
+  [
+   "starters: hummus, pitta, olives",
+   "main: lamb tagine, couscous",
+   "need: lamb shoulder 1.5kg, apricots, almonds, ras el hanout",
+   "veg: carrots, onions, coriander",
+   "drinks: 2 red, 1 white, sparkling water",
+   "ice"
+  ]
+ ],
+ "tasks": [
+  "need: lamb shoulder 1.5kg, apricots, almonds, ras el hanout",
+  "veg: carrots, onions, coriander",
+  "drinks: 2 red, 1 white, sparkling water",
+  "order lamb from the butcher by thurs",
+  "borrow big pot from kay",
+  "ice"
+ ],
+ "not_tasks": [
+  "dinner party list for sat (6 ppl)"
+ ],
+ "must_stay": [
+  "https://example.com/tagine-recipe"
+ ]
+}

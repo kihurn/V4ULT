@@ -1,0 +1,28 @@
+{
+ "groups": [
+  [
+   "ms okafor - maths",
+   "doing well, a bit rushed on word problems",
+   "suggests 10 min practice a night",
+   "find some word problem worksheets"
+  ],
+  [
+   "mr hale - science",
+   "loves the practicals",
+   "needs to hand in homework on time",
+   "set a homework reminder on the fridge"
+  ]
+ ],
+ "tasks": [
+  "find some word problem worksheets",
+  "set a homework reminder on the fridge"
+ ],
+ "not_tasks": [
+  "loves the practicals",
+  "doing well, a bit rushed on word problems",
+  "sign the trip form"
+ ],
+ "must_stay": [
+  "https://example.com/school/trip-info"
+ ]
+}

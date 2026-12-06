@@ -1,0 +1,32 @@
+{
+ "groups": [
+  [
+   "symptom: the second device never pulls changes",
+   "checked the etag header, its always the same",
+   "returns 304 even after edits",
+   "so the etag is only built from the id"
+  ],
+  [
+   "include mtime in the etag",
+   "add a regression test"
+  ]
+ ],
+ "tasks": [
+  "include mtime in the etag",
+  "add a regression test"
+ ],
+ "not_tasks": [
+  "symptom: the second device never pulls changes",
+  "so the etag is only built from the id"
+ ],
+ "must_stay": [
+  "curl -i -H \"If-None-Match: abc123\" http://localhost:8767/app/v1/notes",
+  "```bash",
+  "```",
+  "| field | before | after |",
+  "|-------|--------|-------|",
+  "| etag  | abc123 | abc123 |",
+  "| mtime | 100    | 250    |",
+  "[[Sync design]]"
+ ]
+}
