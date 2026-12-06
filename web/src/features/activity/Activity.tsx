@@ -7,7 +7,7 @@ import { useEventSheet } from '../calendar/EventSheet'
 import type { Calendar } from '../calendar/useCalendar'
 import type { LocalDoc } from '../../sync/db'
 import type { SyncStatus } from '../../sync/useSync'
-import { blankDraft, displayTitle, isAssistant, preview } from '../notes/notes'
+import { blankDraft, displayTitle, isAssistant, isTask, preview } from '../notes/notes'
 import { ReminderRow } from '../reminders/RemindersView'
 import { groupReminders, localDay, stem, useToday, type Reminder } from '../reminders/reminders'
 import { plain } from '../search/searchLocal'
@@ -87,7 +87,7 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
   const recent = useMemo(
     () =>
       docs
-        .filter((d) => !isAssistant(d.path) && !blankDraft(d))
+        .filter((d) => !isAssistant(d.path) && !isTask(d.path) && !blankDraft(d))
         .sort((a, b) => b.modified - a.modified)
         .slice(0, 5),
     [docs],
