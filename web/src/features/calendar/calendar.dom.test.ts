@@ -66,6 +66,7 @@ beforeEach(() => {
     const forced = route?.(method)
     if (forced) return forced
     if (method === 'GET') return reply({ synced_at: syncedAt, error: hubError, events })
+    if (method === 'POST') return new Response(null, { status: 202 })
     const key = decodeURIComponent(url.slice('/app/v1/calendar/'.length))
     const target = events.find((e) => e.key === key)!
     const { completed, ...shared } = body as Partial<CalendarEvent>
@@ -89,7 +90,8 @@ const sync = { state: 'synced', pending: 0, conflicts: [], tooLarge: [], denied:
 const none = () => {}
 let docs: { path: string; text: string }[] = []
 const create = vi.fn(async (_path: string, _text: string) => {})
-const store = { create, paths: async () => [] } as unknown as Store
+const saveLocal = vi.fn(async (_path: string, _text: string, _base?: string) => {})
+const store = { create, saveLocal, paths: async () => [] } as unknown as Store
 function Screen({ view }: { view: 'activity' | 'reminders' }) {
   const calendar = useCalendar()
   const [draft, setDraft] = useState(EMPTY_REMINDER_DRAFT)
@@ -225,38 +227,78 @@ it('judges the synced range by when the list was synced, not by today', async ()
   expect(week().textContent).toContain('Nothing that week.')
 })
 
-it('lists every upcoming event in Reminders, by day, and opens its sheet', async () => {
+const showCalendar = () => click('Calendar', host.querySelector('[role=tablist]')!)
+const cell = (label: string) => host.querySelector<HTMLButtonElement>(`.month-day[aria-label^="${label}"]`)!
+
+it('shows the month with marked days, the chosen day and what comes up', async () => {
+  docs = [{ path: 'Tasks/Call.md', text: '---\ntype: task\nstatus: todo\ndue: 2026-12-05\nremind: 2026-12-05T08:00\nends: 2026-12-05T09:00\n---\n- [ ] x\n' }]
   await mount('reminders')
-  const list = section('Calendar')!
-  // One card by month, the day in a column of its own.
-  expect([...list.querySelectorAll('.month-label')].map((h) => h.textContent)).toEqual(['December 2026'])
-  const gutters = [...list.querySelectorAll('.date-gutter')].map((g) => g.textContent)
-  expect(gutters[0]).toBe('Today')
-  expect(gutters).toHaveLength(3)
-  expect(list.querySelectorAll('.chip')).toHaveLength(0)
-  expect(titles(list)).toEqual(['Lecture', 'Trip', 'Seminar']) // Essay is under Deadlines only
-  await click('Trip', list)
-  await click('deadline', dialog())
-  expect(patches()[0].body).toEqual({ category: 'deadline' })
-  expect(titles(section('Deadlines'))).toEqual(['Fee', 'Essay', 'Trip'])
-  expect(titles(section('Calendar'))).toEqual(['Lecture', 'Seminar'])
+  expect(section('Deadlines')).not.toBeNull()
+  await showCalendar()
+  expect(section('Deadlines')).toBeNull()
+  expect(host.querySelector('.month-bar h2')!.textContent).toBe('December 2026')
+  // Monday first, last month's days muted.
+  expect([...host.querySelectorAll('.month-weekday')].map((d) => d.textContent).join(' ')).toBe('Mo Tu We Th Fr Sa Su')
+  expect(host.querySelector('.month-day')!.classList.contains('is-other')).toBe(true)
+  const today = cell('Tuesday 1 December')
+  expect(today.classList.contains('is-today')).toBe(true)
+  expect(today.querySelectorAll('.dot-deadline, .dot-event')).toHaveLength(2)
+  expect(cell('Saturday 5 December').querySelectorAll('.dot-event')).toHaveLength(1)
+  expect(cell('Wednesday 2 December').querySelector('.month-dots span')).toBeNull()
+  expect(titles(section('Items, 1 December'))).toEqual(['Lecture', 'Essay'])
+  expect([...section('Items, 1 December')!.querySelectorAll('li')].map((li) => li.className.trim())).toEqual([
+    'day-entry is-event',
+    'day-entry is-deadline',
+  ])
+  expect(section('Items, 1 December')!.querySelectorAll('[role=checkbox]')).toHaveLength(1)
+  expect(titles(section('Upcoming'))).toEqual(['Lecture', 'Essay', 'Trip', 'Call', 'Seminar'])
+  // A tap in Upcoming goes to that day.
+  await click('Trip', section('Upcoming')!)
+  expect(titles(section('Items, 5 December'))).toEqual(['Trip', 'Call'])
+  expect([...section('Items, 5 December')!.querySelectorAll('.row-meta')].map((m) => m.textContent)).toEqual([
+    'All day',
+    '08:00 – 09:00',
+  ])
+  await act(async () => cell('Tuesday 8 December').click())
+  expect(titles(section('Items, 8 December'))).toEqual(['Seminar'])
 })
 
-it('shows two weeks of the calendar in Reminders, then the rest on request', async () => {
+it('turns an iCloud event into a deadline, and a vault task into an event, from the calendar', async () => {
+  docs = [{ path: 'Tasks/Call.md', text: '---\ntype: task\nstatus: todo\ncategory: deadline\ndue: 2026-12-05\n---\n- [ ] x\n' }]
+  await mount('reminders')
+  await showCalendar()
+  await click('Trip: event', section('Upcoming')!)
+  expect(patches()[0].body).toEqual({ category: 'deadline' })
+  expect(section('Upcoming')!.querySelector('li:nth-child(3)')!.className).toContain('is-deadline')
+  await click('Call: deadline', section('Upcoming')!)
+  expect(saveLocal).toHaveBeenLastCalledWith(
+    'Tasks/Call.md',
+    '---\ntype: task\nstatus: todo\ncategory: event\ndue: 2026-12-05\n---\n- [ ] x\n',
+    undefined,
+  )
+})
+
+it('starts a reminder on the chosen day from the calendar', async () => {
+  await mount('reminders')
+  await showCalendar()
+  await act(async () => cell('Wednesday 9 December').click())
+  await click('New reminder', section('Items, 9 December')!)
+  expect(host.querySelector<HTMLInputElement>('input[type=date]')!.value).toBe('2026-12-09')
+  expect(button('Deadlines', host.querySelector('[role=tablist]')!).getAttribute('aria-selected')).toBe('true')
+})
+
+it('lists only the next two weeks under Upcoming', async () => {
   events.push(event('Edge', '2026-12-14'), event('Far', '2026-12-15'))
   await mount('reminders')
-  expect(titles(section('Calendar'))).toEqual(['Lecture', 'Trip', 'Seminar', 'Edge'])
-  await click('Show 1 more event', section('Calendar')!)
-  expect(titles(section('Calendar'))).toEqual(['Lecture', 'Trip', 'Seminar', 'Edge', 'Far'])
-  expect(button('Show 1 more')).toBeUndefined()
-  await click('Show less', section('Calendar')!)
-  expect(titles(section('Calendar'))).toEqual(['Lecture', 'Trip', 'Seminar', 'Edge'])
+  await showCalendar()
+  expect(titles(section('Upcoming'))).toEqual(['Lecture', 'Essay', 'Trip', 'Seminar', 'Edge'])
 })
 
 it('says why there is no calendar in Reminders when none is loaded', async () => {
   route = () => reply({}, 500)
   await mount('reminders')
-  expect(section('Calendar')!.textContent).toContain('Calendar could not be loaded.')
+  await showCalendar()
+  expect(host.querySelector('.month-view')!.textContent).toContain('Calendar could not be loaded.')
   expect(host.querySelectorAll('[role=alert]')).toHaveLength(1)
 })
 
@@ -406,12 +448,14 @@ it('offers only Event and Deadline, and shows what an older hub calls urgent as 
   ])
   // Every row here is a deadline: no chip says so again.
   expect(section('Deadlines')!.querySelectorAll('.chip')).toHaveLength(0)
-  expect(titles(section('Calendar'))).toContain('Bank holiday')
-  expect(section('Calendar')!.querySelector('.is-deadline')).toBeNull()
   await act(async () => host.querySelector<HTMLButtonElement>('.reminder-open')!.click())
   const picker = dialog().querySelector('.categories')!
   expect([...picker.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['event', 'deadline'])
   expect(pressed(picker)).toBe('deadline')
+  await act(async () => dialog().querySelector<HTMLButtonElement>('.dialog-close, [aria-label=Close]')?.click())
+  await showCalendar()
+  const holiday = [...section('Upcoming')!.querySelectorAll('li')].find((li) => li.textContent!.includes('Bank holiday'))!
+  expect(holiday.className).toBe('day-entry is-event')
 })
 
 it('shows the notification switch as on when the hub leaves it out', async () => {
@@ -421,27 +465,40 @@ it('shows the notification switch as on when the hub leaves it out', async () =>
   expect(dialog().querySelector('[role=switch]')!.getAttribute('aria-checked')).toBe('true')
 })
 
-it('quick adds an event by default, a deadline when chosen, with exactly these bytes', async () => {
+it('quick adds an all-day deadline today by default, a timed event when chosen, with exactly these bytes', async () => {
   await mount('reminders')
   const form = () => host.querySelector('.quick-add')!
-  expect(pressed(form())).toBe('event')
+  const allDay = () => form().querySelector<HTMLButtonElement>('.all-day')!
+  const times = () => [...form().querySelectorAll<HTMLInputElement>('input[type=time]')].map((t) => t.value)
+  expect(pressed(form())).toBe('deadline')
+  expect(host.querySelector<HTMLInputElement>('input[type=date]')!.value).toBe('2026-12-01')
+  expect(allDay().getAttribute('aria-checked')).toBe('true')
+  expect(button('Add reminder').disabled).toBe(true)
   await type('[aria-label="New reminder"]', 'Call home')
   await click('Add reminder')
   expect(create).toHaveBeenLastCalledWith(
     'Tasks/Call home.md',
-    '---\ntype: task\nstatus: todo\ncategory: event\n---\n- [ ] Call home\n',
+    '---\ntype: task\nstatus: todo\ncategory: deadline\ndue: 2026-12-01\n---\n- [ ] Call home\n',
   )
-  await type('[aria-label="New reminder"]', 'Hand in')
+  // A timed deadline has one time; an event starts and ends, an hour apart until the end is set by hand.
+  await type('[aria-label="New reminder"]', 'Lunch')
+  await act(async () => allDay().click())
+  expect(times()).toEqual(['13:00'])
+  await click('event', form())
+  expect(times()).toEqual(['13:00', '14:00'])
+  await type('.quick-times label:first-child input', '09:30')
+  expect(times()).toEqual(['09:30', '10:30'])
+  await type('.quick-times label:last-child input', '11:00')
+  await type('.quick-times label:first-child input', '10:00')
+  expect(times()).toEqual(['10:00', '11:00'])
   await type('input[type=date]', '2026-12-04')
-  await type('input[type=time]', '09:30')
-  await click('deadline', form())
   await click('Add reminder')
   expect(create).toHaveBeenLastCalledWith(
-    'Tasks/Hand in.md',
-    '---\ntype: task\nstatus: todo\ncategory: deadline\ndue: 2026-12-04\nremind: 2026-12-04T09:30\n---\n- [ ] Hand in\n',
+    'Tasks/Lunch.md',
+    '---\ntype: task\nstatus: todo\ncategory: event\ndue: 2026-12-04\nremind: 2026-12-04T10:00\nends: 2026-12-04T11:00\n---\n- [ ] Lunch\n',
   )
-  expect(pressed(form())).toBe('event')
-  expect(host.querySelector<HTMLInputElement>('input[type=date]')!.value).toBe('')
+  expect(pressed(form())).toBe('deadline')
+  expect(host.querySelector<HTMLInputElement>('input[type=date]')!.value).toBe('2026-12-01')
   expect(host.querySelector('input[type=time]')).toBeNull()
 })
 
@@ -468,10 +525,44 @@ it('keeps done tasks and completed deadlines in one Done group, newest first', a
   expect(fold()!.querySelectorAll('.chip.cat-deadline')).toHaveLength(2)
 })
 
-it('puts the Reminders calendar in one card and the Activity week in a box that scrolls', async () => {
+it('puts the Reminders upcoming list in one card and the Activity week in a box that scrolls', async () => {
   await mount('reminders')
-  expect(titles(section('Calendar')!.querySelector('.calendar-list'))).toEqual(['Lecture', 'Trip', 'Seminar'])
+  await showCalendar()
+  expect(section('Upcoming')!.querySelectorAll('.calendar-list')).toHaveLength(1)
   await mount('activity')
   expect(titles(week().querySelector('.scroll-list'))).toContain('Lecture')
   expect(week().querySelector('.scroll-list .week-bar')).toBeNull()
+})
+
+it('asks the hub to sync iCloud on open, at most once in 45 seconds', async () => {
+  // Later than every other test, so their asks do not count.
+  vi.setSystemTime(new Date(2026, 11, 2, 12, 0))
+  await mount('reminders')
+  const asks = () => calls.filter((c) => c.method === 'POST' && c.url.endsWith('/calendar/sync')).length
+  expect(asks()).toBe(1)
+  act(() => root.unmount())
+  root = createRoot(host)
+  vi.setSystemTime(new Date(2026, 11, 2, 12, 0, 30))
+  await mount('reminders')
+  expect(asks()).toBe(1)
+  act(() => root.unmount())
+  root = createRoot(host)
+  vi.setSystemTime(new Date(2026, 11, 2, 12, 1))
+  await mount('reminders')
+  expect(asks()).toBe(2)
+})
+
+it('shows what the asked-for sync brought, without waiting for a reload', async () => {
+  vi.setSystemTime(new Date(2026, 11, 3, 12, 0))
+  route = (method) => {
+    if (method !== 'POST') return undefined
+    // iCloud had a new event: the hub has it a moment after the ask.
+    events = [...events, event('Viva', '2026-12-03T16:00:00')]
+    syncedAt = '2026-12-03T12:00:01+08:00'
+    return new Response(null, { status: 202 })
+  }
+  await mount('activity')
+  expect(host.textContent).not.toContain('Viva')
+  await act(() => new Promise((done) => setTimeout(done, 1700)))
+  expect(host.textContent).toContain('Viva')
 })

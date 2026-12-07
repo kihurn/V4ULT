@@ -147,5 +147,9 @@ export type CalendarChange = Partial<Pick<CalendarEvent, 'category' | 'notify' |
 
 export const getCalendar = (start: string, end: string) =>
   json<CalendarData>(request(`calendar?${new URLSearchParams({ start, end })}`))
+/** Asks the hub to look at iCloud now. It ignores a request within a minute of its last look. */
+export async function syncCalendar(): Promise<void> {
+  await request('calendar/sync', 'POST')
+}
 export const patchEvent = (key: string, change: CalendarChange) =>
   json<CalendarEvent>(request(`calendar/${encodeURIComponent(key)}`, 'PATCH', change))

@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { useMemo, useRef, useState, type ReactNode, type TouchEvent } from 'react'
+import { useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type TouchEvent } from 'react'
 import { DotText } from '../../components/DotText'
 import { Fold } from '../../components/Fold'
 import { dayName, deadlines, isOverdue, needsDone } from '../calendar/calendar'
@@ -32,6 +32,15 @@ function Rows({ children }: { children: ReactNode }) {
   )
 }
 
+const phone = typeof matchMedia === 'function' ? matchMedia('(max-width: 767px)') : null
+/** Under 768px. Without `matchMedia` (tests) it is not a phone. */
+function usePhone() {
+  return useSyncExternalStore(
+    (cb) => (phone?.addEventListener('change', cb), () => phone?.removeEventListener('change', cb)),
+    () => phone?.matches ?? false,
+  )
+}
+
 /** The time alone when the last sync was today. */
 function lastSync(at: Date | null): string {
   if (!at) return 'not synced yet'
@@ -45,6 +54,8 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
   const live = useLive()
   const today = useToday()
   const groups = useMemo(() => groupReminders(docs, today), [docs, today])
+  const small = usePhone()
+  const [wholeWeek, setWholeWeek] = useState(false)
   const { show, sheet } = useEventSheet(calendar)
   // Counted from the current week, so midnight on Sunday moves "this week" along.
   const [offset, setOffset] = useState(0)
@@ -115,6 +126,82 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
         onOpen={onOpen}
       />
     )
+  // On a phone: what is next, not the week. The week is a tap away.
+  if (small && !wholeWeek) {
+    const todayItems = dayItems(calendar.events, groups, today, today).filter(
+      (i) => !(i.event ? i.event.completed || lateEvents.some((late) => late.key === i.event.key) : i.task.done || lateTasks.includes(i.task)),
+    )
+    let nextDay = ''
+    let nextItems: DayItem[] = []
+    for (let n = 1; !todayItems.length && n <= 30 && !nextItems.length; n++) {
+      nextDay = addDays(today, n)
+      nextItems = dayItems(calendar.events, groups, nextDay, today).filter((i) => !(i.event ? i.event.completed : i.task.done))
+    }
+    return (
+      <div className="screen activity-compact">
+        <header className="screen-head">
+          <h1 className="screen-title">
+            <DotText text="Activity" />
+          </h1>
+        </header>
+        {sync.conflicts.length > 0 && (
+          <button type="button" className="glass card banner conflict-line" onClick={() => onOpen(sync.conflicts[0])}>
+            {sync.conflicts.length === 1 ? 'A conflict copy to compare' : `${sync.conflicts.length} conflict copies to compare`}
+            <ChevronRight size={18} aria-hidden="true" />
+          </button>
+        )}
+        {lateCount > 0 && (
+          <section className="group" aria-label="Overdue">
+            <h2 className="group-label danger">
+              Overdue
+              <span className="count">{lateCount}</span>
+            </h2>
+            <Rows>
+              {lateEvents.map((event) => (
+                <DeadlineRow key={event.key} event={event} today={today} calendar={calendar} onShow={show} />
+              ))}
+              {lateTasks.map((item) => (
+                <ReminderRow key={item.path} item={item} today={today} onTick={onTick} onOpen={onOpen} />
+              ))}
+            </Rows>
+          </section>
+        )}
+        <section className="group" aria-label="Next up">
+          <h2 className="group-label">
+            {todayItems.length ? `Next up · Today` : nextItems.length ? `Next up · ${dayName(nextDay)}` : 'Next up'}
+          </h2>
+          {todayItems.length || nextItems.length ? (
+            <Rows>{(todayItems.length ? todayItems : nextItems).map((item) => row(item, todayItems.length ? today : nextDay))}</Rows>
+          ) : (
+            <p className="empty">{failed ? 'Events may be missing until the calendar syncs.' : 'Nothing in the next 30 days.'}</p>
+          )}
+          <button type="button" className="ghost show-more" onClick={() => setWholeWeek(true)}>
+            Show the week
+          </button>
+        </section>
+        <CalendarNotice calendar={calendar} sheetOpen={sheet !== null} />
+        {recent.length > 0 && (
+          <section className="group recent-notes compact" aria-label="Recent notes">
+            <h2 className="group-label">Recent</h2>
+            <ul className="rows glass card" data-live={live}>
+              {recent.slice(0, 3).map((doc) => (
+                <li key={doc.path}>
+                  <button type="button" className="row" onClick={() => onOpen(doc.path)}>
+                    <span className="row-main row-title">{displayTitle(doc)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        <p className="sync-line">
+          <span className={`sync-dot ${dotState}`} aria-hidden="true" />
+          Device sync: <span role="status">{syncSummary || 'idle'}</span> · {lastSync(sync.lastSynced)}
+        </p>
+        {sheet}
+      </div>
+    )
+  }
   return (
     <div className="screen split">
       <header className="screen-head">
@@ -140,6 +227,11 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
             ))}
           </ul>
         </section>
+      )}
+      {small && (
+        <button type="button" className="ghost show-more" onClick={() => setWholeWeek(false)}>
+          Back to next up
+        </button>
       )}
       <section className="week" aria-label="Agenda" onTouchStart={swipeStart} onTouchEnd={swipeEnd} onTouchCancel={() => (touch.current = null)}>
         <div className="week-bar glass card">

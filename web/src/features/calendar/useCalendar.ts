@@ -14,6 +14,11 @@ import {
 } from './calendar'
 
 const RETRY_MS = 15_000
+// Opening the app asks the hub to look at iCloud, at most this often across reloads of the screen.
+const SYNC_GAP_MS = 45_000
+// Then the list is read again after each of these waits, until the hub says it synced.
+const WATCH_MS = [1_500, 3_000, 5_000, 10_000]
+let askedAt = -Infinity
 
 /** One copy of the calendar for Activity and Reminders. Changes need the hub: nothing is queued for later. */
 export function useCalendar() {
@@ -26,8 +31,12 @@ export function useCalendar() {
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set())
   // Bumped by every load and change, so an older list cannot overwrite what came after it.
   const epoch = useRef(0)
+  // Mirrors `pending`: a background read must not undo a change still on its way.
+  const busy = useRef(false)
+  busy.current = pending.size > 0
 
-  const load = useCallback(async () => {
+  /** Reads the hub's list; the `synced_at` it had, or undefined if it could not be read. */
+  const load = useCallback(async (): Promise<string | number | null | undefined> => {
     const asked = ++epoch.current
     try {
       const next = await api.getCalendar(...windowOf(today))
@@ -38,6 +47,7 @@ export function useCalendar() {
       saveCalendar(clean)
       setOffline(false)
       setLoadError('')
+      return clean.synced_at
     } catch (e) {
       if (asked !== epoch.current) return
       const gone = isOffline(e)
@@ -49,13 +59,34 @@ export function useCalendar() {
   }, [today])
 
   useEffect(() => {
+    let gone = false
+    // Shown at once from the hub's copy; iCloud is asked in the background, and the list follows.
+    async function fresh() {
+      const asks = Date.now() - askedAt >= SYNC_GAP_MS && navigator.onLine !== false
+      if (asks) askedAt = Date.now()
+      const before = await load()
+      if (!asks || before === undefined || gone) return
+      try {
+        await api.syncCalendar()
+      } catch {
+        return // off, or not configured: the list says so
+      }
+      for (const wait of WATCH_MS) {
+        await new Promise((done) => setTimeout(done, wait))
+        if (gone) return
+        if (busy.current) continue
+        const at = await load()
+        if (at !== undefined && at !== before) return
+      }
+    }
     const disconnected = () => setOffline(true)
-    const front = () => void (document.visibilityState === 'visible' && load())
-    void load()
+    const front = () => void (document.visibilityState === 'visible' && fresh())
+    void fresh()
     window.addEventListener('online', load)
     window.addEventListener('offline', disconnected)
     document.addEventListener('visibilitychange', front)
     return () => {
+      gone = true
       window.removeEventListener('online', load)
       window.removeEventListener('offline', disconnected)
       document.removeEventListener('visibilitychange', front)
@@ -111,6 +142,7 @@ export function useCalendar() {
       hold(false)
     }
     await load() // the hub's list is the truth: it may know more than its one answer said
+    void api.syncCalendar().catch(() => {}) // and iCloud may have moved on meanwhile
   }
 
   return {

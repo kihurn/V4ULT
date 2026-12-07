@@ -305,6 +305,17 @@ export async function finalizeNote(store: Store, path: string): Promise<string |
 /** The leading `---` block: its opening (with any BOM and blank lines), its lines, its closing. */
 export const FRONTMATTER = /^(﻿?(?:[ \t]*\r?\n)*---[ \t]*\r?\n)((?:.*\r?\n)*?)(---[ \t]*(?:\r?\n|$))/
 
+/** `text` with its frontmatter `category:` set: that one line changes, or one is added at the block's end. */
+export function applyCategory(text: string, category: string): string {
+  const newline = text.includes('\r\n') ? '\r\n' : '\n'
+  const line = `category: ${category}`
+  const match = FRONTMATTER.exec(text)
+  const bom = text.startsWith('\uFEFF') ? '\uFEFF' : ''
+  const [all, open, head, close] = match ?? [bom, `${bom}---${newline}`, '', `---${newline}`]
+  const newHead = /^category:/m.test(head) ? head.replace(/^category:.*$/m, line) : head + line + newline
+  return open + newHead + close + text.slice(all.length)
+}
+
 /** The local preview of the hub's tick: `status` in the frontmatter and the first checkbox. */
 export function applyTick(text: string, done: boolean): string {
   const newline = text.includes('\r\n') ? '\r\n' : '\n'

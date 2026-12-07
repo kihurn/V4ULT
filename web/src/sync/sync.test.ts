@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { IDBFactory } from 'fake-indexeddb'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { ApiError, ConflictError, TooLargeError, type DocBody } from '../lib/api'
-import { applyTick, openStore, type Store } from './db'
+import { applyCategory, applyTick, openStore, type Store } from './db'
 import { syncOnce, type SyncApi } from './sync'
 
 const sha = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -183,6 +183,12 @@ describe('outbox', () => {
     expect(applyTick('\uFEFF---\r\nstatus: todo\r\n---\r\n- [ ] a\r\n', true)).toBe('\uFEFF---\r\nstatus: done\r\n---\r\n- [x] a\r\n')
     expect(applyTick('---\ntype: task\n---\nx\n', true)).toBe('---\ntype: task\nstatus: done\n---\nx\n')
     expect(applyTick('- [ ] a\n', true)).toBe('---\nstatus: done\n---\n- [x] a\n')
+  })
+  it('applyCategory changes the category line and no other byte', () => {
+    const text = '\uFEFF---\r\ntype: task\r\ncategory: event # mine\r\ndue: 2026-12-09\r\n---\r\n- [ ] category: event\r\n'
+    expect(applyCategory(text, 'deadline')).toBe(text.replace('category: event # mine', 'category: deadline'))
+    expect(applyCategory('---\ntype: task\n---\nx', 'deadline')).toBe('---\ntype: task\ncategory: deadline\n---\nx')
+    expect(applyCategory('x\n', 'event')).toBe('---\ncategory: event\n---\nx\n')
   })
 })
 

@@ -1,15 +1,16 @@
 import { Check, Plus } from 'lucide-react'
-import { useMemo, useState, type FormEvent } from 'react'
+import { useMemo, useRef, useState, type FormEvent } from 'react'
 import { DotText } from '../../components/DotText'
 import { Fold } from '../../components/Fold'
-import { clock, deadlines, isOverdue, span, upcomingByDay } from '../calendar/calendar'
-import { CalendarNotice, CategoryChip, CategoryPicker, DeadlineRow, EventRow } from '../calendar/CalendarParts'
+import { clock, deadlines, isOverdue, span } from '../calendar/calendar'
+import { CalendarNotice, CategoryChip, CategoryPicker, DeadlineRow } from '../calendar/CalendarParts'
 import { useEventSheet } from '../calendar/EventSheet'
+import { MonthCalendar } from '../calendar/MonthCalendar'
 import type { Calendar } from '../calendar/useCalendar'
 import { whenLabel } from '../../lib/when'
-import type { LocalDoc, Store } from '../../sync/db'
+import { applyCategory, type LocalDoc, type Store } from '../../sync/db'
 import { nameFromFirstLine } from '../../sync/names'
-import { groupReminders, localDay, reminderText, useToday, type Category, type Reminder } from './reminders'
+import { groupReminders, hourAfter, nextHour, reminderText, useToday, type Category, type Reminder } from './reminders'
 import type { CalendarEvent } from '../../lib/api'
 import { useLive } from '../../lib/presence'
 
@@ -54,6 +55,7 @@ export function ReminderRow({
   )
 }
 
+
 const SECTIONS = [
   ['overdue', 'Overdue'],
   ['today', 'Today'],
@@ -61,17 +63,40 @@ const SECTIONS = [
   ['noDate', 'No date'],
 ] as const
 
-/** "December 2026" for a `YYYY-MM-DD` day. */
-const monthName = (day: string) =>
-  new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
-/** "5 Jan" for the date column. */
-const gutterDay = (day: string) =>
-  new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+type View = 'deadlines' | 'calendar'
+const VIEW_KEY = 'v4ult.reminders.view'
+const savedView = (): View => {
+  try {
+    return localStorage.getItem(VIEW_KEY) === 'calendar' ? 'calendar' : 'deadlines'
+  } catch {
+    return 'deadlines'
+  }
+}
 
 type Finished = { when: string } & ({ task: Reminder; event?: undefined } | { event: CalendarEvent; task?: undefined })
 
-type ReminderDraft = { text: string; date: string; time: string; category: Category; saving: boolean }
-export const EMPTY_REMINDER_DRAFT: ReminderDraft = { text: '', date: '', time: '', category: 'event', saving: false }
+type ReminderDraft = {
+  text: string
+  /** Blank means today: a stored day would go stale past midnight. */
+  date: string
+  allDay: boolean
+  start: string
+  end: string
+  /** The end was set by hand: it no longer follows the start. */
+  endSet: boolean
+  category: Category
+  saving: boolean
+}
+export const EMPTY_REMINDER_DRAFT: ReminderDraft = {
+  text: '',
+  date: '',
+  allDay: true,
+  start: '',
+  end: '',
+  endSet: false,
+  category: 'deadline',
+  saving: false,
+}
 
 /** Done tasks and completed deadlines as one list, newest first by their own date; undated tasks last. */
 function finished(tasks: Reminder[], events: CalendarEvent[]): Finished[] {
@@ -107,27 +132,43 @@ export function Reminders({
   const live = useLive()
   const today = useToday()
   const groups = useMemo(() => groupReminders(docs, today), [docs, today])
-  const { text, date, time, category, saving } = draft
+  const { text, allDay, start, end, category, saving } = draft
+  const date = draft.date || today
+  const timed = !allDay
+  const ranged = timed && category === 'event'
   const [error, setError] = useState('')
+  const [view, setView] = useState(savedView)
+  const textField = useRef<HTMLInputElement>(null)
   const due = deadlines(calendar.events)
   const done = finished(groups.done, due.done)
-  const upcoming = upcomingByDay(calendar.events, today)
-  const [allDays, setAllDays] = useState(false)
-  // Two weeks, today included, until asked for the rest.
-  const horizon = new Date(`${today}T12:00:00`)
-  horizon.setDate(horizon.getDate() + 13)
-  const lastShown = localDay(horizon)
-  const shown = allDays ? upcoming : upcoming.filter(([day]) => day <= lastShown)
   const { show, sheet } = useEventSheet(calendar)
+  const ready = !!text.trim() && (!timed || !!start)
+
+  function choose(next: View) {
+    setView(next)
+    try {
+      localStorage.setItem(VIEW_KEY, next)
+    } catch {
+      // only the choice is lost
+    }
+  }
+
+  /** The start moves the end along, an hour on, until the end is set by hand. */
+  const setStart = (value: string) =>
+    setDraft({ ...draft, start: value, end: draft.endSet && draft.end ? draft.end : value ? hourAfter(value) : '' })
+  function setAllDay(on: boolean) {
+    const from = start || nextHour()
+    setDraft(on ? { ...draft, allDay: true } : { ...draft, allDay: false, start: from, end: draft.endSet && end ? end : hourAfter(from) })
+  }
 
   async function add(event: FormEvent) {
     event.preventDefault()
-    if (saving || !text.trim()) return
+    if (saving || !ready) return
     setDraft({ ...draft, saving: true })
     setError('')
     try {
       const name = nameFromFirstLine(text.trim(), 'Tasks', await store.paths())
-      await store.create(`Tasks/${name}`, reminderText(text.trim(), date, time, category))
+      await store.create(`Tasks/${name}`, reminderText(text.trim(), date, timed ? start : '', category, ranged ? end : ''))
       setDraft(EMPTY_REMINDER_DRAFT)
       onChanged()
     } catch (e) {
@@ -136,143 +177,172 @@ export function Reminders({
     }
   }
 
-  const hiddenEvents = upcoming.slice(shown.length).reduce((n, [, list]) => n + list.length, 0)
+  async function retype(task: Reminder, to: Category) {
+    const doc = docs.find((d) => d.path === task.path)
+    if (!doc || doc.read_only) return
+    await store.saveLocal(doc.path, applyCategory(doc.text, to), doc.version)
+    onChanged()
+  }
+
+  function newOn(day: string) {
+    setDraft({ ...draft, date: day === today ? '' : day })
+    choose('deadlines')
+    requestAnimationFrame(() => textField.current?.focus())
+  }
+
+  const composer = (
+    <form className="glass quick-add" onSubmit={add}>
+      <input
+        ref={textField}
+        className="quick-text"
+        value={text}
+        onChange={(e) => setDraft({ ...draft, text: e.target.value })}
+        placeholder="New reminder"
+        aria-label="New reminder"
+        enterKeyHint="done"
+        disabled={saving}
+      />
+      <div className="quick-bar">
+        <CategoryPicker value={category} disabled={saving} onPick={(category) => setDraft({ ...draft, category })} />
+        <label className="when">
+          <span className="sr-only">Date</span>
+          <input
+            type="date"
+            required
+            value={date}
+            disabled={saving}
+            // Cleared, it is today again: a reminder always has a day.
+            onChange={(e) => setDraft({ ...draft, date: e.target.value === today ? '' : e.target.value })}
+          />
+        </label>
+        <button
+          type="button"
+          className="all-day"
+          role="switch"
+          aria-checked={allDay}
+          disabled={saving}
+          onClick={() => setAllDay(!allDay)}
+        >
+          All-day
+          <span className="switch" aria-hidden="true" />
+        </button>
+        <button type="submit" className="add" aria-label="Add reminder" disabled={saving || !ready}>
+          <Plus size={20} strokeWidth={2.25} aria-hidden="true" />
+        </button>
+      </div>
+      {timed && (
+        <div className="quick-times">
+          <label className="when">
+            <span className="when-label">{ranged ? 'Start' : 'Time'}</span>
+            <input type="time" required value={start} disabled={saving} onChange={(e) => setStart(e.target.value)} />
+          </label>
+          {ranged && (
+            <label className="when">
+              <span className="when-label">End</span>
+              <input
+                type="time"
+                value={end}
+                disabled={saving}
+                onChange={(e) => setDraft({ ...draft, end: e.target.value, endSet: true })}
+              />
+            </label>
+          )}
+        </div>
+      )}
+    </form>
+  )
+
   return (
-    <div className="screen split split-start">
-      <header className="screen-head">
+    <div className={`screen split split-start reminders-${view}`}>
+      <header className="screen-head reminders-head">
         <h1 className="screen-title">
           <DotText text="Reminders" />
         </h1>
-      </header>
-      <aside className="split-side">
-      <form className="glass quick-add" onSubmit={add}>
-        <input
-          className="quick-text"
-          value={text}
-          onChange={(e) => setDraft({ ...draft, text: e.target.value })}
-          placeholder="New reminder"
-          aria-label="New reminder"
-          enterKeyHint="done"
-          disabled={saving}
-        />
-        <div className="quick-bar">
-          <CategoryPicker value={category} disabled={saving} onPick={(category) => setDraft({ ...draft, category })} />
-          <label className="when">
-            <span className="sr-only">Date</span>
-            <input type="date" value={date} disabled={saving} onChange={(e) => setDraft({ ...draft, date: e.target.value })} />
-          </label>
-          {/* Time only means something on a day: until one is picked, the field says so. */}
-          <label className={`when ${date ? '' : 'when-off'}`} title={date ? undefined : 'Pick a date first'}>
-            <span className="sr-only">Time</span>
-            {date ? (
-              <input type="time" value={time} disabled={saving} onChange={(e) => setDraft({ ...draft, time: e.target.value })} />
-            ) : (
-              <span className="when-hint">Time after date</span>
-            )}
-          </label>
-          <button type="submit" className="add" aria-label="Add reminder" disabled={saving || !text.trim()}>
-            <Plus size={20} strokeWidth={2.25} aria-hidden="true" />
-          </button>
-        </div>
-      </form>
-      {error && <p className="error-line">{error}</p>}
-      {calendar.loaded && <CalendarNotice calendar={calendar} sheetOpen={sheet !== null} />}
-      </aside>
-      <div className="split-main">
-      {due.open.length > 0 && (
-        <section className="group" aria-label="Deadlines">
-          <h2 className={`group-label ${due.open.some((e) => isOverdue(e)) ? 'danger' : ''}`}>
-            Deadlines
-            <span className="count">{due.open.length}</span>
-          </h2>
-          <ul className="rows glass card" data-live={live}>
-            {due.open.map((event) => (
-              <DeadlineRow key={event.key} event={event} today={today} calendar={calendar} chip={false} onShow={show} />
-            ))}
-          </ul>
-        </section>
-      )}
-      {SECTIONS.map(([key, label]) =>
-        groups[key].length ? (
-          <section key={key} className="group" aria-label={label}>
-            <h2 className={`group-label ${key === 'overdue' ? 'danger' : ''}`}>
-              {label}
-              <span className="count">{groups[key].length}</span>
-            </h2>
-            <ul className="rows glass card" data-live={live}>
-              {groups[key].map((item) => (
-                <ReminderRow key={item.path} item={item} today={today} onTick={onTick} onOpen={onOpen} />
-              ))}
-            </ul>
-          </section>
-        ) : null,
-      )}
-      {!SECTIONS.some(([key]) => groups[key].length) && !due.open.length && <p className="empty">Nothing to do. Add one above.</p>}
-      {(!calendar.loaded || upcoming.length > 0) && (
-        <section className="group" aria-label="Calendar">
-          <h2 className="group-label">
-            Calendar
-            {upcoming.length > 0 && (
-              <span className="count">{upcoming.reduce((n, [, list]) => n + list.length, 0)}</span>
-            )}
-          </h2>
-          {!calendar.loaded && <CalendarNotice calendar={calendar} sheetOpen={sheet !== null} />}
-          {!calendar.loaded && !calendar.offline && !calendar.loadError && (
-            <p className="calendar-note">Loading calendar…</p>
-          )}
-          {upcoming.length > 0 && !shown.length && <p className="empty">Nothing in the next 14 days.</p>}
-          {shown.length > 0 && (
-            // One card, by month, with the date in a column of its own: no repeated day headings.
-            <ul className="rows glass card calendar-list" data-live={live}>
-              {shown.flatMap(([day, list], i) => [
-                ...(i === 0 || monthName(shown[i - 1][0]) !== monthName(day)
-                  ? [
-                      <li key={`month ${day}`} className="month-label" aria-hidden="true">
-                        {monthName(day)}
-                      </li>,
-                    ]
-                  : []),
-                ...list.map((event, n) => (
-                  <EventRow
-                    key={event.key}
-                    event={event}
-                    today={today}
-                    day={day}
-                    chip={false}
-                    gutter={n === 0 ? (day === today ? 'Today' : gutterDay(day)) : ' '}
-                    onShow={show}
-                  />
-                )),
-              ])}
-            </ul>
-          )}
-          {upcoming.length > shown.length || allDays ? (
-            <button type="button" className="ghost show-more" onClick={() => setAllDays(!allDays)}>
-              {allDays ? 'Show less' : `Show ${hiddenEvents} more ${hiddenEvents === 1 ? 'event' : 'events'}`}
+        <div className="view-switch" role="tablist" aria-label="Show">
+          {(['deadlines', 'calendar'] as const).map((name) => (
+            <button
+              key={name}
+              type="button"
+              role="tab"
+              aria-selected={view === name}
+              onClick={() => choose(name)}
+            >
+              {name === 'deadlines' ? 'Deadlines' : 'Calendar'}
             </button>
-          ) : null}
-        </section>
-      )}
-      {done.length > 0 && (
-        <Fold label="Done" end={<span className="count">{done.length}</span>}>
-          <ul className="rows glass card" data-live={live}>
-            {done.map(({ task, event }) =>
-              task ? (
-                <ReminderRow key={`task ${task.path}`} item={task} today={today} onTick={onTick} onOpen={onOpen} />
-              ) : (
-                <DeadlineRow
-                  key={`event ${event.key}`}
-                  event={event}
-                  today={today}
-                  calendar={calendar}
-                  onShow={show}
-                />
-              ),
+          ))}
+        </div>
+      </header>
+      {view === 'deadlines' ? (
+        <>
+          <aside className="split-side">
+            {composer}
+            {error && <p className="error-line">{error}</p>}
+            {calendar.loaded && <CalendarNotice calendar={calendar} sheetOpen={sheet !== null} />}
+          </aside>
+          <div className="split-main">
+            {due.open.length > 0 && (
+              <section className="group" aria-label="Deadlines">
+                <h2 className={`group-label ${due.open.some((e) => isOverdue(e)) ? 'danger' : ''}`}>
+                  Deadlines
+                  <span className="count">{due.open.length}</span>
+                </h2>
+                <ul className="rows glass card" data-live={live}>
+                  {due.open.map((event) => (
+                    <DeadlineRow key={event.key} event={event} today={today} calendar={calendar} chip={false} onShow={show} />
+                  ))}
+                </ul>
+              </section>
             )}
-          </ul>
-        </Fold>
+            {SECTIONS.map(([key, label]) =>
+              groups[key].length ? (
+                <section key={key} className="group" aria-label={label}>
+                  <h2 className={`group-label ${key === 'overdue' ? 'danger' : ''}`}>
+                    {label}
+                    <span className="count">{groups[key].length}</span>
+                  </h2>
+                  <ul className="rows glass card" data-live={live}>
+                    {groups[key].map((item) => (
+                      <ReminderRow key={item.path} item={item} today={today} onTick={onTick} onOpen={onOpen} />
+                    ))}
+                  </ul>
+                </section>
+              ) : null,
+            )}
+            {!SECTIONS.some(([key]) => groups[key].length) && !due.open.length && (
+              <p className="empty">Nothing to do. Add one above.</p>
+            )}
+            {done.length > 0 && (
+              <Fold label="Done" end={<span className="count">{done.length}</span>}>
+                <ul className="rows glass card" data-live={live}>
+                  {done.map(({ task, event }) =>
+                    task ? (
+                      <ReminderRow key={`task ${task.path}`} item={task} today={today} onTick={onTick} onOpen={onOpen} />
+                    ) : (
+                      <DeadlineRow key={`event ${event.key}`} event={event} today={today} calendar={calendar} onShow={show} />
+                    ),
+                  )}
+                </ul>
+              </Fold>
+            )}
+          </div>
+        </>
+      ) : (
+        <div className="month-view">
+          <CalendarNotice calendar={calendar} sheetOpen={sheet !== null} />
+          {!calendar.loaded && !calendar.offline && !calendar.loadError && <p className="calendar-note">Loading calendar…</p>}
+          <MonthCalendar
+            today={today}
+            calendar={calendar}
+            groups={groups}
+            onTick={onTick}
+            onOpen={onOpen}
+            onShow={show}
+            onRetype={(task, to) => void retype(task, to).catch((e) => setError(e instanceof Error ? e.message : 'not saved'))}
+            onNew={newOn}
+          />
+          {error && <p className="error-line">{error}</p>}
+        </div>
       )}
-      </div>
       {sheet}
     </div>
   )

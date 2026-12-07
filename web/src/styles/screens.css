@@ -147,7 +147,9 @@
 .add{width:40px;height:40px;min-height:40px;border-radius:12px;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;background:var(--accent);color:#151516;transition:transform 140ms var(--ease-out),opacity 150ms ease}
 .add:active:not(:disabled){transform:scale(.92)}
 .add:disabled{opacity:.25;cursor:default}
-.reminder{display:flex;align-items:center;gap:2px;padding-left:2px}
+.reminder{display:flex;align-items:center;gap:2px;padding-left:3px}
+/* The 22px circle sits 14px in, as a row's text does: not pulled out by the hit-area margin above. */
+.reminder>.tick{margin:0}
 .tick{position:relative;flex:0 0 44px;width:44px;height:44px;min-height:44px;border-radius:12px;background:none;display:inline-flex;align-items:center;justify-content:center;transition:transform 120ms var(--ease-out)}
 .tick:active{transform:scale(.88)}
 .tick:before{content:'';position:absolute;width:22px;height:22px;border-radius:50%;border:1.5px solid var(--text-faint)}
@@ -515,3 +517,69 @@ kbd{font:inherit;font-size:12px;padding:1px 6px;border-radius:5px;background:#ff
 .group-line .group-title{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .group-badge{flex:none;font-size:11px;font-weight:600;padding:1px 6px;border-radius:6px;background:#ffffff14;color:var(--text-unit)}
 .group-summary{font-size:13px;color:var(--text-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* ---- Reminders: Deadlines | Calendar, the composer's timing, the month */
+.reminders-head{flex-direction:row;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.view-switch{display:inline-grid;grid-template-columns:auto auto;gap:2px;padding:3px;border-radius:14px;background:#0003;box-shadow:inset 0 0 0 1px var(--hairline)}
+.view-switch button{min-height:36px;padding:0 14px;border-radius:11px;background:none;font-size:14px;font-weight:500;color:var(--text-dim);transition:transform 140ms var(--ease-out),background-color 150ms ease,color 150ms ease}
+.view-switch button[aria-selected=true]{background:#ffffff1c;color:var(--text);box-shadow:inset 0 1px 0 #ffffff14}
+.view-switch button:active{transform:scale(.96)}
+.all-day{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 6px 0 12px;border-radius:10px;background:#ffffff0b;box-shadow:inset 0 0 0 1px var(--hairline);font-size:14px;color:var(--text-dim)}
+.all-day .switch{flex-basis:40px;height:24px}
+.all-day .switch:before{width:18px;height:18px}
+.all-day[aria-checked=true]{color:var(--text)}
+.all-day[aria-checked=true]>.switch:before{transform:translateX(16px)}
+.quick-times{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:6px;padding-top:6px}
+.quick-times .when{min-height:40px}
+.when-label{font-size:13px;color:var(--text-faint)}
+
+.month-view{display:flex;flex-direction:column;gap:22px;min-width:0}
+.month{padding:10px 10px 12px}
+.month-bar{display:flex;align-items:center;gap:4px;padding:0 0 6px 8px}
+.month-bar h2{flex:1;margin:0;font-size:17px;font-weight:600;font-variant-numeric:tabular-nums}
+.month-today{min-height:36px;padding:0 10px;font-size:14px}
+.month-row{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.month-row>span{display:flex;justify-content:center}
+.month-weekday{padding:4px 0 6px;font-size:12px;font-weight:500;color:var(--text-faint);text-align:center}
+.month-day{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;width:44px;height:44px;border-radius:50%;background:none;color:var(--text);font-size:15px;font-variant-numeric:tabular-nums;transition:background-color 120ms ease,transform 120ms var(--ease-out)}
+.month-day:hover{background:#ffffff0c}
+.month-day:active{transform:scale(.92)}
+.month-day.is-other{color:var(--text-faint);opacity:.55}
+.month-num{line-height:1}
+.month-day.is-today{background:var(--danger);color:var(--ink);font-weight:600}
+.month-day.is-selected:not(.is-today){box-shadow:inset 0 0 0 1.5px var(--text)}
+.month-day.is-today.is-selected{box-shadow:0 0 0 2px var(--ink),0 0 0 3.5px var(--danger)}
+.month-dots{display:flex;gap:3px;height:4px}
+.month-dots span{width:4px;height:4px;border-radius:50%}
+.dot-deadline{background:var(--danger)}
+.dot-event{background:var(--text-dim)}
+.month-day.is-today .month-dots span{background:var(--ink)}
+
+.day-entry{display:flex;align-items:center;gap:4px;padding:0 12px 0 14px}
+.day-bar{flex:none;align-self:stretch;width:3px;margin:10px 8px 10px 0;border-radius:2px;background:var(--text-dim)}
+.day-entry.is-deadline .day-bar{background:var(--danger)}
+.day-entry.is-done .day-bar{opacity:.35}
+.day-entry>.tick{margin:0 0 0 -11px}
+.tick-space{flex:0 0 33px}
+.day-open{flex:1;min-width:0;min-height:52px;padding:8px 4px;background:none;text-align:left;display:flex;flex-direction:column;justify-content:center;gap:3px}
+.day-entry .row-meta{font-variant-numeric:tabular-nums}
+.retype{flex:none;min-height:32px;cursor:pointer;transition:transform 120ms var(--ease-out),background-color 120ms ease}
+.retype:hover:not(:disabled){background:#ffffff12}
+.retype:active:not(:disabled){transform:scale(.94)}
+.retype:disabled{opacity:.45;cursor:default}
+.upcoming-list .day-entry{padding:0 12px 0 0}
+.upcoming-list .day-entry>.row{flex:1;min-width:0}
+.new-reminder{align-self:flex-start;display:inline-flex;align-items:center;gap:6px}
+@media(min-width:1024px){
+.screen.split.reminders-calendar{grid-template-columns:minmax(0,1fr)}
+.month-view{display:grid;grid-template-columns:360px minmax(0,1fr);column-gap:32px;row-gap:22px;align-items:start}
+.month-view>*{grid-column:1}
+.month-view>.upcoming-group{grid-column:2;grid-row:1/span 4}
+}
+
+/* ---- Activity on a phone: what is next, not the week */
+.activity-compact{display:flex;flex-direction:column;gap:22px}
+.activity-compact .show-more{margin-top:2px}
+.conflict-line{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:48px;padding:0 14px;text-align:left;color:var(--text)}
+.recent-notes.compact .row{min-height:44px}
+.sync-line{display:flex;align-items:center;gap:8px;margin:0;padding:0 4px;font-size:13px;color:var(--text-faint)}

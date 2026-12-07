@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { frontmatter, groupReminders, reminderText } from './reminders'
+import { frontmatter, groupReminders, hourAfter, reminderText } from './reminders'
 
 const task = (status: string, due?: string, remind?: string, body = '- [ ] x') =>
   `---\ntype: task\nstatus: ${status}\n${due ? `due: ${due}\n` : ''}${remind ? `remind: ${remind}\n` : ''}---\n${body}\n`
@@ -60,6 +60,14 @@ it('writes the category into a quick-added task, event unless said', () => {
   expect(reminderText('B', '2026-12-04', '', 'deadline')).toBe(
     '---\ntype: task\nstatus: todo\ncategory: deadline\ndue: 2026-12-04\n---\n- [ ] B\n',
   )
+})
+
+it('writes an end with a time, the next day when it is before the start', () => {
+  expect(reminderText('C', '2026-12-04', '22:30', 'event', '23:30')).toContain('remind: 2026-12-04T22:30\nends: 2026-12-04T23:30\n')
+  expect(reminderText('C', '2026-12-04', '23:30', 'event', '00:30')).toContain('ends: 2026-12-05T00:30\n')
+  expect(reminderText('C', '2026-12-04', '', 'event', '10:00')).not.toContain('ends')
+  expect(hourAfter('09:30')).toBe('10:30')
+  expect(hourAfter('23:15')).toBe('23:59')
 })
 
 it('reads a value without its trailing comment, keeping a # that belongs to it', () => {

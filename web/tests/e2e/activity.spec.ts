@@ -11,6 +11,14 @@ test.beforeEach(async ({ context }) => {
 const nav = (page: Page, name: string) =>
   page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name })
 
+// A phone shows what is next; the week is a tap away.
+const showWeek = (page: Page) => page.getByRole('button', { name: 'Show the week' }).click()
+
+const localToday = () => {
+  const d = new Date()
+  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-')
+}
+
 const withEvent = (page: Page, title: string, daysAhead: number) => withEvents(page, [title], daysAhead)
 
 async function withEvents(page: Page, titles: string[], daysAhead: number) {
@@ -32,6 +40,7 @@ test('steps to next week and back to this one', async ({ page }) => {
   // Wednesday of next week, whatever day it is now.
   const toMonday = (8 - new Date().getDay()) % 7 || 7
   await withEvent(page, 'Next week talk', toMonday + 2)
+  await showWeek(page)
   const range = page.locator('.week-range h2')
   const thisWeek = page.getByRole('button', { name: 'This week' })
   const first = await range.textContent()
@@ -49,7 +58,10 @@ test('steps to next week and back to this one', async ({ page }) => {
 test('opens a calendar event from Reminders', async ({ page }) => {
   await withEvent(page, 'Open day', 2)
   await nav(page, 'Reminders').click()
-  await page.getByRole('region', { name: 'Calendar' }).getByRole('button', { name: /Open day/ }).click()
+  await page.getByRole('tab', { name: 'Calendar' }).click()
+  // Upcoming picks the day; the day's list opens the event.
+  await page.getByRole('region', { name: 'Upcoming' }).getByRole('button', { name: /^Open day,/ }).click()
+  await page.locator('.day-list .day-open', { hasText: 'Open day' }).click()
   const sheet = page.getByRole('dialog')
   await expect(sheet).toContainText('Hall 2')
   await expect(sheet.getByRole('button', { name: 'deadline' })).toBeEnabled()
@@ -61,11 +73,15 @@ test('keeps a reminder draft across tabs and search, then clears it once added',
   const title = page.getByRole('textbox', { name: 'New reminder' })
   const date = page.getByLabel('Date', { exact: true })
   const time = page.getByLabel('Time', { exact: true })
+  const allDay = page.getByRole('switch', { name: 'All-day' })
   const category = page.getByRole('group', { name: 'Category' })
+  // A reminder always has a day: today until another is picked.
+  await expect(date).toHaveValue(localToday())
+  await expect(category.getByRole('button', { name: 'deadline' })).toHaveAttribute('aria-pressed', 'true')
   await title.fill('Finish draft flow')
   await date.fill('2026-12-20')
+  await allDay.click()
   await time.fill('15:45')
-  await category.getByRole('button', { name: 'deadline' }).click()
   await nav(page, 'Notes').click()
   await nav(page, 'Reminders').click()
   const search = page.getByRole('searchbox')
@@ -79,13 +95,14 @@ test('keeps a reminder draft across tabs and search, then clears it once added',
   await page.getByRole('button', { name: 'Add reminder' }).click()
   await expect(page.getByRole('checkbox', { name: 'Tick Finish draft flow' })).toBeVisible()
   await expect(title).toHaveValue('')
-  await expect(date).toHaveValue('')
+  await expect(date).toHaveValue(localToday())
   await expect(time).toHaveCount(0)
-  await expect(category.getByRole('button', { name: 'event' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(allDay).toHaveAttribute('aria-checked', 'true')
 })
 
 test('keeps device information behind disclosures', async ({ page }) => {
   await withEvent(page, 'Calendar event', 2)
+  await showWeek(page)
   const sync = page.locator('.device-sync')
   const details = sync.locator('.device-sync-details')
   await expect(sync.getByRole('status')).toBeVisible()
@@ -103,6 +120,7 @@ test('fits the week box above the tab bar on a small phone', async ({ page }) =>
   await page.setViewportSize({ width: 375, height: 667 })
   const titles = Array.from({ length: 12 }, (_, i) => `Talk ${i}`)
   await withEvents(page, titles, 0)
+  await showWeek(page)
   const box = page.locator('.week-days')
   await expect(box).toContainText('Talk 11')
   const [bottom, scrolls] = await box.evaluate((el) => [el.getBoundingClientRect().bottom, el.scrollHeight > el.clientHeight])
@@ -110,4 +128,15 @@ test('fits the week box above the tab bar on a small phone', async ({ page }) =>
   expect(scrolls).toBeTruthy()
   // The whole box is in view before the page has moved.
   expect(bottom).toBeLessThanOrEqual(tabs.y)
+})
+
+test('shows what is next on a phone, with three recent notes and the sync state', async ({ page }) => {
+  await withEvents(page, ['Soon talk'], 1)
+  const next = page.getByRole('region', { name: 'Next up' })
+  await expect(next).toContainText('Soon talk')
+  await expect(page.locator('.week')).toHaveCount(0)
+  expect(await page.locator('.recent-notes li').count()).toBeLessThanOrEqual(3)
+  await expect(page.locator('.sync-line')).toContainText('Device sync')
+  await showWeek(page)
+  await expect(page.locator('.week')).toContainText('Soon talk')
 })

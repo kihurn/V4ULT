@@ -9,6 +9,8 @@ export type Reminder = {
   title: string
   due: string
   remind: string
+  /** When a timed one ends, `YYYY-MM-DDTHH:MM`; blank if it does not say. */
+  ends: string
   category: Category
   done: boolean
   label?: string
@@ -47,7 +49,7 @@ export function groupReminders(docs: Doc[], today: string): Groups {
     const status = (fm.status ?? 'todo').toLowerCase()
     const due = /^\d{4}-\d\d-\d\d/.exec(fm.due ?? '')?.[0] ?? ''
     const category = categoryOf(fm.category)
-    const r: Reminder = { path, title: stem(path), due, remind: fm.remind ?? '', category, done: status === 'done' }
+    const r: Reminder = { path, title: stem(path), due, remind: fm.remind ?? '', ends: fm.ends ?? '', category, done: status === 'done' }
     if (status !== 'todo' && status !== 'done') r.label = fm.status
     const group = r.done ? 'done' : !due ? 'noDate' : due < today ? 'overdue' : due === today ? 'today' : 'upcoming'
     groups[group].push(r)
@@ -77,14 +79,33 @@ export function useToday(): string {
   return day
 }
 
-/** The note text for a quick-added reminder. `time` only counts together with `date`. */
-export function reminderText(text: string, date: string, time: string, category: Category = 'event'): string {
+/**
+ * The note text for a quick-added reminder. `time` only counts together with `date`, and `end` with `time`:
+ * an end before the start is the next day's.
+ */
+export function reminderText(text: string, date: string, time: string, category: Category = 'event', end = ''): string {
   const head = [
     'type: task',
     'status: todo',
     `category: ${category}`,
     ...(date ? [`due: ${date}`] : []),
     ...(date && time ? [`remind: ${date}T${time}`] : []),
+    ...(date && time && end ? [`ends: ${end < time ? addDays(date, 1) : date}T${end}`] : []),
   ]
   return `---\n${head.join('\n')}\n---\n- [ ] ${text}\n`
 }
+
+const addDays = (day: string, n: number) => {
+  const d = new Date(`${day}T12:00:00`)
+  d.setDate(d.getDate() + n)
+  return localDay(d)
+}
+
+/** `HH:MM` an hour later, stopping at the day's last minute. */
+export function hourAfter(time: string): string {
+  const [h, m] = time.split(':').map(Number)
+  return h >= 23 ? '23:59' : `${String(h + 1).padStart(2, '0')}:${String(m).padStart(2, '0')}`
+}
+
+/** The next whole hour from now, as Apple Calendar offers it. */
+export const nextHour = (now = new Date()) => `${String(Math.min(now.getHours() + 1, 23)).padStart(2, '0')}:00`
