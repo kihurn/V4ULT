@@ -27,6 +27,7 @@ from v4ult_hub.dashboard_models import (
     TickBody,
 )
 from v4ult_hub.format import format_router, make_labeller
+from v4ult_hub.inbox import inbox_router
 from v4ult_hub.labels import Labeller
 from v4ult_hub.organise import organise_router
 from v4ult_hub.vault_api import GuardedRoute, run_search
@@ -140,6 +141,7 @@ def _router(core: HubCore) -> APIRouter:
         docs.delete(path, body)
 
     api.include_router(cleanup_router(core.cleanup, _Route))
+    api.include_router(inbox_router(core.inbox, _Route))
 
     return api
 

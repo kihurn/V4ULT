@@ -126,6 +126,23 @@ export async function dismissCleanup(ids: string[]): Promise<void> {
   await request('cleanup/dismiss', 'POST', { ids })
 }
 
+export type StagedOp = {
+  op: 'upsert' | 'delete' | 'replace'
+  type: string
+  entity: string
+  fact: string
+  old_fact: string | null
+  source: string
+}
+export type Staged = { id: string; received_at: string; op: StagedOp }
+
+export const getInbox = async () => (await json<{ items: Staged[] }>(request('inbox'))).items
+export const acceptInbox = async (ids: string[]) =>
+  (await json<{ results: CleanupResult[] }>(request('inbox/accept', 'POST', { ids }))).results
+export async function rejectInbox(ids: string[]): Promise<void> {
+  await request('inbox/reject', 'POST', { ids })
+}
+
 export type CalendarEvent = {
   /** uid + occurrence start. */
   key: string

@@ -28,6 +28,13 @@ const onChanged = vi.fn()
 const reply = (body: unknown, status = 200) => new Response(body === null ? null : JSON.stringify(body), { status })
 const report = (list = items, running = false) => reply({ generated_at: 1000, running, items: list })
 
+const staged = (id: string, fact = 'likes [[Tea]]') => ({
+  id,
+  received_at: '2026-12-07T10:00:00+00:00',
+  op: { op: 'upsert', type: 'person', entity: 'Alex', fact, old_fact: null, source: 'claude-code' },
+})
+
+let inbox: unknown[]
 let calls: { url: string; body: unknown }[]
 let route: (url: string) => Response | Promise<Response>
 let host: HTMLElement
@@ -40,8 +47,10 @@ beforeEach(() => {
   }
   localStorage.clear()
   calls = []
+  inbox = []
   route = () => report()
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url === '/app/v1/inbox') return reply({ items: inbox })
     calls.push({ url, body: init.body && JSON.parse(init.body as string) })
     return route(url)
   })
@@ -200,4 +209,75 @@ it('offline with nothing saved says so', async () => {
   route = () => reply(null, 502)
   await mount()
   expect(host.textContent).toContain('Offline. No list has been loaded on this device yet.')
+})
+
+const GROUP = 'section[aria-label="From your assistants"]'
+
+it('shows a staged fact as text', async () => {
+  inbox = [staged('s1')]
+  await mount()
+  const group = host.querySelector(GROUP)!
+  expect(group.textContent).toContain('Alex · person: likes [[Tea]] · from claude-code')
+  expect(group.querySelector('a')).toBeNull()
+})
+
+it('shows replace and delete so the user can tell them apart', async () => {
+  const base = staged('s1').op
+  inbox = [
+    { ...staged('s1'), op: { ...base, op: 'replace', fact: 'new', old_fact: 'old' } },
+    { ...staged('s2'), op: { ...base, op: 'delete', fact: '', old_fact: 'gone' } },
+  ]
+  await mount()
+  expect(host.textContent).toContain('Alex · person: old → new · from claude-code')
+  expect(host.textContent).toContain('Alex · person: forget gone · from claude-code')
+})
+
+it('has no assistants group when the inbox is empty', async () => {
+  await mount()
+  expect(host.querySelector(GROUP)).toBeNull()
+})
+
+it('accept removes the row', async () => {
+  inbox = [staged('s1'), staged('s2', 'drinks coffee')]
+  await mount()
+  route = () => reply({ results: [{ id: 's1', status: 'applied', detail: '' }] })
+  await click('Accept likes')
+  expect(calls.at(-1)).toEqual({ url: '/app/v1/inbox/accept', body: { ids: ['s1'] } })
+  expect(host.textContent).not.toContain('likes [[Tea]]')
+  expect(host.textContent).toContain('drinks coffee')
+  expect(onChanged).toHaveBeenCalledOnce()
+})
+
+it('keeps a row the hub could not apply, with the reason', async () => {
+  inbox = [staged('s1')]
+  await mount()
+  route = () => reply({ results: [{ id: 's1', status: 'failed', detail: 'note is locked' }] })
+  await click('Accept likes')
+  expect(host.textContent).toContain('likes [[Tea]]')
+  expect(host.textContent).toContain('Not applied: note is locked')
+  expect(onChanged).not.toHaveBeenCalled()
+})
+
+it('reject removes the row', async () => {
+  inbox = [staged('s1')]
+  await mount()
+  route = () => reply(null, 204)
+  await click('Reject likes')
+  expect(calls.at(-1)).toEqual({ url: '/app/v1/inbox/reject', body: { ids: ['s1'] } })
+  expect(host.querySelector(GROUP)).toBeNull()
+})
+
+it('accept all sends every id', async () => {
+  inbox = [staged('s1'), staged('s2', 'drinks coffee')]
+  await mount()
+  route = () =>
+    reply({
+      results: [
+        { id: 's1', status: 'applied', detail: '' },
+        { id: 's2', status: 'applied', detail: '' },
+      ],
+    })
+  await click('Accept all')
+  expect(calls.at(-1)).toEqual({ url: '/app/v1/inbox/accept', body: { ids: ['s1', 's2'] } })
+  expect(host.querySelector(GROUP)).toBeNull()
 })

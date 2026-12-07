@@ -15,12 +15,19 @@ import {
   originalOf,
   savedReport,
   saveReport,
+  STALE,
   type Item,
   type Report,
 } from './report'
 
 const POLL_MS = 2500
 const RETRY_MS = 15_000
+
+/** One staged change as plain text: what the assistant wants to remember, forget or correct. */
+const stagedLine = ({ op: o }: api.Staged) => {
+  const what = o.op === 'replace' ? `${o.old_fact} → ${o.fact}` : o.op === 'delete' ? `forget ${o.old_fact || o.fact}` : o.fact
+  return `${o.entity} · ${o.type}: ${what} · from ${o.source}`
+}
 
 const failure = (error: unknown) =>
   error instanceof api.ApiError && (error.status === 401 || error.status === 403)
@@ -45,6 +52,9 @@ export function Cleanup({
   const [error, setError] = useState('')
   // The ids a bulk dismiss is asking about.
   const [confirming, setConfirming] = useState<string[] | null>(null)
+  const [staged, setStaged] = useState<api.Staged[]>([])
+  // Why a staged change is still listed after the hub tried it.
+  const [stagedProblem, setStagedProblem] = useState<Record<string, string>>({})
   // Bumped by every change made here, so a list asked for before it cannot bring removed items back.
   const epoch = useRef(0)
 
@@ -70,6 +80,11 @@ export function Cleanup({
 
   const load = useCallback(async () => {
     const asked = epoch.current
+    // The inbox is secondary: if it cannot be read, the report still shows.
+    api.getInbox().then(
+      (next) => asked === epoch.current && setStaged(next),
+      () => undefined,
+    )
     try {
       const next = await api.getCleanup()
       if (asked !== epoch.current) return
@@ -153,6 +168,29 @@ export function Cleanup({
       setReport((prev) => prev && { ...prev, items: prev.items.filter((i) => !ids.includes(i.id)) })
     })
 
+  /** Accept or reject staged changes. Accepted ones the hub applied (or queued) leave; the rest stay with the reason. */
+  const settle = (ids: string[], accept: boolean) =>
+    act(async () => {
+      let results: api.CleanupResult[] = []
+      try {
+        results = accept ? await api.acceptInbox(ids) : (await api.rejectInbox(ids), [])
+      } catch (e) {
+        if (accept) onChanged() // some may have been applied before the answer was lost
+        throw e
+      }
+      epoch.current++
+      const kept = new Map(results.filter((r) => r.status !== 'applied').map((r) => [r.id, r]))
+      const gone = ids.filter((id) => !kept.has(id))
+      setStaged((prev) => prev.filter((x) => !gone.includes(x.id)))
+      setStagedProblem((prev) => ({
+        ...Object.fromEntries(Object.entries(prev).filter(([id]) => !ids.includes(id))),
+        ...Object.fromEntries(
+          [...kept.values()].map((r) => [r.id, r.status === 'stale' ? STALE : `Not applied: ${r.detail || 'the hub gave no reason'}`]),
+        ),
+      }))
+      if (results.some((r) => r.status === 'applied')) onChanged()
+    })
+
   const toggle = (id: string) =>
     setSelected((prev) => {
       const next = new Set(prev)
@@ -215,6 +253,38 @@ export function Cleanup({
     )
   }
 
+  const assistants = staged.length > 0 && (
+    <section className="group" aria-label="From your assistants">
+      <h2 className="group-label">
+        From your assistants
+        <span className="count">{staged.length}</span>
+        <button type="button" className="ghost" disabled={locked} onClick={() => void settle(staged.map((x) => x.id), true)}>
+          Accept all
+        </button>
+      </h2>
+      <ul className="rows glass card" data-live={live}>
+        {staged.map((x) => {
+          const line = stagedLine(x)
+          const name = x.op.old_fact && x.op.op === 'delete' ? x.op.old_fact : x.op.fact
+          return (
+            <li key={x.id} className="reminder suggestion">
+              <div className="suggestion-main">
+                <span className="row-title">{line}</span>
+                {stagedProblem[x.id] && <span className="suggestion-problem">{stagedProblem[x.id]}</span>}
+              </div>
+              <button type="button" className="primary" aria-label={`Accept ${name}`} disabled={locked} onClick={() => void settle([x.id], true)}>
+                Accept
+              </button>
+              <button type="button" className="ghost" aria-label={`Reject ${name}`} disabled={locked} onClick={() => void settle([x.id], false)}>
+                Reject
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+
   return (
     <div className="screen">
       <header className="screen-head">
@@ -244,6 +314,7 @@ export function Cleanup({
           {error}
         </p>
       )}
+      {assistants}
       {groupItems(items).map((group) => (
         <section key={group.label} className="group" aria-label={group.label}>
           <h2 className="group-label">

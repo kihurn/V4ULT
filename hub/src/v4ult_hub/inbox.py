@@ -8,10 +8,12 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from fastapi import APIRouter
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, TypeAdapter
 from va_contracts.hub import MemoryOp
 
-from .cleanup import Result
+from .cleanup import Ids, Result, Results
 from .writer import MemoryWriter
 
 
@@ -76,7 +78,7 @@ class Inbox:
         with self._lock:
             items = self._load()
             by_id = {s.id: s for s in items}
-            for sid in ids:
+            for sid in dict.fromkeys(ids):  # one apply per id, first-seen order
                 staged = by_id.get(sid)
                 if staged is None:
                     results.append(Result(id=sid, status="stale", detail="no such staged change"))
@@ -103,3 +105,26 @@ class Inbox:
             drop = set(ids)
             items = self._load()
             self._save([s for s in items if s.id not in drop])
+
+
+class Pending(BaseModel):
+    items: list[Staged]
+
+
+def inbox_router(inbox: Inbox, route_class: type[APIRoute]) -> APIRouter:
+    """``/inbox`` routes, for the dashboard's router."""
+    api = APIRouter(prefix="/inbox", route_class=route_class)
+
+    @api.get("")
+    def pending() -> Pending:
+        return Pending(items=inbox.pending())
+
+    @api.post("/accept")
+    def accept(body: Ids) -> Results:
+        return Results(results=inbox.accept(body.ids))
+
+    @api.post("/reject", status_code=204)
+    def reject(body: Ids) -> None:
+        inbox.reject(body.ids)
+
+    return api

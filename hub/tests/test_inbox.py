@@ -86,3 +86,28 @@ def test_reject_and_unknown_ids(inbox, op):
 def test_survives_restart(tmp_path, op, writer):
     Inbox(tmp_path / "inbox.json", writer).stage([op])
     assert len(Inbox(tmp_path / "inbox.json", writer).pending()) == 1
+
+
+def test_accept_twice_in_one_call_applies_once(inbox, op, writer):
+    (sid,) = inbox.stage([op])
+    assert [r.status for r in inbox.accept([sid, sid])] == ["applied"]
+    assert writer.applied == [[op]]
+
+
+def test_inbox_routes(inbox, op):
+    from fastapi import FastAPI
+    from fastapi.routing import APIRoute
+    from fastapi.testclient import TestClient
+
+    from v4ult_hub.inbox import inbox_router
+
+    app = FastAPI()
+    app.include_router(inbox_router(inbox, APIRoute), prefix="/app/v1")
+    web = TestClient(app)
+    (sid,) = inbox.stage([op])
+    (item,) = web.get("/app/v1/inbox").json()["items"]
+    assert item["id"] == sid and item["op"]["fact"] == "likes tea"
+    r = web.post("/app/v1/inbox/accept", json={"ids": [sid]})
+    assert [x["status"] for x in r.json()["results"]] == ["applied"]
+    assert web.get("/app/v1/inbox").json() == {"items": []}
+    assert web.post("/app/v1/inbox/reject", json={"ids": ["nope"]}).status_code == 204
