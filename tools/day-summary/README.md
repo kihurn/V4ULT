@@ -2,7 +2,7 @@
 
 `run.ps1` collects today's commits from every git repo directly under `D:\Projects` (override with `-Repos`), then asks `claude -p` to file one "Day summary" note into the vault inbox through the hub's MCP tool `add_to_inbox`. Only repo folder names, commit subjects, short hashes and changed file names leave the machine. The prompt and the commit text go to claude on stdin.
 
-Options: `-Repos <paths>`, `-Since <datetime>` (default: time of the last successful run, kept in `%LOCALAPPDATA%4ult\day-summary.last`, so a missed night is caught up; midnight today if none), `-DryRun` (prints the collected text, its size and the claude command line; calls nothing). No commits means exit 0 with nothing called.
+Options: `-Repos <paths>`, `-Since <datetime>` (default: time of the last successful run, kept in `%LOCALAPPDATA%\v4ult\day-summary.last`, so a missed night is caught up; midnight today if none), `-DryRun` (prints the collected text, its size and the claude command line; calls nothing). No commits means exit 0 with nothing called.
 
 ## Setup
 
