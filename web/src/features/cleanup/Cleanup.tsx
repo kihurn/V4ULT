@@ -15,7 +15,6 @@ import {
   originalOf,
   savedReport,
   saveReport,
-  STALE,
   type Item,
   type Report,
 } from './report'
@@ -24,10 +23,11 @@ const POLL_MS = 2500
 const RETRY_MS = 15_000
 
 /** One staged change as plain text: what the assistant wants to remember, forget or correct. */
-const stagedLine = ({ op: o }: api.Staged) => {
-  const what = o.op === 'replace' ? `${o.old_fact} → ${o.fact}` : o.op === 'delete' ? `forget ${o.old_fact || o.fact}` : o.fact
-  return `${o.entity} · ${o.type}: ${what} · from ${o.source}`
-}
+const stagedWhat = (o: api.StagedOp) =>
+  o.op === 'replace' ? `${o.old_fact} → ${o.fact}` : o.op === 'delete' ? `forget ${o.old_fact || o.fact}` : o.fact
+/** The row's text, and its shorter form for button labels. */
+const stagedLine = ({ op: o }: api.Staged) => `${o.entity} · ${o.type}: ${stagedWhat(o)} · from ${o.source}`
+const stagedName = ({ op: o }: api.Staged) => `${o.entity}: ${stagedWhat(o)}`
 
 const failure = (error: unknown) =>
   error instanceof api.ApiError && (error.status === 401 || error.status === 403)
@@ -53,8 +53,8 @@ export function Cleanup({
   // The ids a bulk dismiss is asking about.
   const [confirming, setConfirming] = useState<string[] | null>(null)
   const [staged, setStaged] = useState<api.Staged[]>([])
-  // Why a staged change is still listed after the hub tried it.
-  const [stagedProblem, setStagedProblem] = useState<Record<string, string>>({})
+  // Why the hub did not apply some staged changes, shown once above the group.
+  const [stagedNotice, setStagedNotice] = useState('')
   // Bumped by every change made here, so a list asked for before it cannot bring removed items back.
   const epoch = useRef(0)
 
@@ -168,7 +168,7 @@ export function Cleanup({
       setReport((prev) => prev && { ...prev, items: prev.items.filter((i) => !ids.includes(i.id)) })
     })
 
-  /** Accept or reject staged changes. Accepted ones the hub applied (or queued) leave; the rest stay with the reason. */
+  /** Accept or reject staged changes, then read the inbox again: the hub decides which stay. */
   const settle = (ids: string[], accept: boolean) =>
     act(async () => {
       let results: api.CleanupResult[] = []
@@ -179,16 +179,15 @@ export function Cleanup({
         throw e
       }
       epoch.current++
-      const kept = new Map(results.filter((r) => r.status !== 'applied').map((r) => [r.id, r]))
-      const gone = ids.filter((id) => !kept.has(id))
-      setStaged((prev) => prev.filter((x) => !gone.includes(x.id)))
-      setStagedProblem((prev) => ({
-        ...Object.fromEntries(Object.entries(prev).filter(([id]) => !ids.includes(id))),
-        ...Object.fromEntries(
-          [...kept.values()].map((r) => [r.id, r.status === 'stale' ? STALE : `Not applied: ${r.detail || 'the hub gave no reason'}`]),
-        ),
-      }))
+      const entity = (id: string) => staged.find((x) => x.id === id)?.op.entity
+      setStagedNotice(
+        results
+          .filter((r) => r.status !== 'applied')
+          .map((r) => `Not applied: ${[entity(r.id), r.detail || 'the hub gave no reason'].filter(Boolean).join(' \u2014 ')}`)
+          .join('\n'),
+      )
       if (results.some((r) => r.status === 'applied')) onChanged()
+      setStaged(await api.getInbox())
     })
 
   const toggle = (id: string) =>
@@ -253,36 +252,42 @@ export function Cleanup({
     )
   }
 
-  const assistants = staged.length > 0 && (
-    <section className="group" aria-label="From your assistants">
-      <h2 className="group-label">
-        From your assistants
-        <span className="count">{staged.length}</span>
-        <button type="button" className="ghost" disabled={locked} onClick={() => void settle(staged.map((x) => x.id), true)}>
-          Accept all
-        </button>
-      </h2>
-      <ul className="rows glass card" data-live={live}>
-        {staged.map((x) => {
-          const line = stagedLine(x)
-          const name = x.op.old_fact && x.op.op === 'delete' ? x.op.old_fact : x.op.fact
-          return (
-            <li key={x.id} className="reminder suggestion">
-              <div className="suggestion-main">
-                <span className="row-title">{line}</span>
-                {stagedProblem[x.id] && <span className="suggestion-problem">{stagedProblem[x.id]}</span>}
-              </div>
-              <button type="button" className="primary" aria-label={`Accept ${name}`} disabled={locked} onClick={() => void settle([x.id], true)}>
-                Accept
-              </button>
-              <button type="button" className="ghost" aria-label={`Reject ${name}`} disabled={locked} onClick={() => void settle([x.id], false)}>
-                Reject
-              </button>
-            </li>
-          )
-        })}
-      </ul>
-    </section>
+  const assistants = (
+    <>
+      {stagedNotice && (
+        <p className="error-line" role="status" style={{ whiteSpace: 'pre-line' }}>
+          {stagedNotice}
+        </p>
+      )}
+      {staged.length > 0 && (
+        <section className="group" aria-label="From your assistants">
+          <div className="check-line">
+            <h2 className="group-label">
+              From your assistants
+              <span className="count">{staged.length}</span>
+            </h2>
+            <button type="button" className="ghost" disabled={locked} onClick={() => void settle(staged.map((x) => x.id), true)}>
+              Accept all
+            </button>
+          </div>
+          <ul className="rows glass card" data-live={live}>
+            {staged.map((x) => (
+              <li key={x.id} className="reminder suggestion">
+                <div className="suggestion-main">
+                  <span className="row-title">{stagedLine(x)}</span>
+                </div>
+                <button type="button" className="primary" aria-label={`Accept ${stagedName(x)}`} disabled={locked} onClick={() => void settle([x.id], true)}>
+                  Accept
+                </button>
+                <button type="button" className="ghost" aria-label={`Reject ${stagedName(x)}`} disabled={locked} onClick={() => void settle([x.id], false)}>
+                  Reject
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
   )
 
   return (

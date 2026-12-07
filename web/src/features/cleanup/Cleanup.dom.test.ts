@@ -240,29 +240,51 @@ it('has no assistants group when the inbox is empty', async () => {
 it('accept removes the row', async () => {
   inbox = [staged('s1'), staged('s2', 'drinks coffee')]
   await mount()
-  route = () => reply({ results: [{ id: 's1', status: 'applied', detail: '' }] })
-  await click('Accept likes')
+  route = () => {
+    inbox = [inbox[1]]
+    return reply({ results: [{ id: 's1', status: 'applied', detail: '' }] })
+  }
+  await click('Accept Alex: likes')
   expect(calls.at(-1)).toEqual({ url: '/app/v1/inbox/accept', body: { ids: ['s1'] } })
   expect(host.textContent).not.toContain('likes [[Tea]]')
   expect(host.textContent).toContain('drinks coffee')
   expect(onChanged).toHaveBeenCalledOnce()
 })
 
-it('keeps a row the hub could not apply, with the reason', async () => {
+it('a skipped op leaves its row and says why once, above the group', async () => {
+  inbox = [staged('s1'), staged('s2', 'drinks coffee')]
+  await mount()
+  route = () => {
+    inbox = [inbox[1]]
+    return reply({ results: [{ id: 's1', status: 'failed', detail: 'old_fact not found' }] })
+  }
+  await click('Accept Alex: likes')
+  expect(host.textContent).not.toContain('likes [[Tea]]')
+  expect(host.textContent?.match(/Not applied: Alex \u2014 old_fact not found/g)).toHaveLength(1)
+  expect(host.querySelector(GROUP)!.textContent).not.toContain('Not applied')
+  expect(onChanged).not.toHaveBeenCalled()
+})
+
+it('a stale accept leaves no row and no cleanup wording', async () => {
   inbox = [staged('s1')]
   await mount()
-  route = () => reply({ results: [{ id: 's1', status: 'failed', detail: 'note is locked' }] })
-  await click('Accept likes')
-  expect(host.textContent).toContain('likes [[Tea]]')
-  expect(host.textContent).toContain('Not applied: note is locked')
-  expect(onChanged).not.toHaveBeenCalled()
+  route = () => {
+    inbox = []
+    return reply({ results: [{ id: 's1', status: 'stale', detail: 'no such staged change' }] })
+  }
+  await click('Accept Alex: likes')
+  expect(host.querySelector(GROUP)).toBeNull()
+  expect(host.textContent).not.toContain(STALE)
 })
 
 it('reject removes the row', async () => {
   inbox = [staged('s1')]
   await mount()
-  route = () => reply(null, 204)
-  await click('Reject likes')
+  route = () => {
+    inbox = []
+    return reply(null, 204)
+  }
+  await click('Reject Alex: likes')
   expect(calls.at(-1)).toEqual({ url: '/app/v1/inbox/reject', body: { ids: ['s1'] } })
   expect(host.querySelector(GROUP)).toBeNull()
 })
@@ -270,13 +292,15 @@ it('reject removes the row', async () => {
 it('accept all sends every id', async () => {
   inbox = [staged('s1'), staged('s2', 'drinks coffee')]
   await mount()
-  route = () =>
-    reply({
+  route = () => {
+    inbox = []
+    return reply({
       results: [
         { id: 's1', status: 'applied', detail: '' },
         { id: 's2', status: 'applied', detail: '' },
       ],
     })
+  }
   await click('Accept all')
   expect(calls.at(-1)).toEqual({ url: '/app/v1/inbox/accept', body: { ids: ['s1', 's2'] } })
   expect(host.querySelector(GROUP)).toBeNull()
