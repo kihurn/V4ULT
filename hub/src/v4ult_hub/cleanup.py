@@ -23,7 +23,7 @@ from fastapi import APIRouter
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
 
-from v4ult_hub import vaultio
+from v4ult_hub import conflicts, vaultio
 from v4ult_hub.autolink import _AFTER, _BEFORE, _LINK_SYNTAX, _LINKS, _MIN_NAME, _PROTECTED
 from v4ult_hub.config import HubSettings
 from v4ult_hub.dashboard_docs import DashboardDocs, VersionConflict
@@ -36,6 +36,7 @@ from v4ult_hub.writer import normalize_fact
 
 if TYPE_CHECKING:  # inbox imports this module
     from v4ult_hub.inbox import Inbox
+    from v4ult_hub.labels import Labeller
 
 log = logging.getLogger(__name__)
 
@@ -54,6 +55,7 @@ Kind = Literal[
     "sync_conflict",
     "duplicate_fact",
     "inbox_waiting",
+    "fact_conflict",
 ]
 
 # The name ``web/src/sync/names.ts`` gives a dashboard conflict copy.
@@ -266,26 +268,31 @@ def check_note(rel: str, text: str, names: Names) -> list[Found]:
     return found + _link_suggestions(rel, text, names)
 
 
-def _duplicate_facts(rel: str, text: str) -> list[Found]:
-    """One item per fact a note repeats; the fix removes every repeat, line endings too."""
+def _bullets(text: str):
+    """``(start, end, fact as written, fact normalised)`` for each column-0 bullet, in order."""
     lines = _lines(text)
     first = _body_line(lines)
     fenced = _fenced(lines, first)
-    seen: set[str] = set()
-    repeats: dict[str, list[tuple[int, int]]] = {}
-    shown: dict[str, str] = {}
     for number in range(first, len(lines)):
         start, line = lines[number]
         match = None if number in fenced or _BREAK.fullmatch(line) else _BULLET.fullmatch(line)
         fact = " ".join(normalize_fact(match[1]).split()) if match else ""
-        if not fact:
-            continue
+        if fact:
+            end = text.find("\n", start)
+            yield start, len(text) if end < 0 else end + 1, match[1].strip(), fact
+
+
+def _duplicate_facts(rel: str, text: str) -> list[Found]:
+    """One item per fact a note repeats; the fix removes every repeat, line endings too."""
+    seen: set[str] = set()
+    repeats: dict[str, list[tuple[int, int]]] = {}
+    shown: dict[str, str] = {}
+    for start, end, written, fact in _bullets(text):
         if fact not in seen:
             seen.add(fact)
             continue
-        end = text.find("\n", start)
-        repeats.setdefault(fact, []).append((start, len(text) if end < 0 else end + 1))
-        shown.setdefault(fact, match[1].strip())
+        repeats.setdefault(fact, []).append((start, end))
+        shown.setdefault(fact, written)
     found = []
     for fact, spans in repeats.items():
         fixed = text
@@ -490,6 +497,7 @@ class Cleanup:
         writer: DocumentWriter,
         clock: Callable[[], float] = time.time,
         inbox: "Inbox | None" = None,
+        labeller: "Labeller | None" = None,
     ) -> None:
         self._vault = settings.vault_path
         self._data = settings.data_dir / "cleanup"  # not in the vault: nothing to sync
@@ -497,6 +505,7 @@ class Cleanup:
         self._indexer = indexer
         self._writer = writer
         self._inbox = inbox
+        self._labeller = labeller
         self._docs = DashboardDocs(self._vault, indexer, writer, clock)
         self._clock = clock
         self._running = threading.Lock()
@@ -530,14 +539,19 @@ class Cleanup:
             started = datetime.fromtimestamp(self._clock()).astimezone()
             notes, names = scan(self._vault)
             items: list[Item] = []
+            facts: dict[str, list[str]] = {}
             for rel in notes:
                 try:
                     text, _ = vaultio.read_file(self._vault / rel)
                     if text is not None:
                         items += [found.item for found in check_note(rel, text, names)]
+                        if is_memory(rel) and not is_conflict(rel):
+                            facts[rel] = [written for _, _, written, _ in _bullets(text)]
                 except Exception:  # one odd note must not lose the report
                     log.exception("could not check %s", rel)
             items += self._waiting()
+            if self._labeller and started.weekday() == 6:  # Sunday: the model pass
+                items += self._conflicts(facts)
             with self._files:
                 self._save(
                     "report.json",
@@ -551,6 +565,21 @@ class Cleanup:
             log.exception("the cleanup check failed")
         finally:
             self._running.release()
+
+    def _conflicts(self, facts: dict[str, list[str]]) -> list[Item]:
+        try:
+            pairs = conflicts.find(
+                self._labeller, facts, self._data / "conflicts.json", clock=self._clock
+            )
+        except Exception:  # the model pass must not lose the report
+            log.exception("the conflict pass failed")
+            return []
+        norm = lambda fact: " ".join(normalize_fact(fact).split())  # noqa: E731
+        found = []
+        for rel, a, b in pairs:
+            item = _item("fact_conflict", rel, json.dumps([norm(a), norm(b)]), False)
+            found.append(item.model_copy(update={"detail": f"{a} / {b}"}))
+        return found
 
     def _waiting(self) -> list[Item]:
         """One item if a staged op or an ``inbox/`` note has waited over a week."""

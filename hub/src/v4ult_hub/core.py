@@ -61,7 +61,11 @@ class HubCore:
         self.lexicon_writer = lexicon_writer
         self.inbox = inbox
         self._clock = clock
-        self.cleanup = Cleanup(settings, indexer, documents, clock, inbox)
+        from v4ult_hub.dashboard_api import organiser_for  # it imports this module
+        from v4ult_hub.format import make_labeller
+
+        labeller = organiser_for(settings) or make_labeller(settings)
+        self.cleanup = Cleanup(settings, indexer, documents, clock, inbox, labeller)
         self.calendar = ICloudCalendar.from_settings(settings, clock)
         # The server points this at its watcher thread.
         self.watcher_alive: Callable[[], bool] = lambda: True

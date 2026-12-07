@@ -15,6 +15,7 @@ const LABELS: Record<string, string> = {
   link_suggestion: 'Link suggestion',
   empty_note: 'Empty note',
   duplicate_fact: 'Repeated fact',
+  fact_conflict: 'Facts that disagree',
   inbox_waiting: 'Waiting in the inbox',
 }
 
