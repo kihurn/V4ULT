@@ -18,8 +18,7 @@ function Write-Log($msg) {
 }
 
 # two-space indent keeps file text from forging a section header
-function Add-Indent($t) { (($t.Trim() -split "?
-") | ForEach-Object { '  ' + $_ }) -join "`n" }
+function Add-Indent($t) { (($t.Trim() -split '\r?\n') | ForEach-Object { '  ' + $_ }) -join "`n" }
 
 $bundle = $null
 try {
