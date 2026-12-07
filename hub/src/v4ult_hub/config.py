@@ -18,7 +18,8 @@ class HubSettings(BaseSettings):
     debounce_s: float = 2.0
     human_edit_grace_s: float = 5.0
     allowed_clients: list[str] = ["10.10.10.1", "127.0.0.1"]
-    agent_inbox: bool = True  # agents' memory writes wait for the user to accept
+    # MCP only: agents' memory writes wait for the user to accept. REST stays direct.
+    agent_inbox: bool = True
     dashboard_port: int = 8767
     dashboard_host: str = "127.0.0.1"
     dashboard_owner: str | None = None  # a Tailscale login; unset, there is no dashboard

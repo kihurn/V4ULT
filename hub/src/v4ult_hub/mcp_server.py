@@ -84,6 +84,8 @@ def _explain(tool: str, cause: BaseException | None) -> str:
         names = sorted({str(error["loc"][0]) for error in cause.errors() if error["loc"]})
         return f"invalid arguments: {', '.join(names)}"
     if isinstance(cause, FileExistsError):
+        if tool == "add_to_inbox":  # only reached after nine tries; the title is not echoed
+            return "inbox already has notes with that title today, through ' 9'"
         return "already exists"
     if isinstance(cause, PermissionError):
         return "not allowed"
@@ -174,11 +176,12 @@ def build_mcp(core: HubCore) -> MCPServer:
 
         Use write_memory for single facts. ``source`` names you.
         """
+        today = core.today()
         for n in range(1, 10):
             suffix = "" if n == 1 else f" {n}"
             req = DocumentCreate(
                 folder=INBOX,
-                title=f"{core.today()} {title}{suffix}",
+                title=f"{today} {title}{suffix}",
                 type="inbox",
                 body=text,
                 source=source,
@@ -187,7 +190,7 @@ def build_mcp(core: HubCore) -> MCPServer:
                 return documents.create(req).model_dump(mode="json")
             except FileExistsError:
                 continue
-        raise FileExistsError(f"too many inbox notes titled {title!r}")
+        raise FileExistsError("too many inbox notes with that title")
 
     @mcp.tool()
     def list_documents(

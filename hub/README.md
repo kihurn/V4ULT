@@ -156,7 +156,9 @@ notification switches and completions) cannot be rebuilt.
 
 - MCP `write_memory` stages its facts in `inbox.json` (in `data_dir`) until the user accepts
   them in the dashboard; it returns `{"staged": [ids], "note": ...}`. Set
-  `V4ULT_HUB_AGENT_INBOX=false` to write straight to memory as before.
+  `V4ULT_HUB_AGENT_INBOX=false` to write straight to memory as before. The inbox applies to
+  MCP `write_memory` only; REST `/v1/memory` and session ingest stay direct for the hub's own
+  voice-assistant pipeline.
 - MCP `add_to_inbox(title, text, source)` files `inbox/<YYYY-MM-DD> <title>.md` (hub local
   date); a taken title gets ` 2`, ` 3`, up to 9.
 

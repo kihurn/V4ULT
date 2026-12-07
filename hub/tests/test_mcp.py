@@ -592,3 +592,9 @@ def test_related_notes_tool(env):
     assert env.ok("related_notes", note_path="Notes/Trip.md")["unresolved"] == ["Gone"]
     assert env.error("related_notes", note_path=f"../{MARK}.md").endswith("invalid request")
     assert env.error("related_notes", note_path=f"{MARK}.md").endswith("not found")
+
+
+def test_add_to_inbox_gives_up_after_nine(env):
+    for _ in range(9):
+        env.ok("add_to_inbox", title="Day", text="a", source="t")
+    assert "through ' 9'" in env.error("add_to_inbox", title="Day", text="a", source="t")
