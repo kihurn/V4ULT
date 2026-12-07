@@ -21,6 +21,7 @@ HITS = 6
 FALLBACK_HITS = 3
 NOTE_CHARS = 1200
 FALLBACK_TEXT = "The model is not available; these notes match:"
+NO_MATCH_TEXT = "No notes match."
 VERSION = "ask-1"
 SYSTEM = (
     "Answer only from these notes. If they do not say, answer that the notes do not say. "
@@ -52,15 +53,21 @@ def answer(
     search: Callable[[str], list],
     labeller: Labeller | None,
     budget_s: float,
-    profile: str | None = None,
+    read_profile: Callable[[], str | None] = lambda: None,
 ) -> Answer:
-    """``search`` gives hits with ``note_path`` and ``text``; ``profile`` is the text of me/me.md."""
+    """``search`` gives hits with ``note_path`` and ``text``; ``read_profile`` gives me/me.md or None."""
     hits = [(h.note_path, h.text) for h in search(question)[:HITS]]
-    fallback = Answer(text=FALLBACK_TEXT, sources=_unique([p for p, _ in hits])[:FALLBACK_HITS], used_model=False)
+    if (_ME.search(question) or _I.search(question)) and PROFILE not in dict(hits):
+        profile = read_profile()
+        if profile is not None:
+            hits.append((PROFILE, profile))  # last, so the hits keep their numbers
+    fallback = Answer(
+        text=FALLBACK_TEXT if hits else NO_MATCH_TEXT,
+        sources=_unique([p for p, _ in hits])[:FALLBACK_HITS],
+        used_model=False,
+    )
     if labeller is None or not hits:
         return fallback
-    if profile is not None and (_ME.search(question) or _I.search(question)) and PROFILE not in dict(hits):
-        hits.append((PROFILE, profile))  # last, so the hits keep their numbers
     notes = "\n\n".join(f"[{i}] {path}\n{text[:NOTE_CHARS]}" for i, (path, text) in enumerate(hits))
     found = labeller.ask_json(
         VERSION,
@@ -71,7 +78,7 @@ def answer(
         num_predict=300,
         deadline=labeller.deadline(budget_s),
     )
-    if not found or not isinstance(found.get("answer"), str):
+    if not found or not isinstance(found.get("answer"), str) or not found["answer"].strip():
         return fallback
     picked = found.get("sources")
     indices = picked if isinstance(picked, list) else []
@@ -93,6 +100,12 @@ def ask_notes(core: "HubCore", question: str, max_distance: float | None = None)
     def search(q: str) -> list:
         return search_core(core.store, core.embedder, q, HITS, None, None, False, max_distance)
 
-    path = core.settings.vault_path / PROFILE
-    profile = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
-    return answer(question, search, core.asker, core.settings.ask_budget_s, profile)
+    vault = core.settings.vault_path.resolve()
+
+    def read_profile() -> str | None:
+        path = (vault / PROFILE).resolve()  # a symlink out of the vault is not read
+        if not path.is_relative_to(vault) or not path.is_file():
+            return None
+        return path.read_text(encoding="utf-8", errors="replace")
+
+    return answer(question, search, core.asker, core.settings.ask_budget_s, read_profile)

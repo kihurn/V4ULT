@@ -13,7 +13,8 @@ async function ask(reply: Promise<Response>) {
   vi.stubGlobal('fetch', fetchMock)
   const onOpen = vi.fn()
   const host = document.body.appendChild(document.createElement('div'))
-  act(() => createRoot(host).render(createElement(Ask, { onOpen })))
+  const root = createRoot(host)
+  act(() => root.render(createElement(Ask, { onOpen })))
   const input = host.querySelector('input') as HTMLInputElement
   const value = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
   act(() => {
@@ -21,7 +22,7 @@ async function ask(reply: Promise<Response>) {
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })
   await act(async () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
-  return { host, input, onOpen, fetchMock }
+  return { host, input, onOpen, fetchMock, root }
 }
 
 it('asks and shows sources as links', async () => {
@@ -33,12 +34,14 @@ it('asks and shows sources as links', async () => {
   expect(links).toHaveLength(1)
   act(() => links[0].click())
   expect(onOpen).toHaveBeenCalledWith('Notes/Tea.md')
-  expect(input.disabled).toBe(false)
+  expect(input.readOnly).toBe(false)
 })
 
 it('disables the box while waiting', async () => {
   const { host, input } = await ask(new Promise(() => {}))
-  expect(input.disabled).toBe(true)
+  expect(input.readOnly).toBe(true)
+  expect(input.disabled).toBe(false)
+  expect(host.querySelector('form')!.getAttribute('aria-busy')).toBe('true')
   expect(host.querySelector('[role=status]')!.textContent).toBe('Thinking… (local model)')
 })
 
@@ -46,4 +49,19 @@ it('says so when no model answered', async () => {
   const body = { text: 'The model is not available; these notes match:', sources: ['Notes/Tea.md'], used_model: false }
   const { host } = await ask(Promise.resolve(new Response(JSON.stringify(body))))
   expect(host.querySelector('[role=status]')!.textContent).toBe(body.text)
+})
+
+it('shows a status line when the request fails', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const { host } = await ask(Promise.resolve(new Response('no', { status: 500 })))
+  expect(host.querySelector('[role=status]')!.textContent).toContain('Could not reach')
+})
+
+it('aborts and stays quiet when unmounted mid-request', async () => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const { root, fetchMock } = await ask(new Promise(() => {}))
+  const signal = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].signal!
+  act(() => root.unmount())
+  expect(signal.aborted).toBe(true)
+  expect(error).not.toHaveBeenCalled()
 })

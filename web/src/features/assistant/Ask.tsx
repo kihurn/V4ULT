@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { askNotes, type Answer } from '../../lib/api'
 
 /** A question answered from the notes by the hub's local model, with links to the notes it used. */
@@ -8,24 +8,33 @@ export function Ask({ onOpen }: { onOpen: (path: string) => void }) {
   const [failed, setFailed] = useState(false)
   const [answer, setAnswer] = useState<Answer | null>(null)
 
+  const running = useRef<AbortController | null>(null)
+  useEffect(() => () => running.current?.abort(), [])
+
   function submit(e: FormEvent) {
     e.preventDefault()
     const q = question.trim()
-    if (!q || waiting) return
+    if (!q) return
+    running.current?.abort()
+    const ctrl = (running.current = new AbortController())
     setWaiting(true)
     setFailed(false)
-    askNotes(q)
-      .then(setAnswer, (error) => {
-        console.error(error)
-        setFailed(true) // the last answer stays
-      })
-      .finally(() => setWaiting(false))
+    askNotes(q, ctrl.signal)
+      .then(
+        (a) => ctrl.signal.aborted || setAnswer(a),
+        (error) => {
+          if (ctrl.signal.aborted) return
+          console.error(error)
+          setFailed(true) // the last answer stays
+        },
+      )
+      .finally(() => ctrl.signal.aborted || setWaiting(false))
   }
 
   return (
     <section className="group" aria-label="Ask your notes">
       <h2 className="group-label">Ask your notes</h2>
-      <form className="glass quick-add" onSubmit={submit}>
+      <form className="glass quick-add" onSubmit={submit} aria-busy={waiting}>
         <input
           className="quick-text"
           value={question}
@@ -33,7 +42,7 @@ export function Ask({ onOpen }: { onOpen: (path: string) => void }) {
           placeholder="Ask your notes"
           aria-label="Question"
           enterKeyHint="send"
-          disabled={waiting}
+          readOnly={waiting} // not disabled: that would drop focus
         />
       </form>
       <div role="status" className="ask-status">
@@ -46,7 +55,7 @@ export function Ask({ onOpen }: { onOpen: (path: string) => void }) {
               : ''}
       </div>
       {answer && (
-        <div className="glass card ask-answer">
+        <div className={`glass card ask-answer ${waiting ? 'is-stale' : ''}`}>
           {answer.used_model && <p>{answer.text}</p>}
           {!!answer.sources.length && (
             <ul className="rows" aria-label="Sources">

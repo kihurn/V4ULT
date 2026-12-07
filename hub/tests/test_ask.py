@@ -1,4 +1,7 @@
+import os
 from types import SimpleNamespace
+
+import pytest
 
 from test_dashboard_api import AUTH, Env
 
@@ -20,7 +23,7 @@ class Fake:
 
 
 def run(fake, question="what tea?", profile=None):
-    return ask.answer(question, lambda q: HITS, fake, 5, profile)
+    return ask.answer(question, lambda q: HITS, fake, 5, lambda: profile)
 
 
 def test_answer_cites_hits():
@@ -56,7 +59,7 @@ def test_profile_added_for_personal_question():
 def test_profile_not_added_twice():
     hits = [*HITS, SimpleNamespace(note_path="me/me.md", text="p")]
     fake = Fake({"answer": "x", "sources": []})
-    ask.answer("my tea", lambda q: hits, fake, 5, "p")
+    ask.answer("my tea", lambda q: hits, fake, 5, lambda: "p")
     assert fake.users[0].count("me/me.md") == 1
 
 
@@ -69,3 +72,51 @@ def test_ask_route(tmp_path):
     assert res.status_code == 200 and res.json()["used_model"] is False
     for question in ("", "   "):
         assert client.post("/app/v1/ask", json={"question": question}).status_code == 422
+
+
+def test_profile_alone_is_asked_when_search_misses():
+    fake = Fake({"answer": "Tea.", "sources": [0]})
+    got = ask.answer("what do I like", lambda q: [], fake, 5, lambda: "likes tea")
+    assert "[0] me/me.md\nlikes tea" in fake.users[0]
+    assert (got.sources, got.used_model) == (["me/me.md"], True)
+
+
+def test_profile_not_read_for_other_questions():
+    def boom():
+        raise AssertionError("read")
+
+    ask.answer("what tea?", lambda q: HITS, Fake({"answer": "x", "sources": []}), 5, boom)
+
+
+def test_blank_answer_falls_back():
+    assert not run(Fake({"answer": "  ", "sources": [0]})).used_model
+
+
+def test_nothing_found_and_no_model():
+    got = ask.answer("what tea?", lambda q: [], None, 5)
+    assert (got.text, got.sources, got.used_model) == ("No notes match.", [], False)
+
+
+def test_ask_route_with_a_model(tmp_path):
+    env = Env(tmp_path)
+    env.core.asker = Fake({"answer": "Tea.", "sources": [0]})
+    (env.vault / "Notes").mkdir(parents=True)
+    (env.vault / "Notes/Tea.md").write_text("oolong tea")
+    env.core.indexer.sync()
+    res = env.client(AUTH).post("/app/v1/ask", json={"question": "oolong"})
+    assert res.json() == {"text": "Tea.", "sources": ["Notes/Tea.md"], "used_model": True}
+
+
+def test_profile_symlink_out_of_vault_not_read(tmp_path):
+    env = Env(tmp_path)
+    secret = tmp_path / "secret.md"
+    secret.write_text("private")
+    (env.vault / "me").mkdir(parents=True, exist_ok=True)
+    try:
+        os.symlink(secret, env.vault / "me/me.md")
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks not permitted")
+    fake = Fake({"answer": "x", "sources": []})
+    env.core.asker = fake
+    ask.ask_notes(env.core, "what do I like")
+    assert not fake.users or "private" not in fake.users[0]

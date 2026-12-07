@@ -104,7 +104,8 @@ export const search = async (query: string, options: SearchOptions = {}) =>
   (await json<{ hits: SearchHit[] }>(request('search', 'POST', { query, ...options }))).hits
 
 export type Answer = { text: string; sources: string[]; used_model: boolean }
-export const askNotes = (question: string) => json<Answer>(request('ask', 'POST', { question }, ASK_TIMEOUT_MS))
+export const askNotes = (question: string, cancel?: AbortSignal) =>
+  json<Answer>(request('ask', 'POST', { question }, ASK_TIMEOUT_MS, cancel))
 
 export const pushKey = () => json<{ key: string }>(request('push/key'))
 export async function subscribePush(subscription: PushSubscriptionJSON): Promise<void> {
