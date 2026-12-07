@@ -574,7 +574,7 @@ class Cleanup:
         except Exception:  # the model pass must not lose the report
             log.exception("the conflict pass failed")
             return []
-        norm = lambda fact: " ".join(normalize_fact(fact).split())  # noqa: E731
+        norm = lambda fact: " ".join(normalize_fact(fact).split())
         found = []
         for rel, a, b in pairs:
             item = _item("fact_conflict", rel, json.dumps(sorted([norm(a), norm(b)])), False)

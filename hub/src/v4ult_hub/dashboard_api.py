@@ -26,7 +26,7 @@ from v4ult_hub.dashboard_models import (
     PutBody,
     TickBody,
 )
-from v4ult_hub.format import format_router, make_labeller
+from v4ult_hub.format import format_router
 from v4ult_hub.inbox import inbox_router
 from v4ult_hub.labels import Labeller
 from v4ult_hub.organise import organise_router
