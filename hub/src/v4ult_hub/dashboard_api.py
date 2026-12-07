@@ -32,6 +32,9 @@ from v4ult_hub.vault_api import GuardedRoute, run_search
 from v4ult_hub.vault_models import VaultSearchRequest
 
 _MAX_NOTE_BYTES = 5 * 1024 * 1024
+# bge-small L2 distance, measured on the live index: real queries reach 0.54-0.79, nonsense 0.82-0.93. Only a
+# meaning-only hit needs this; a keyword hit always counts.
+_MAX_VEC_DISTANCE = 0.80
 
 
 class _Route(GuardedRoute):
@@ -94,7 +97,7 @@ def _router(core: HubCore) -> APIRouter:
     # Plain "def": the core blocks, so FastAPI runs these in its thread pool.
     @api.post("/search")
     def search(req: VaultSearchRequest) -> SearchResponse:
-        return run_search(core, req)
+        return run_search(core, req, _MAX_VEC_DISTANCE)
 
     @api.get("/documents")
     def list_documents() -> list[DocMeta]:

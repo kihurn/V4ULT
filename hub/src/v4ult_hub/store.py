@@ -211,7 +211,13 @@ class Store:
     def vec_candidates(
         self, vector: list[float], n: int, types: list[str] | None, folder: str | None = None
     ) -> list[int]:
-        sql = "SELECT rowid FROM vec_chunks WHERE embedding MATCH ? AND k = ?"
+        return [i for i, _ in self.vec_scored(vector, n, types, folder)]
+
+    def vec_scored(
+        self, vector: list[float], n: int, types: list[str] | None, folder: str | None = None
+    ) -> list[tuple[int, float]]:
+        """``(id, distance)`` nearest first."""
+        sql = "SELECT rowid, distance FROM vec_chunks WHERE embedding MATCH ? AND k = ?"
         where, params = _filters(types, folder)
         if where:
             # Must restrict inside the KNN: filtering its result would return fewer than n.
@@ -221,7 +227,8 @@ class Store:
                 + ")"
             )
         blob = sqlite_vec.serialize_float32(vector)
-        return [row[0] for row in self._query(sql + " ORDER BY distance", [blob, n, *params])]
+        rows = self._query(sql + " ORDER BY distance", [blob, n, *params])
+        return [(row[0], row[1]) for row in rows]
 
     def get_chunks(self, ids: list[int]) -> list[StoredChunk]:
         """Chunks in the order of ``ids``; unknown ids are skipped."""

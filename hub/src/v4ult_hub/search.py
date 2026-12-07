@@ -79,21 +79,21 @@ def search_core(
     types: list[str] | None,
     folder: str | None,
     expand_links: bool,
+    max_distance: float | None = None,
 ) -> list[Hit]:
     """The top ``k`` hits, skipping notes whose path the contract rejects.
 
     ``expand_links`` appends the first chunk of each note the hits link to, then of each
     note linking to a hit's note, whatever its type or folder, up to ``2 * k`` hits.
+    ``max_distance`` drops vector candidates farther than it; keyword candidates are kept.
     """
     [vector] = embedder.embed([query])
-    scores = dict(
-        rrf(
-            [
-                store.fts_candidates(query, _CANDIDATES, types, folder),
-                store.vec_candidates(vector, _CANDIDATES, types, folder),
-            ]
-        )
-    )
+    near = [
+        i
+        for i, distance in store.vec_scored(vector, _CANDIDATES, types, folder)
+        if max_distance is None or distance <= max_distance
+    ]
+    scores = dict(rrf([store.fts_candidates(query, _CANDIDATES, types, folder), near]))
     # Filter before cutting to k, so a rejected note takes no slot and expands no links.
     parents = [c for c in store.get_chunks(list(scores)) if _safe_path(c.note_path)][:k]
     hits = [_hit(chunk, scores[chunk.id]) for chunk in parents]

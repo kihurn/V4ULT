@@ -77,6 +77,21 @@ def test_k_respected(store):
     assert len(core(store, "japan", k=2)) == 2
 
 
+def test_max_distance_drops_meaning_only_hits_but_keeps_keyword_hits(store):
+    assert core(store, "zzzz unrelated")  # today: the vector side always answers
+    far = search_core(store, EMB, "zzzz unrelated", 5, None, None, False, max_distance=0.0)
+    assert far == []
+    near = search_core(store, EMB, "ramen", 5, None, None, False, max_distance=0.0)
+    assert [h.note_path for h in near] == [RECIPE]
+
+
+def test_vec_scored_gives_distances_nearest_first(store):
+    [vector] = EMB.embed(["ramen broth recipe with pork bones"])
+    scored = store.vec_scored(vector, 3, None)
+    assert scored[0][1] < 1e-6 and [d for _, d in scored] == sorted(d for _, d in scored)
+    assert [i for i, _ in scored] == store.vec_candidates(vector, 3, None)
+
+
 def test_search_wraps_core_in_contract(store):
     ticks = iter([1.0, 1.25])
     req = SearchRequest(query="Mom planning", k=1, types=["person"], expand_links=True)

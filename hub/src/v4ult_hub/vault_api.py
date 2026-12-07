@@ -97,7 +97,9 @@ class GuardedRoute(APIRoute):
         return guarded
 
 
-def run_search(core: HubCore, req: VaultSearchRequest) -> SearchResponse:
+def run_search(
+    core: HubCore, req: VaultSearchRequest, max_distance: float | None = None
+) -> SearchResponse:
     start = time.perf_counter()
     hits = search_core(
         core.store,
@@ -107,6 +109,7 @@ def run_search(core: HubCore, req: VaultSearchRequest) -> SearchResponse:
         req.types,
         req.folder,
         req.expand_links,
+        max_distance,
     )
     took_ms = (time.perf_counter() - start) * 1000
     return SearchResponse(hits=[SearchHit(**asdict(hit)) for hit in hits], took_ms=took_ms)
