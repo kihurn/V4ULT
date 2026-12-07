@@ -52,11 +52,29 @@ def test_accept_applies_through_the_writer(inbox, op, writer):
     assert writer.applied == [[op]] and inbox.pending() == []
 
 
-@pytest.mark.parametrize("status", ["deferred", "skipped"])
-def test_accept_keeps_an_op_that_was_not_written(inbox, op, writer, status):
-    writer.next_status = status
+def test_accept_drops_a_deferred_op(inbox, op, writer):
+    writer.next_status = "deferred"  # the writer queues it and retries itself
     (sid,) = inbox.stage([op])
-    assert inbox.accept([sid])[0].status == "failed" and len(inbox.pending()) == 1
+    (r,) = inbox.accept([sid])
+    assert r.status == "applied" and r.detail == "queued; written when the note is free"
+    assert inbox.pending() == [] and writer.applied == [[op]]
+
+
+def test_accept_drops_a_skipped_op_as_failed(inbox, op, writer):
+    writer.next_status = "skipped"
+    (sid,) = inbox.stage([op])
+    (r,) = inbox.accept([sid])
+    assert r.status == "failed" and r.detail == "no" and inbox.pending() == []
+
+
+def test_corrupt_file_is_kept_not_overwritten(tmp_path, op, writer):
+    path = tmp_path / "inbox.json"
+    path.write_bytes(b"{not json")
+    box = Inbox(path, writer, clock=lambda: 1.7e9)
+    assert box.pending() == []
+    box.stage([op])
+    assert (tmp_path / "inbox.json.corrupt-1700000000").read_bytes() == b"{not json"
+    assert len(box.pending()) == 1
 
 
 def test_reject_and_unknown_ids(inbox, op):

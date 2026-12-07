@@ -1,6 +1,7 @@
 """Staged memory writes: agents propose, the user accepts or rejects."""
 
 import hashlib
+import logging
 import os
 import threading
 import time
@@ -21,6 +22,7 @@ class Staged(BaseModel):
 
 
 _FILE = TypeAdapter(list[Staged])
+log = logging.getLogger(__name__)
 
 
 def _op_id(op: MemoryOp) -> str:
@@ -36,8 +38,13 @@ class Inbox:
     def _load(self) -> list[Staged]:
         try:
             return _FILE.validate_json(self.path.read_bytes())
-        except (FileNotFoundError, ValueError):
-            return []  # shortcut: an unreadable file reads as empty and is replaced on the next write
+        except FileNotFoundError:
+            return []
+        except ValueError:  # keep the bad bytes: starting empty must not overwrite them
+            bad = self.path.with_name(f"{self.path.name}.corrupt-{int(self.clock())}")
+            os.replace(self.path, bad)
+            log.error("inbox file is unreadable; moved to %s and starting empty", bad)
+            return []
 
     def _save(self, items: list[Staged]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -79,12 +86,14 @@ class Inbox:
                 except Exception as error:  # noqa: BLE001 - keep the entry so the user can retry
                     results.append(Result(id=sid, status="failed", detail=str(error)))
                     continue
-                if resp.applied == 1:
-                    done.add(sid)
-                    results.append(Result(id=sid, status="applied", detail=""))
+                done.add(sid)  # deferred ops sit in the writer's retry queue; skips are permanent
+                if resp.skipped:
+                    results.append(Result(id=sid, status="failed", detail="; ".join(resp.skipped)))
+                elif resp.deferred:
+                    detail = "queued; written when the note is free"
+                    results.append(Result(id=sid, status="applied", detail=detail))
                 else:
-                    why = "; ".join(resp.deferred + resp.skipped) or "not written"
-                    results.append(Result(id=sid, status="failed", detail=why))
+                    results.append(Result(id=sid, status="applied", detail=""))
             if done:
                 self._save([s for s in items if s.id not in done])
         return results
