@@ -23,6 +23,7 @@ from v4ult_hub.access import AccessMiddleware
 from v4ult_hub.core import HubCore
 from v4ult_hub.search import related_notes as find_related
 from v4ult_hub.search import search_core
+from v4ult_hub.vault_layout import INBOX
 from v4ult_hub.vault_models import (
     DocumentAppend,
     DocumentCheck,
@@ -158,8 +159,35 @@ def build_mcp(core: HubCore) -> MCPServer:
 
     @mcp.tool()
     def write_memory(ops: list[MemoryOp]) -> dict[str, Any]:
-        """Add, replace or delete facts about people, places, preferences, events or the user."""
+        """Add, replace or delete facts about people, places, preferences, events or the user.
+
+        The facts wait in the user's inbox until they accept them in the dashboard.
+        """
+        if core.settings.agent_inbox:
+            ids = core.inbox.stage(ops)
+            return {"staged": ids, "note": "Waiting for the user to accept in the dashboard."}
         return core.write_memory(WriteMemoryRequest(ops=ops)).model_dump(mode="json")
+
+    @mcp.tool()
+    def add_to_inbox(title: str, text: str, source: str) -> dict[str, Any]:
+        """File a note in the user's inbox: anything you learned that is not one fact.
+
+        Use write_memory for single facts. ``source`` names you.
+        """
+        for n in range(1, 10):
+            suffix = "" if n == 1 else f" {n}"
+            req = DocumentCreate(
+                folder=INBOX,
+                title=f"{core.today()} {title}{suffix}",
+                type="inbox",
+                body=text,
+                source=source,
+            )
+            try:
+                return documents.create(req).model_dump(mode="json")
+            except FileExistsError:
+                continue
+        raise FileExistsError(f"too many inbox notes titled {title!r}")
 
     @mcp.tool()
     def list_documents(

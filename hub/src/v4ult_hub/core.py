@@ -25,6 +25,7 @@ from v4ult_hub.cleanup import Cleanup
 from v4ult_hub.config import HubSettings
 from v4ult_hub.documents import DocumentWriter
 from v4ult_hub.embed import Embedder, FastEmbedder
+from v4ult_hub.inbox import Inbox
 from v4ult_hub.indexer import Indexer
 from v4ult_hub.lexicon import LexiconWriter, read_lexicon
 from v4ult_hub.search import search
@@ -48,6 +49,7 @@ class HubCore:
         memory: MemoryWriter,
         documents: DocumentWriter,
         lexicon_writer: LexiconWriter,
+        inbox: Inbox,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self.settings = settings
@@ -57,6 +59,7 @@ class HubCore:
         self.memory = memory
         self.documents = documents
         self.lexicon_writer = lexicon_writer
+        self.inbox = inbox
         self._clock = clock
         self.cleanup = Cleanup(settings, indexer, documents, clock)
         self.calendar = ICloudCalendar.from_settings(settings, clock)
@@ -84,9 +87,10 @@ class HubCore:
 
         indexer = Indexer(settings, store, embedder, on_conflict=log_conflict, clock=clock)
         memory = MemoryWriter(settings, store, indexer, clock)
+        inbox = Inbox(settings.data_dir / "inbox.json", memory, clock)
         documents = DocumentWriter(settings, store, indexer, clock, queue=memory.queue)
         lexicon = LexiconWriter(settings, indexer, clock)
-        return cls(settings, store, embedder, indexer, memory, documents, lexicon, clock)
+        return cls(settings, store, embedder, indexer, memory, documents, lexicon, inbox, clock)
 
     def search(self, req: SearchRequest) -> SearchResponse:
         return search(self.store, self.embedder, req)
@@ -115,6 +119,10 @@ class HubCore:
 
     def write_memory(self, req: WriteMemoryRequest) -> WriteMemoryResponse:
         return self.memory.apply(req.ops)
+
+    def today(self) -> str:
+        """The hub's local date, as other dated hub files carry it."""
+        return datetime.fromtimestamp(self._clock()).date().isoformat()
 
     def ingest(self, req: SessionIngest) -> SessionIngestResponse:
         """``ValueError`` if the session id cannot be made into a filename."""

@@ -39,15 +39,18 @@ TOOLS = {
     "delete_document",
     "related_notes",
     "calendar_events",
+    "add_to_inbox",
 }
 FACT = {"op": "upsert", "type": "person", "entity": "Mom", "fact": "Likes ramen", "source": "t"}
 LIST = {"folder": "Lists", "title": "Groceries", "source": "t"}
 
 
 class Env:
-    def __init__(self, root):
+    def __init__(self, root, **options):
         self.vault = root / "vault"
-        settings = HubSettings(vault_path=self.vault, data_dir=root / "data", token=TOKEN)
+        settings = HubSettings(
+            vault_path=self.vault, data_dir=root / "data", token=TOKEN, **options
+        )
         self.now = time.time()
         self.core = HubCore.build(settings, HashEmbedder(), clock=lambda: self.now)
         self.core.indexer.sync()
@@ -91,11 +94,41 @@ def test_tools_listed(env):
     assert {tool.name for tool in asyncio.run(run()).tools} == TOOLS
 
 
-def test_search_tool_returns_hits(env):
+def test_search_tool_returns_hits(tmp_path):
+    env = Env(tmp_path, agent_inbox=False)
     assert env.ok("write_memory", ops=[FACT])["applied"] == 1
     hits = env.ok("search_notes", query="ramen", types=["person"])["hits"]
     assert hits[0]["note_path"] == "people/Mom.md"
     assert set(hits[0]) == {"note_path", "heading", "text", "score", "via_link"}
+
+
+def test_write_memory_is_staged(env):
+    result = env.ok("write_memory", ops=[FACT])
+    assert len(result["staged"]) == 1
+    assert result["note"] == "Waiting for the user to accept in the dashboard."
+    assert not (env.vault / "people/Mom.md").exists()
+    assert len(env.core.inbox.pending()) == 1
+
+
+def test_write_memory_direct_when_inbox_off(tmp_path):
+    env = Env(tmp_path, agent_inbox=False)
+    assert env.ok("write_memory", ops=[FACT])["applied"] == 1
+    assert (env.vault / "people/Mom.md").is_file()
+
+
+def test_add_to_inbox_creates_a_dated_note(env):
+    day = time.strftime("%Y-%m-%d", time.localtime(env.now))
+    result = env.ok("add_to_inbox", title="Day", text="Went well", source="t")
+    assert result["path"] == f"inbox/{day} Day.md"
+    assert "Went well" in (env.vault / result["path"]).read_text(encoding="utf-8")
+
+
+def test_add_to_inbox_same_title_twice(env):
+    day = time.strftime("%Y-%m-%d", time.localtime(env.now))
+    env.ok("add_to_inbox", title="Day", text="a", source="t")
+    assert env.ok("add_to_inbox", title="Day", text="b", source="t")["path"] == (
+        f"inbox/{day} Day 2.md"
+    )
 
 
 def test_create_document_tool(env):

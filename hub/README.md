@@ -152,6 +152,14 @@ waiting to be applied (`deferred.jsonl`, `lexicon_pending.jsonl`) and push state
 subscribed devices and sent reminders) and `calendar.sqlite` (per-event categories,
 notification switches and completions) cannot be rebuilt.
 
+## Agent inbox
+
+- MCP `write_memory` stages its facts in `inbox.json` (in `data_dir`) until the user accepts
+  them in the dashboard; it returns `{"staged": [ids], "note": ...}`. Set
+  `V4ULT_HUB_AGENT_INBOX=false` to write straight to memory as before.
+- MCP `add_to_inbox(title, text, source)` files `inbox/<YYYY-MM-DD> <title>.md` (hub local
+  date); a taken title gets ` 2`, ` 3`, up to 9.
+
 ## Links
 
 - Search with `expand_links` also brings in the notes the hits link to, then the notes that
