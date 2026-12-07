@@ -3,7 +3,8 @@
 # The text of every memory file leaves the machine. Works on Windows PowerShell 5.1 and pwsh.
 param(
     [string[]]$Paste,   # extra files to import
-    [switch]$DryRun
+    [switch]$DryRun,
+    [string]$CodexDb    # test hook: alternate Codex sqlite file
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = $OutputEncoding = New-Object System.Text.UTF8Encoding($false)
@@ -15,6 +16,10 @@ function Write-Log($msg) {
     New-Item -ItemType Directory -Force $dir | Out-Null
     Add-Content -Path $log -Value ('{0} {1}' -f (Get-Date -Format 's'), $msg)
 }
+
+# two-space indent keeps file text from forging a section header
+function Add-Indent($t) { (($t.Trim() -split "?
+") | ForEach-Object { '  ' + $_ }) -join "`n" }
 
 $bundle = $null
 try {
@@ -32,32 +37,39 @@ try {
             if (Test-Path $m) { Get-ChildItem $m -Filter '*.md' -File | Where-Object Name -ne 'MEMORY.md' }
         }
         foreach ($f in $files) {
-            $sections.Add("== claude-code: $($f.Directory.Parent.Name) ==`n" + [IO.File]::ReadAllText($f.FullName, $utf8).Trim())
+            $sections.Add("== claude-code: $($f.Directory.Parent.Name) ==`n" + (Add-Indent ([IO.File]::ReadAllText($f.FullName, $utf8))))
             $counts['claude-code']++
         }
     }
 
-    $db = Join-Path $env:USERPROFILE '.codex\memories_1.sqlite'
+    $db = if ($CodexDb) { $CodexDb } else { Join-Path $env:USERPROFILE '.codex\memories_1.sqlite' }
     if (Test-Path $db) {
         if (Get-Command python -ErrorAction SilentlyContinue) {
             $py = @'
 import sys, json, sqlite3, pathlib
-con = sqlite3.connect(pathlib.Path(sys.argv[1]).as_uri() + '?mode=ro', uri=True)
-rows = con.execute('select rollout_slug, raw_memory, rollout_summary from stage1_outputs').fetchall()
-sys.stdout.buffer.write(json.dumps(rows).encode('utf-8'))
+try:
+    con = sqlite3.connect(pathlib.Path(sys.argv[1]).as_uri() + '?mode=ro', uri=True)
+    rows = con.execute('select rollout_slug, raw_memory, rollout_summary from stage1_outputs').fetchall()
+    out = [{'slug': r[0], 'raw': r[1], 'summary': r[2]} for r in rows]
+except Exception as e:
+    out = {'error': str(e)}
+sys.stdout.buffer.write(json.dumps(out).encode('utf-8'))
 '@
             $json = & python -I -c $py $db
-            if ($LASTEXITCODE -ne 0) { throw "codex read failed (exit $LASTEXITCODE)" }
-            foreach ($r in @($json | ConvertFrom-Json)) {
-                if (-not $r) { continue }
-                $sections.Add("== codex: $($r[0]) ==`n" + (($r[1], $r[2] | Where-Object { $_ }) -join "`n").Trim())
-                $counts['codex']++
+            $data = if ($LASTEXITCODE -eq 0 -and $json) { $json | ConvertFrom-Json } else { [pscustomobject]@{ error = "python exit $LASTEXITCODE" } }
+            if ($data.PSObject.Properties['error']) { Write-Output "codex skipped: $($data.error)" }
+            else {
+                # PS 5.1 emits a JSON array as one object; ForEach-Object { $_ } unrolls it
+                foreach ($r in @($data | ForEach-Object { $_ })) {
+                    $sections.Add("== codex: $($r.slug) ==`n" + (Add-Indent (($r.raw, $r.summary | Where-Object { $_ }) -join "`n")))
+                    $counts['codex']++
+                }
             }
         } else { Write-Output 'codex skipped: python not found' }
     }
 
     foreach ($p in $Paste) {
-        $sections.Add("== paste: $(Split-Path $p -Leaf) ==`n" + [IO.File]::ReadAllText((Resolve-Path -LiteralPath $p).ProviderPath, $utf8).Trim())
+        $sections.Add("== paste: $(Split-Path $p -Leaf) ==`n" + (Add-Indent ([IO.File]::ReadAllText((Resolve-Path -LiteralPath $p).ProviderPath, $utf8))))
         $counts['paste']++
     }
 
