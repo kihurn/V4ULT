@@ -371,7 +371,7 @@ class DocumentWriter:
             parts = [fold_name(part) for part in candidate.split("/")]
             if (
                 parts[0].strip(". ") == "assistant"
-                or is_memory(candidate)
+                or is_memory("/".join(parts))
                 or any(part.startswith(".") for part in parts)
                 or is_ignored(candidate)
             ):

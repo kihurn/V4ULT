@@ -830,13 +830,12 @@ def test_change_in_another_case_follows_a_queued_create(env, action):
 @pytest.mark.parametrize(
     "asked",
     [
-        "assistant/Memory/People/Mom.md",
-        "ASSISTANT/memory/people/mom.md",
-        "Assistant\u200b/Memory/People/Mom.md",
-        "assi\u200bstant/Memory/People/Mom.md",
+        "People/mom.md",
+        "PEOPLE/Mom.md",
+        "peo\u200bple/Mom.md",
     ],
 )
-def test_assistant_in_another_case_stays_refused(env, action, asked):
+def test_memory_folder_in_another_case_stays_refused(env, action, asked):
     note = put(env, "people/Mom.md", _NOTE)
     with pytest.raises(PermissionError):
         _ACTIONS[action](env, asked)

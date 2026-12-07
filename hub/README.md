@@ -165,9 +165,11 @@ notification switches and completions) cannot be rebuilt.
   and it links no text elsewhere. Other notes are never edited.
 
 A vault from before the Pi Brain layout (`Assistant/Profile.md`, `Assistant/Memory/...`) moves
-with `scripts/migrate_layout.py <vault>`, a dry run that prints each move and link change. Stop
-the hub, run it with `--apply`, then start the hub (it reindexes). It refuses if a target exists
-and changes only the moved link targets in your notes.
+with `scripts/migrate_layout.py <vault>`. Stop the hub, pull, let the vault sync, run the script
+(a dry run, which prints each move and link change, then again with `--apply`), then start the
+hub (it reindexes). It refuses if a target exists, except a `me/me.md` the new hub only seeded. It
+changes only the moved link targets in your notes, and lists (`not relinked:`) the links it
+cannot be sure of, such as `[[Profile]]`, other-case paths and Markdown-style links.
 
 To link facts written earlier, on the laptop. The first command is a dry run that prints the
 diff and writes nothing:

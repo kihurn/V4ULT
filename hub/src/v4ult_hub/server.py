@@ -11,6 +11,7 @@ from pathlib import Path
 
 import uvicorn
 
+from v4ult_hub import vaultio
 from v4ult_hub.api import create_app
 from v4ult_hub.cleanup import run_nightly
 from v4ult_hub.config import HubSettings
@@ -20,7 +21,6 @@ from v4ult_hub.format import AssistantBatch
 from v4ult_hub.mcp_server import create_mcp_app
 from v4ult_hub.push import Push
 from v4ult_hub.retry import run_retry_loop
-from v4ult_hub.vault_layout import rebuild_index
 from v4ult_hub.watcher import run_watcher
 
 log = logging.getLogger(__name__)
@@ -118,7 +118,7 @@ def main(argv: list[str] | None = None) -> None:
 
     def after_check() -> None:
         try:
-            rebuild_index(settings.vault_path)
+            vaultio.rebuild_index(settings.vault_path, core.indexer)
         except Exception:  # the batch below must still start
             log.exception("could not rebuild index.md")
         tidy.start()

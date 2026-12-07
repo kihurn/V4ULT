@@ -1,6 +1,5 @@
 """Where the hub keeps things in the vault (the Pi Brain layout), and the generated ``index.md``."""
 
-import os
 from pathlib import Path
 
 from va_contracts.hub import NoteType
@@ -75,9 +74,12 @@ def is_memory(rel: str) -> bool:
     return folded == PROFILE or folded.split("/")[0] in MEMORY_FOLDERS.values()
 
 
+GENERATED = "---\ngenerated: true\n---\n"
+
+
 def build_index(vault: Path) -> str:
     """The text of ``index.md``: a link to each page directly in the index folders."""
-    lines = ["---", "generated: true", "---", "# Index", ""]
+    lines = [GENERATED + "# Index", ""]
     for folder in INDEX_FOLDERS:
         try:
             stems = sorted(
@@ -93,18 +95,3 @@ def build_index(vault: Path) -> str:
         if stems:
             lines += [f"## {folder}", *(f"- [[{stem}]]" for stem in stems), ""]
     return "\n".join(lines)
-
-
-def rebuild_index(vault: Path) -> bool:
-    """Write ``index.md`` if it differs. Hub-owned, so rewritten whole."""
-    path = vault / INDEX
-    data = build_index(vault).encode()
-    try:
-        if path.read_bytes() == data:
-            return False
-    except FileNotFoundError:
-        pass
-    tmp = path.with_name(f".{INDEX}.tmp")
-    tmp.write_bytes(data)
-    os.replace(tmp, path)
-    return True

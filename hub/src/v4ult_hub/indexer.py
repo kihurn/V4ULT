@@ -13,6 +13,7 @@ from v4ult_hub.config import HubSettings
 from v4ult_hub.embed import Embedder
 from v4ult_hub.notes import parse_note
 from v4ult_hub.store import Store
+from v4ult_hub.vault_layout import INDEX
 
 log = logging.getLogger(__name__)
 
@@ -20,7 +21,7 @@ _HIDDEN_DIRS = {".obsidian", ".trash", ".stversions"}
 _IGNORED = (".syncthing.*", "~syncthing~*", "*.sync-conflict-*", *_HIDDEN_DIRS)
 # Appended on every fact, it would repeat them all in search. Exact path: users may
 # have their own notes called Changelog, and its sync conflicts are still tracked.
-_IGNORED_PATHS = {"Assistant/Changelog.md"}
+_IGNORED_PATHS = {"Assistant/Changelog.md", INDEX}  # index.md: hub-made, links every page
 _OWN_KEPT_S = 60.0  # far past the grace, after which a mark cannot matter
 
 

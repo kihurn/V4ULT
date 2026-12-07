@@ -10,6 +10,10 @@ from datetime import date, timedelta
 from itertools import product
 from pathlib import Path
 
+from va_contracts.hub import NoteType
+
+from v4ult_hub.vault_layout import MEMORY_FOLDERS, PROFILE
+
 PEOPLE = [
     "Aisyah",
     "Hafiz",
@@ -221,7 +225,7 @@ def build(notes: int, seed: int) -> dict[str, str]:
             body = (
                 f"# {name}\n{_bullets(rng, links, 2, 5)}\n## History\n{_bullets(rng, links, 1, 3)}"
             )
-            vault[f"{folder.lower()}/{name}.md"] = _note(head, body)
+            vault[f"{MEMORY_FOLDERS[NoteType(kind)]}/{name}.md"] = _note(head, body)
 
     for number in range(sessions):
         day = _day(rng)
@@ -252,7 +256,7 @@ def build(notes: int, seed: int) -> dict[str, str]:
         vault[f"{folder}/{title}.md"] = _note(head, body)
 
     head = {"type": "profile", "updated": _FIRST_DAY, "sources": "[otto/synthetic]"}
-    vault["me/me.md"] = _note(head, f"# Profile\n{_bullets(rng, links, 4, 6)}")
+    vault[PROFILE] = _note(head, f"# Profile\n{_bullets(rng, links, 4, 6)}")
     rows = "".join(f"| {place} | {place.lower()} | true |\n" for place in PLACES)
     table = "| term | respelling | stt_hint |\n| --- | --- | --- |\n"
     vault["Assistant/Lexicon.md"] = f"# Lexicon\n\n{table}{rows}"
