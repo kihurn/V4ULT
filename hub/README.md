@@ -490,6 +490,15 @@ the rules alone, with no error. The nightly `Assistant/` tidy never asks the mod
 | `V4ULT_HUB_FORMAT_NUM_GPU` | `0` | `0`: CPU only |
 | `V4ULT_HUB_ORGANISE_URL` | empty | Ollama for Organise, e.g. `http://10.10.10.1:11434` (the desktop GPU); empty: `FORMAT_URL` |
 | `V4ULT_HUB_ORGANISE_NUM_GPU` | unset | GPU layers for Organise; unset: `FORMAT_NUM_GPU` |
+| `V4ULT_HUB_ASK_MODEL` | `qwen3.5:4b` | model for Ask; empty: no model, the answer lists the matching notes |
+| `V4ULT_HUB_ASK_URL` | empty | Ollama for Ask; empty: `FORMAT_URL` |
+| `V4ULT_HUB_ASK_BUDGET_S` | `90` | seconds a question may wait for the model |
+
+Ask (the box on the dashboard's Assistant screen, `POST /app/v1/ask`, and the MCP tool
+`ask_notes(question)`) searches the notes, gives the best 6 hits (plus `me/me.md` for a question
+that says "me", "my" or "I") to the model, and returns `{text, sources, used_model}`. `sources`
+are the notes the model used. If the model is off, busy or too slow, `used_model` is false and
+`sources` are the top 3 matches. Setup, once: `ollama pull qwen3.5:4b`.
 
 Setup, once: `ollama pull granite4.1:3b`. The model stays in memory for 2 minutes after a
 request.

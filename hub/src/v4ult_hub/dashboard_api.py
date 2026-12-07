@@ -12,12 +12,14 @@ from va_contracts.hub import SearchResponse
 from v4ult_hub import calendar_api
 from v4ult_hub import push as web_push
 from v4ult_hub.api import invalid_request
+from v4ult_hub.ask import Answer, ask_notes
 from v4ult_hub.cleanup import cleanup_router
 from v4ult_hub.config import HubSettings
 from v4ult_hub.core import HubCore
 from v4ult_hub.dashboard_access import BodyLimitMiddleware, OwnerMiddleware
 from v4ult_hub.dashboard_docs import DashboardDocs, VersionConflict
 from v4ult_hub.dashboard_models import (
+    AskBody,
     Conflict,
     DeleteBody,
     DocBody,
@@ -107,6 +109,10 @@ def _router(core: HubCore) -> APIRouter:
     @api.post("/search")
     def search(req: VaultSearchRequest) -> SearchResponse:
         return run_search(core, req, _MAX_VEC_DISTANCE)
+
+    @api.post("/ask")
+    def ask(body: AskBody) -> Answer:
+        return ask_notes(core, body.question.strip(), _MAX_VEC_DISTANCE)
 
     @api.get("/documents")
     def list_documents() -> list[DocMeta]:

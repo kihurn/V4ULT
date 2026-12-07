@@ -40,6 +40,7 @@ TOOLS = {
     "related_notes",
     "calendar_events",
     "add_to_inbox",
+    "ask_notes",
 }
 FACT = {"op": "upsert", "type": "person", "entity": "Mom", "fact": "Likes ramen", "source": "t"}
 LIST = {"folder": "Lists", "title": "Groceries", "source": "t"}
@@ -100,6 +101,13 @@ def test_search_tool_returns_hits(tmp_path):
     hits = env.ok("search_notes", query="ramen", types=["person"])["hits"]
     assert hits[0]["note_path"] == "people/Mom.md"
     assert set(hits[0]) == {"note_path", "heading", "text", "score", "via_link"}
+
+
+def test_ask_notes_tool_without_a_model(tmp_path):
+    env = Env(tmp_path, agent_inbox=False, ask_model="")
+    env.ok("write_memory", ops=[FACT])
+    got = env.ok("ask_notes", question="ramen")
+    assert got["used_model"] is False and got["sources"][0] == "people/Mom.md"
 
 
 def test_write_memory_is_staged(env):

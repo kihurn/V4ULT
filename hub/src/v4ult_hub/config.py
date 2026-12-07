@@ -44,6 +44,12 @@ class HubSettings(BaseSettings):
     organise_ctx: int = 8192  # tokens the model is given for a plan
     organise_budget_s: float = 150.0  # the dashboard waits 180 s for the whole request
 
+    # Ask your notes: a local model answers from search hits. An empty model turns it off (the
+    # answer is then the matching notes). An empty URL means format_url.
+    ask_model: str = "qwen3.5:4b"
+    ask_url: str = ""
+    ask_budget_s: float = 90.0
+
     # iCloud Calendar, read only: the Apple ID and an app-specific password. Without both
     # there is no calendar.
     icloud_user: SecretStr | None = None

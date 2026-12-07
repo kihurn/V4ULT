@@ -585,3 +585,8 @@ kbd{font:inherit;font-size:12px;padding:1px 6px;border-radius:5px;background:#ff
 .conflict-line{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:48px;padding:0 14px;text-align:left;color:var(--text)}
 .recent-notes.compact .row{min-height:44px}
 .sync-line{display:flex;align-items:center;gap:8px;margin:0;padding:0 4px;font-size:13px;color:var(--text-faint)}
+
+/* Ask your notes */
+.ask-status{min-height:20px;padding:0 14px;font-size:14px;color:var(--text-dim)}
+.ask-answer{display:flex;flex-direction:column;gap:6px;animation:screen-in 160ms var(--ease-out)}
+.ask-answer p{margin:0;padding:10px 12px;font-size:15px;line-height:1.5}

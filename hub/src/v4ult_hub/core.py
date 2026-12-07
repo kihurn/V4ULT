@@ -61,12 +61,14 @@ class HubCore:
         self.lexicon_writer = lexicon_writer
         self.inbox = inbox
         self._clock = clock
+        from v4ult_hub.ask import asker_for
         from v4ult_hub.dashboard_api import organiser_for  # it imports this module
         from v4ult_hub.format import make_labeller
 
         # One of each: their locks make Clean up, Organise and the weekly pass take turns.
         self.labeller = make_labeller(settings)
         self.organiser = organiser_for(settings) or self.labeller
+        self.asker = asker_for(settings)
         self.cleanup = Cleanup(settings, indexer, documents, clock, inbox, self.organiser)
         self.calendar = ICloudCalendar.from_settings(settings, clock)
         # The server points this at its watcher thread.

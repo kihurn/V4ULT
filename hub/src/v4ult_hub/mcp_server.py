@@ -20,6 +20,7 @@ from pydantic import ValidationError
 from va_contracts.hub import MemoryOp, WriteMemoryRequest
 
 from v4ult_hub.access import AccessMiddleware
+from v4ult_hub.ask import ask_notes as ask
 from v4ult_hub.core import HubCore
 from v4ult_hub.search import related_notes as find_related
 from v4ult_hub.search import search_core
@@ -143,6 +144,11 @@ def build_mcp(core: HubCore) -> MCPServer:
         )
         fields = ("note_path", "heading", "text", "score", "via_link")  # no frontmatter: tokens
         return {"hits": [{field: getattr(hit, field) for field in fields} for hit in hits]}
+
+    @mcp.tool()
+    def ask_notes(question: str) -> dict[str, Any]:
+        """Answer a question from the notes with a local model: text, sources, used_model."""
+        return ask(core, question).model_dump()
 
     @mcp.tool()
     def related_notes(note_path: str) -> dict[str, Any]:

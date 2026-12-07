@@ -144,7 +144,7 @@ export default function App() {
               onChanged={sync.syncNow}
             />
           ) : tab === "assistant" ? (
-            <Assistant docs={docs} store={store} open={open} setOpen={setOpen} onOpenLink={openLink} />
+            <Assistant docs={docs} store={store} open={open} setOpen={setOpen} onOpenLink={openLink} onOpen={openNote} />
           ) : (
             <Cleanup docs={docs} onOpen={openNote} onChanged={sync.syncNow} />
           )}

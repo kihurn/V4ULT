@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 
 class DocMeta(BaseModel):
@@ -45,3 +45,14 @@ class Conflict(BaseModel):
 
     detail: Literal["changed"] = "changed"
     current: DocBody | None
+
+
+class AskBody(BaseModel):
+    question: str = Field(min_length=1)
+
+    @field_validator("question")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("empty question")
+        return value

@@ -57,6 +57,7 @@ export class TooLargeError extends Error {
 const TIMEOUT_MS = 15_000
 const FORMAT_TIMEOUT_MS = 180_000 // a local model rewrites the whole note
 const ORGANISE_TIMEOUT_MS = 180_000 // the hub keeps its own total to 150 s (labels.py); this leaves room for the upload
+const ASK_TIMEOUT_MS = 120_000 // the hub gives the model 90 s (ask_budget_s)
 const SLOW_LINK_BYTES_PER_S = 50_000 // weak mobile signal: big notes get longer to upload
 
 async function request(path: string, method = 'GET', body?: unknown, timeout = TIMEOUT_MS, cancel?: AbortSignal): Promise<Response> {
@@ -101,6 +102,9 @@ export const organiseNote = (path: string, text: string, cancel?: AbortSignal) =
   json<OrganiseResult>(request('organise/body', 'POST', { path, text }, ORGANISE_TIMEOUT_MS, cancel))
 export const search = async (query: string, options: SearchOptions = {}) =>
   (await json<{ hits: SearchHit[] }>(request('search', 'POST', { query, ...options }))).hits
+
+export type Answer = { text: string; sources: string[]; used_model: boolean }
+export const askNotes = (question: string) => json<Answer>(request('ask', 'POST', { question }, ASK_TIMEOUT_MS))
 
 export const pushKey = () => json<{ key: string }>(request('push/key'))
 export async function subscribePush(subscription: PushSubscriptionJSON): Promise<void> {

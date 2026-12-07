@@ -1,5 +1,6 @@
 import { ChevronRight, FileText } from 'lucide-react'
 import { DotText } from '../../components/DotText'
+import { Ask } from './Ask'
 import { About } from './About'
 import { Notifications } from './Notifications'
 import type { LocalDoc, Store } from '../../sync/db'
@@ -13,12 +14,14 @@ export function Assistant({
   open,
   setOpen,
   onOpenLink,
+  onOpen,
 }: {
   docs: LocalDoc[]
   store: Store
   open: string | null
   setOpen: (path: string | null) => void
   onOpenLink: (target: string) => void
+  onOpen: (path: string) => void
 }) {
   const doc = open && isAssistant(open) ? docs.find((d) => d.path === open) : undefined
   if (doc)
@@ -45,6 +48,7 @@ export function Assistant({
         </h1>
         <p className="screen-sub">What the agents remember. Read only.</p>
       </header>
+      <Ask onOpen={onOpen} />
       <ul className="rows glass card" aria-label="Assistant files">
         {list.map((d) => (
           <li key={d.path} className="with-lead">
