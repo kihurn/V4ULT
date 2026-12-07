@@ -1,10 +1,10 @@
-import { Search, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { Check, Search, X } from 'lucide-react'
+import { useEffect, useState, type KeyboardEvent as KeyEvent, type ReactNode } from 'react'
 import * as api from '../../lib/api'
 import type { LocalDoc } from '../../sync/db'
 import { folderLabel, folderOf } from '../notes/notes'
-import { stem } from '../reminders/reminders'
-import { groupHits, plain, searchLocal } from './searchLocal'
+import { frontmatter, stem } from '../reminders/reminders'
+import { groupHits, plain, queryWords, searchLocal } from './searchLocal'
 import { useLive } from '../../lib/presence'
 
 const isUnreachable = (error: unknown) =>
@@ -13,6 +13,25 @@ const isUnreachable = (error: unknown) =>
   (error instanceof api.ApiError && [502, 503, 504].includes(error.status))
 
 type Result = { path: string; title: string; snippet: string }
+
+/** `text` with each query word wrapped in <mark>. */
+export function highlight(text: string, words: string[]): ReactNode[] {
+  if (!words.length) return [text]
+  const escaped = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  return text.split(new RegExp(`(${escaped.join('|')})`, 'gi')).map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part))
+}
+
+/** The result rows' buttons, in order: arrow keys move between them. */
+const resultButtons = () => [...document.querySelectorAll<HTMLButtonElement>('.search-results button.row')]
+
+function moveFocus(e: KeyEvent, from: number) {
+  const rows = resultButtons()
+  const to = e.key === 'ArrowDown' ? from + 1 : e.key === 'ArrowUp' ? from - 1 : null
+  if (to === null || !rows.length) return
+  e.preventDefault()
+  if (to < 0) document.querySelector<HTMLInputElement>('.search input[type=search]')?.focus()
+  else rows[Math.min(to, rows.length - 1)].focus()
+}
 
 /** The search field. Results are shown by `SearchResults` so the screen below can be replaced. */
 export function SearchBox({ value, onChange }: { value: string; onChange: (value: string) => void }) {
@@ -42,7 +61,11 @@ export function SearchBox({ value, onChange }: { value: string; onChange: (value
         autoComplete="off"
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        onKeyDown={(e) => e.key === 'Escape' && onChange('')}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') onChange('')
+          else if (e.key === 'Enter') resultButtons()[0]?.click()
+          else moveFocus(e, -1)
+        }}
       />
       {value && (
         <button type="button" className="search-clear" aria-label="Clear search" onClick={() => onChange('')}>
@@ -95,21 +118,39 @@ export function SearchResults({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q])
   const shown = found?.query === q ? found : null
-  const renderRow = (hit: Result) => (
-    <li key={hit.path}>
-      <button type="button" className="row note-row" onClick={() => onOpen(hit.path)}>
-        <span className="row-main">
-          <span className="row-title">{hit.title}</span>
-          <span className="row-meta">
-            <span className="row-time">{folderLabel(folderOf(hit.path))}</span>
-            <span className="preview">{hit.snippet}</span>
+  const words = queryWords(q)
+  const done = (path: string) => {
+    const doc = docs.find((d) => d.path === path)
+    return !!doc && /^done$/i.test(frontmatter(doc.text).status ?? '')
+  }
+  const renderRow = (hit: Result) => {
+    const finished = done(hit.path)
+    return (
+      <li key={hit.path}>
+        <button
+          type="button"
+          className={`row note-row ${finished ? 'is-done' : ''}`}
+          onClick={() => onOpen(hit.path)}
+          onKeyDown={(e) => moveFocus(e, resultButtons().indexOf(e.currentTarget))}
+        >
+          {finished && (
+            <span className="done-mark" aria-label="Done">
+              <Check size={12} strokeWidth={3} aria-hidden="true" />
+            </span>
+          )}
+          <span className="row-main">
+            <span className={`row-title ${finished ? 'struck' : ''}`}>{highlight(hit.title, words)}</span>
+            <span className="row-meta">
+              <span className="row-time">{folderLabel(folderOf(hit.path))}</span>
+              <span className="preview">{highlight(hit.snippet, words)}</span>
+            </span>
           </span>
-        </span>
-      </button>
-    </li>
-  )
+        </button>
+      </li>
+    )
+  }
   return (
-    <section className="screen" aria-label="Search results">
+    <section className="screen search-results" aria-label="Search results">
       <div className="group">
         <h2 className="group-label">
           {shown?.offline ? 'Offline, keyword matches only' : 'Results'}
@@ -122,7 +163,7 @@ export function SearchResults({
         )}
         <ul className="rows glass card" data-live={live}>
           {shown?.hits.map(renderRow)}
-          {shown && !shown.error && !shown.hits.length && <li className="empty">No matches for “{q}”.</li>}
+          {shown && !shown.error && !shown.hits.length && <li className="empty">No notes matching “{q}”.</li>}
           {!shown && <li className="empty">Searching…</li>}
         </ul>
       </div>

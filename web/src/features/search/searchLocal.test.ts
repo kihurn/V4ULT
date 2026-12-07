@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { groupHits, searchLocal } from './searchLocal'
+import { groupHits, queryWords, searchLocal } from './searchLocal'
 
 it('groups keyword hits first and the rest of the hub hits as related', () => {
   const kw = [{ path: 'a.md', title: 'a', snippet: 'kw' }]
@@ -38,4 +38,14 @@ it('strips numbered checkboxes and table rows from snippets', () => {
 })
 it('finds nothing for an empty query', () => {
   expect(searchLocal(docs, '  ')).toEqual([])
+})
+it('skips filler words and ranks notes with every word first', () => {
+  const notes = [
+    { path: 'Notes/Other ppis.md', text: 'just ppis' },
+    { path: 'Notes/PPIS Midterm Notes.md', text: 'ppis midterm and asd' },
+  ]
+  expect(queryWords('ppis and asd')).toEqual(['ppis', 'asd'])
+  expect(queryWords('and')).toEqual(['and'])
+  expect(searchLocal(notes, 'ppis and asd').map((h) => h.path)).toEqual(['Notes/PPIS Midterm Notes.md', 'Notes/Other ppis.md'])
+  expect(searchLocal(notes, 'asdasdasd')).toEqual([])
 })
