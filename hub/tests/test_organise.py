@@ -342,6 +342,21 @@ def test_an_exhausted_budget_falls_back_to_the_rules(tmp_path, monkeypatch):
     assert BUDGET_OK
 
 
+
+def test_lines_mode_uses_the_given_budget(tmp_path, monkeypatch):
+    model = Model(monkeypatch, known("meeting"))
+    now = [0.0]
+    slow = labels.Labeller(
+        "http://127.0.0.1:11434",
+        "m",
+        0,
+        tmp_path,
+        clock=lambda: now.__setitem__(0, now[0] + 200) or now[0],
+    )
+    organise.organise_text(read("meeting", "in.md"), slow, budget_s=100000)
+    assert model.bodies  # the default 150 s would have left no time for a call
+
+
 BUDGET_OK = labels.BUDGET_S < 170  # the web app waits 180 s; the model is bounded by this
 
 

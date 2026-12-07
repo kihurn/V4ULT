@@ -239,6 +239,41 @@ def _key(heading: str) -> str:
     return " ".join(heading.casefold().strip(" ?!:.").split())
 
 
+def fold_singles(arrangement: Arrangement) -> None:
+    """Fold a section holding one line into the previous section, else the next.
+
+    A section whose one line is its own heading line stays, and so does the only section.
+    """
+    while len(arrangement.sections) > 1:
+        counts = [0] * len(arrangement.sections)
+        for placed_ in arrangement.blocks.values():
+            counts[placed_.section] += 1
+        lone = next(
+            (
+                n
+                for n, (_, source) in enumerate(arrangement.sections)
+                if counts[n] == 1
+                and not (source is not None and arrangement.blocks[source].section == n)
+            ),
+            None,
+        )
+        if lone is None:
+            return
+        into = lone - 1 if lone else 1
+        for placed_ in arrangement.blocks.values():
+            if placed_.section == lone:
+                placed_.section = into
+                if (
+                    placed_.parent is not None
+                    and arrangement.blocks[placed_.parent].section != into
+                ):
+                    placed_.parent = None
+        del arrangement.sections[lone]
+        for placed_ in arrangement.blocks.values():
+            if placed_.section > lone:
+                placed_.section -= 1
+
+
 def ask(labeller: Labeller, units, *, variant: str, ctx: int, deadline: float) -> Arrangement | str:
     """The model's checked plan for the whole note, or why there is none."""
     if variant not in VARIANTS:
@@ -278,4 +313,5 @@ def ask(labeller: Labeller, units, *, variant: str, ctx: int, deadline: float) -
     missing = set(placed(units)) - set(arrangement.blocks)
     if missing:
         return f"{len(missing)} line(s) not placed"
+    fold_singles(arrangement)
     return arrangement

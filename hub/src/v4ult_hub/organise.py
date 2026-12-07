@@ -417,7 +417,7 @@ def _task() -> Task:
     return _TASK
 
 
-def _ask(labeller: Labeller, units: list[Unit]) -> dict[int, str]:
+def _ask(labeller: Labeller, units: list[Unit], budget_s: float = BUDGET_S) -> dict[int, str]:
     """The model's label for each line it answers; the rest are left to the rules."""
     placed = [i for i, unit in enumerate(units) if unit.kind in ("line", "head")]
     questions, asked = [], []
@@ -437,7 +437,7 @@ def _ask(labeller: Labeller, units: list[Unit]) -> dict[int, str]:
     if not questions:
         return {}
     try:
-        answers = labeller.answers([(_task(), questions)], labeller.deadline())[0]
+        answers = labeller.answers([(_task(), questions)], labeller.deadline(budget_s))[0]
     except Exception:  # Organise must work without the model
         log.exception("asking the organise model failed")
         return {}
@@ -662,12 +662,12 @@ def _already(lines: list[str]) -> Organised:
 
 
 def _build(
-    lines: list[str], labeller: Labeller | None, use_model: bool
+    lines: list[str], labeller: Labeller | None, use_model: bool, budget_s: float = BUDGET_S
 ) -> tuple[list[str], Sorted]:
     units = _units(unwrap_prose_fences(lines))
     labels = _rule_labels(units)
     if use_model and labeller is not None:
-        labels |= _ask(labeller, units)
+        labels |= _ask(labeller, units, budget_s)
     sorted_ = _sort(units, labels)
     return _render(sorted_), sorted_
 
@@ -786,7 +786,7 @@ def organise_text(
             else:
                 log.warning("organise: the plan broke the lock (%s); using the rules", problem)
     for use_model in (() if planned else (mode == "lines", False)):
-        out, sorted_ = _build(body, labeller, use_model)
+        out, sorted_ = _build(body, labeller, use_model, budget_s)
         if sum(len(sec.entries) for sec in sorted_.sections.values()) < 2:
             return Organised(
                 text="".join(parts[2 * start :]).removeprefix(bom),

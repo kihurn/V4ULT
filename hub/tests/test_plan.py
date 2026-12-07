@@ -59,10 +59,9 @@ def test_a_plan_groups_lines_under_new_headings_and_keeps_every_word():
     assert result.text == (
         "# meeting notes tuesday\n\n"
         "## Q4 budget\n- talked to sarah about the q4 budget\n  - marketing spend is way over\n\n"
-        "## Grocery list\n- [ ] eggs\n- [ ] oat milk\n\n"
-        "## Staging errors\n- [ ] ask david about the staging errors\n"
+        "## Grocery list\n- [ ] eggs\n- [ ] oat milk\n- [ ] ask david about the staging errors\n"
     )
-    assert result.new_headings == ["Q4 budget", "Staging errors"]
+    assert result.new_headings == ["Q4 budget"]
     assert [t.text for t in result.todos] == [
         "eggs",
         "oat milk",
@@ -207,3 +206,45 @@ def test_the_schema_offers_only_real_ids():
     assert item["id"]["enum"] == ["b1", "b2", "b3"]
     assert item["parent"]["enum"] == ["b1", "b2", "b3", None]
     assert "id" not in plan.schema(3, "pos")["properties"]["blocks"]["items"]["properties"]
+
+
+def arrangement(sections, blocks):
+    return plan.Arrangement(sections, {i: plan.Placed(*b) for i, b in blocks.items()})
+
+
+def test_a_one_line_section_folds_into_the_previous_one_else_the_next():
+    arr = arrangement(
+        [("A", None), ("B", None), ("C", None)],
+        {1: (0, None, False), 2: (0, None, False), 3: (1, None, False), 4: (2, None, False)},
+    )
+    plan.fold_singles(arr)
+    assert [h for h, _ in arr.sections] == ["A"]
+    assert {i: b.section for i, b in arr.blocks.items()} == {1: 0, 2: 0, 3: 0, 4: 0}
+    first = arrangement([("A", None), ("B", None)], {1: (0, None, False), 2: (1, None, False)})
+    first.sections.append(("C", None))
+    first.blocks[3] = plan.Placed(1, None, False)
+    plan.fold_singles(first)  # A has one line and no previous section: it joins B
+    assert [h for h, _ in first.sections] == ["B", "C"]
+    assert {i: b.section for i, b in first.blocks.items()} == {1: 0, 2: 0, 3: 0}
+
+
+def test_folding_drops_a_parent_left_in_another_section():
+    arr = arrangement(
+        [("A", None), ("B", None)],
+        {1: (0, None, False), 2: (0, None, False), 3: (1, None, False)},
+    )
+    arr.blocks[3].parent = 1  # cannot happen from check(), but must stay valid
+    plan.fold_singles(arr)
+    assert arr.blocks[3].section == 0 and arr.blocks[3].parent == 1
+    arr = arrangement([("A", None), ("B", None)], {1: (0, None, False), 2: (1, None, False)})
+    plan.fold_singles(arr)
+    assert [h for h, _ in arr.sections] == ["B"]
+
+
+def test_a_section_whose_one_line_is_its_heading_stays():
+    arr = arrangement(
+        [("A", None), ("Eggs", 3)],
+        {1: (0, None, False), 2: (0, None, False), 3: (1, None, False)},
+    )
+    plan.fold_singles(arr)
+    assert [h for h, _ in arr.sections] == ["A", "Eggs"]
