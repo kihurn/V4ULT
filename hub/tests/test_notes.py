@@ -20,7 +20,7 @@ def test_frontmatter_and_headings():
         "---\ntype: person\npeople: [Mom]\n---\n"
         "Intro\n# Trips\nJapan in Dec\n## Food\nramen [[Tokyo]]\n"
     )
-    n = parse_note("Assistant/Memory/People/Mom.md", md)
+    n = parse_note("people/Mom.md", md)
     assert n.type == "person"
     assert [c.heading_path for c in n.chunks] == ["", "Trips", "Trips > Food"]
     assert n.chunks[2].links == ["Tokyo"] and n.links == ["Tokyo"]

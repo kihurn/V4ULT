@@ -94,7 +94,7 @@ def test_tools_listed(env):
 def test_search_tool_returns_hits(env):
     assert env.ok("write_memory", ops=[FACT])["applied"] == 1
     hits = env.ok("search_notes", query="ramen", types=["person"])["hits"]
-    assert hits[0]["note_path"] == "Assistant/Memory/People/Mom.md"
+    assert hits[0]["note_path"] == "people/Mom.md"
     assert set(hits[0]) == {"note_path", "heading", "text", "score", "via_link"}
 
 
@@ -124,9 +124,7 @@ def test_document_tools_round_trip(env):
 
 
 def test_note_and_profile_tools(env):
-    assert env.ok("get_note", note_path="Assistant//Profile.md")["note_path"] == (
-        "Assistant/Profile.md"
-    )
+    assert env.ok("get_note", note_path="me//me.md")["note_path"] == ("me/me.md")
     assert env.ok("get_profile")["result"].strip() == "# Profile"
 
 
@@ -550,10 +548,10 @@ def test_refused_host_and_origin_are_not_logged(env, caplog, header, status):
 
 
 def test_related_notes_tool(env):
-    body = "see [[Profile]] [[Gone]]"
+    body = "see [[me]] [[Gone]]"
     env.ok("create_document", folder="Notes", title="Trip", body=body, source="t")
-    assert env.ok("related_notes", note_path="Assistant/Profile.md") == {
-        "path": "Assistant/Profile.md",
+    assert env.ok("related_notes", note_path="me/me.md") == {
+        "path": "me/me.md",
         "links": [],
         "backlinks": [{"path": "Notes/Trip.md", "title": "Trip", "type": "notes", "snippet": body}],
         "unresolved": [],

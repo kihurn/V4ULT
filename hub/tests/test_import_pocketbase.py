@@ -173,7 +173,7 @@ def test_maps_event_item_to_memory_ops(pb, hub, tmp_path):
         "Wear batik",
     ]
     assert pb.send(hub.client, TOKEN, [entry])[0].status == "merged"
-    note = hub.read("Assistant/Memory/Events/Kenduri.md")
+    note = hub.read("events/Kenduri.md")
     assert "- Starts 2026-03-05\n- Bring kuih\n- At Kampung Baru\n- Wear batik\n" in note.body
 
 
@@ -366,7 +366,7 @@ def test_a_hand_written_note_is_a_conflict_and_stays(pb, hub, tmp_path, name):
 
 def test_deferred_is_counted(pb, hub, tmp_path):
     run(pb, hub, tmp_path, items=[record("e", "Trip", kind="event", content="first")])
-    note = hub.vault / "Assistant/Memory/Events/Trip.md"
+    note = hub.vault / "events/Trip.md"
     note.write_bytes(note.read_bytes() + b"typed by hand\n")  # just now: the hub waits
     hub.now = time.time()
     again = [record("e", "Trip", kind="event", content="second")]
@@ -632,7 +632,7 @@ def test_no_live_html_reaches_the_vault(pb, hub, tmp_path, content):
     }
     results = run(pb, hub, tmp_path, **collections)
     assert [r.status for r in results] == ["imported", "imported", "merged"]
-    for path in ("Notes/Note.md", "Lists/Item.md", "Assistant/Memory/Events/Event.md"):
+    for path in ("Notes/Note.md", "Lists/Item.md", "events/Event.md"):
         body = hub.read(path).body
         assert not LIVE.search(body), body
 

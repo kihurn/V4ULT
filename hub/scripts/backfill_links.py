@@ -1,4 +1,4 @@
-"""Link the entity names in facts already under ``Assistant/Memory/``, as the writer now does.
+"""Link the entity names in facts already in the memory folders, as the writer now does.
 
 A dry run by default: it prints the diff and writes nothing. ``--apply`` writes, on the
 writer's safe path: only the fact lines change, a note changed in the last few seconds is
@@ -20,10 +20,10 @@ from v4ult_hub.config import HubSettings
 from v4ult_hub.embed import HashEmbedder
 from v4ult_hub.indexer import Indexer, is_ignored
 from v4ult_hub.store import Store
+from v4ult_hub.vault_layout import MEMORY_FOLDERS
 from v4ult_hub.writer import linked_fact, list_items
 
 _SOURCE = "backfill_links"
-_FOLDERS = {"People": "person", "Places": "place", "Preferences": "preference", "Events": "event"}
 
 
 def link_note(store: Store, vault: Path, rel: str, text: str) -> tuple[str, list[str]]:
@@ -51,12 +51,12 @@ def _memory_notes(vault: Path) -> list[tuple[str, str]]:
     """``(path, type)`` of the real files directly in the memory folders."""
     root = vault.resolve()
     found = []
-    for folder, kind in _FOLDERS.items():
-        for path in sorted((vault / "Assistant/Memory" / folder).glob("*")):
+    for kind, folder in MEMORY_FOLDERS.items():
+        for path in sorted((vault / folder).glob("*")):
             rel = path.relative_to(vault).as_posix()
-            # Through a symlink, "inside Assistant/" could be one of the user's notes.
+            # Through a symlink, "inside the memory folders" could be one of the user's notes.
             if path.is_file() and not is_ignored(rel) and path.resolve() == root / rel:
-                found.append((rel, kind))
+                found.append((rel, kind.value))
     return found
 
 

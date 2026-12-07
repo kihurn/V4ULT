@@ -44,7 +44,7 @@ def test_ignored(path):
 
 
 def test_not_ignored():
-    assert not is_ignored("Assistant/Profile.md")
+    assert not is_ignored("me/me.md")
 
 
 @pytest.mark.parametrize("path", ["Notes/Changelog.md", "Changelog.md", "x/Assistant/Changelog.md"])

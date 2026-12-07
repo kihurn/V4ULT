@@ -30,11 +30,11 @@ from v4ult_hub.lexicon import LexiconWriter, read_lexicon
 from v4ult_hub.search import search
 from v4ult_hub.sessions import ingest_session
 from v4ult_hub.store import Store
+from v4ult_hub.vault_layout import PROFILE
 from v4ult_hub.writer import MemoryWriter
 
 log = logging.getLogger(__name__)
 
-_PROFILE = "Assistant/Profile.md"
 _LEXICON_SOURCE = "rest/v1"  # the contract's lexicon route carries no source
 
 
@@ -98,8 +98,8 @@ class HubCore:
         return NoteResponse(note_path=note.path, frontmatter=note.frontmatter, body=note.body)
 
     def profile(self) -> ProfileResponse:
-        path = self.settings.vault_path / _PROFILE
-        note = self.documents.read(_PROFILE)
+        path = self.settings.vault_path / PROFILE
+        note = self.documents.read(PROFILE)
         updated = datetime.fromtimestamp(path.stat().st_mtime).astimezone()
         return ProfileResponse(markdown=note.body, updated_at=updated)
 

@@ -6,7 +6,7 @@ from v4ult_hub.autolink import link_fact
 from v4ult_hub.notes import strip_links
 from v4ult_hub.writer import matching_facts
 
-PEOPLE, PLACES = "Assistant/Memory/People", "Assistant/Memory/Places"
+PEOPLE, PLACES = "people", "places"
 MUM, IPOH = f"{PEOPLE}/Mum.md", f"{PLACES}/Ipoh.md"
 
 
@@ -23,7 +23,7 @@ def link(fact, *notes, own=MUM, usable=lambda path: True):
         "Mum lives in [[Ipoh]]",
         "Mum lives in [[Ipoh|ipoh]]",
         "Mum lives in [[Ipoh\\|Ipoh]]",  # as typed inside a table
-        "Mum lives in [[Assistant/Memory/Places/Ipoh|Ipoh]]",
+        "Mum lives in [[places/Ipoh|Ipoh]]",
         "Mum lives in [[Ipoh#Food|Ipoh]].",
         "[[Mum]] lives in [[Ipoh|IPOH]]",
         "mum lives in ipoh.",
@@ -117,7 +117,7 @@ def test_names_shorter_than_three_characters_are_skipped():
 
 
 def test_ambiguous_names_are_not_linked():
-    other = "Assistant/Memory/Events/Ipoh.md"
+    other = "events/Ipoh.md"
     assert link("in Ipoh", IPOH, other) == "in Ipoh"
     aliased = ((IPOH, ["Home"]), (f"{PLACES}/Klang.md", ["home"]))
     assert link("at Home", *aliased) == "at Home"

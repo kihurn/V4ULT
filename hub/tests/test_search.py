@@ -7,8 +7,8 @@ from v4ult_hub.search import related_notes, rrf, search, search_core
 from v4ult_hub.store import Store
 
 EMB = HashEmbedder()
-MOM = "Assistant/Memory/People/Mom.md"
-TRIP = "Assistant/Memory/Events/Japan Trip.md"
+MOM = "people/Mom.md"
+TRIP = "events/Japan Trip.md"
 RECIPE = "Notes/Ramen.md"
 
 

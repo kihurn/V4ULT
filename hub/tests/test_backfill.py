@@ -10,8 +10,7 @@ from test_scripts import files, load
 from v4ult_hub import vaultio
 from v4ult_hub.notes import strip_links
 
-MEMORY = "Assistant/Memory"
-MUM = f"{MEMORY}/People/Mum.md"
+MUM = "people/Mum.md"
 OLD = time.time() - 3600
 NFD_LINE = unicodedata.normalize("NFD", "- Café near Ipoh")
 # BOM, CRLF but one bare LF, odd frontmatter, no final newline: all must stay.
@@ -44,9 +43,9 @@ def put(vault, rel, data):
 def vault(tmp_path):
     vault = tmp_path / "vault"
     put(vault, MUM, MUM_BYTES)
-    put(vault, f"{MEMORY}/Places/Ipoh.md", "# Ipoh\n- Mum's town\n")
+    put(vault, "places/Ipoh.md", "# Ipoh\n- Mum's town\n")
     put(vault, "Notes/Trip.md", "- Drive to Ipoh with Mum\n")
-    put(vault, "Assistant/Profile.md", "# Profile\n- From Ipoh\n")
+    put(vault, "me/me.md", "# Profile\n- From Ipoh\n")
     put(vault, "Assistant/Sessions/2026/01/s.md", "- talked about Ipoh\n")
     return vault
 
@@ -72,14 +71,14 @@ def test_apply_changes_only_the_fact_lines(backfill, vault, capsys):
     assert run(backfill, vault, "--apply") == 0
     after = files(vault)
     changed = {rel for rel in after if after[rel] != before.get(rel)}
-    assert changed == {MUM, f"{MEMORY}/Places/Ipoh.md", "Assistant/Changelog.md"}
+    assert changed == {MUM, "places/Ipoh.md", "Assistant/Changelog.md"}
     expected = (
         MUM_BYTES.replace(b"- Lives in Ipoh  ", b"- Lives in [[Ipoh]]  ")
         .replace(b"born in ipoh.", b"born in [[Ipoh|ipoh]].")
         .replace(b"- Last: Ipoh", b"- Last: [[Ipoh]]")
     )
     assert after[MUM] == expected
-    assert after[f"{MEMORY}/Places/Ipoh.md"] == b"# Ipoh\n- [[Mum]]'s town\n"
+    assert after["places/Ipoh.md"] == b"# Ipoh\n- [[Mum]]'s town\n"
     log = after["Assistant/Changelog.md"].decode()
     assert log.count("(source: backfill_links)") == 4
     assert "link person/Mum: Lives in Ipoh (source" in log
@@ -104,7 +103,7 @@ def test_recently_edited_note_is_reported_and_left(backfill, vault, capsys):
     assert run(backfill, vault, "--apply") == 1
     assert (vault / MUM).read_bytes() == MUM_BYTES
     assert f"SKIPPED {MUM}: edited just now" in capsys.readouterr().out
-    assert b"[[Mum]]" in (vault / f"{MEMORY}/Places/Ipoh.md").read_bytes()
+    assert b"[[Mum]]" in (vault / "places/Ipoh.md").read_bytes()
 
 
 def test_note_changed_meanwhile_is_reported_and_left(backfill, vault, capsys, monkeypatch):
@@ -123,15 +122,15 @@ def test_note_changed_meanwhile_is_reported_and_left(backfill, vault, capsys, mo
 
 
 def test_unreadable_note_is_reported(backfill, vault, capsys):
-    bad = put(vault, f"{MEMORY}/People/Bad.md", b"- Ipoh caf\xe9\n")
+    bad = put(vault, "people/Bad.md", b"- Ipoh caf\xe9\n")
     assert run(backfill, vault, "--apply") == 1
     assert bad.read_bytes() == b"- Ipoh caf\xe9\n"
-    assert f"SKIPPED {MEMORY}/People/Bad.md: not valid UTF-8" in capsys.readouterr().out
+    assert "SKIPPED people/Bad.md: not valid UTF-8" in capsys.readouterr().out
 
 
 def test_sync_conflicts_and_nested_folders_are_left(backfill, vault):
-    conflict = put(vault, f"{MEMORY}/People/Mum.sync-conflict-1.md", "- Ipoh\n")
-    nested = put(vault, f"{MEMORY}/People/Old/Aunt.md", "- Ipoh\n")
+    conflict = put(vault, "people/Mum.sync-conflict-1.md", "- Ipoh\n")
+    nested = put(vault, "people/Old/Aunt.md", "- Ipoh\n")
     run(backfill, vault, "--apply")
     assert conflict.read_bytes() == nested.read_bytes() == b"- Ipoh\n"
 
@@ -139,7 +138,7 @@ def test_sync_conflicts_and_nested_folders_are_left(backfill, vault):
 @pytest.mark.parametrize("folder", [False, True], ids=["note", "folder"])
 def test_symlink_into_the_users_notes_is_never_written(backfill, vault, folder):
     user = put(vault, "Notes/Mine.md", "- I like Ipoh\n")
-    link = vault / MEMORY / ("Events" if folder else "People/Mine.md")
+    link = vault / ("events" if folder else "people/Mine.md")
     try:
         link.symlink_to(user.parent if folder else user, target_is_directory=folder)
     except OSError:

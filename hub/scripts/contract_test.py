@@ -29,7 +29,7 @@ from va_contracts.session import SessionIngest, SessionIngestResponse, TurnRecor
 
 SOURCE = "contract-test"
 _LIVE_PORT = 8765
-_NOTE = "Assistant/Profile.md"  # seeded by the hub, if search names no other note
+_NOTE = "me/me.md"  # seeded by the hub, if search names no other note
 _LEXICON_NOTE = (
     "NOTE the contract leaves the shape of POST /v1/lexicon undefined (no request or "
     "response model): sent entries, validated the reply as LexiconResponse"

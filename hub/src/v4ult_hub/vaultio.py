@@ -22,6 +22,7 @@ from frontmatter.default_handlers import SafeLoader
 
 from v4ult_hub.indexer import Indexer, is_ignored
 from v4ult_hub.notes import visible
+from v4ult_hub.vault_layout import PROFILE, SEEDS
 
 log = logging.getLogger(__name__)
 
@@ -59,7 +60,8 @@ if _renameat2:
     ]
 
 _SEEDS = {
-    "Assistant/Profile.md": "---\ntype: profile\nupdated: {today}\nsources: []\n---\n# Profile\n",
+    **SEEDS,
+    PROFILE: "---\ntype: profile\nupdated: {today}\nsources: []\n---\n# Profile\n",
     "Assistant/Lexicon.md": "# Lexicon\n\n| term | respelling | stt_hint |\n| --- | --- | --- |\n",
     CHANGELOG: "# Changelog\n",
 }

@@ -19,7 +19,7 @@ from v4ult_hub.writer import MemoryWriter
 
 LEXICON = "Assistant/Lexicon.md"
 SEED = "# Lexicon\n\n| term | respelling | stt_hint |\n| --- | --- | --- |\n"
-MOM = "Assistant/Memory/People/Mom.md"
+MOM = "people/Mom.md"
 
 
 @pytest.fixture

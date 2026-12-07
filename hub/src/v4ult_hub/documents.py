@@ -18,6 +18,7 @@ from v4ult_hub.config import HubSettings
 from v4ult_hub.indexer import Indexer, is_ignored
 from v4ult_hub.notes import fold_name, jsonable
 from v4ult_hub.store import Store
+from v4ult_hub.vault_layout import is_memory
 from v4ult_hub.vault_models import (
     ChecklistItem,
     DocumentAppend,
@@ -370,6 +371,7 @@ class DocumentWriter:
             parts = [fold_name(part) for part in candidate.split("/")]
             if (
                 parts[0].strip(". ") == "assistant"
+                or is_memory(candidate)
                 or any(part.startswith(".") for part in parts)
                 or is_ignored(candidate)
             ):

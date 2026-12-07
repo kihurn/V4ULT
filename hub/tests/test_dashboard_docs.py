@@ -140,7 +140,7 @@ def test_put_same_text_as_current_is_success(docs, vault):
 
 
 def test_put_into_assistant_is_forbidden(docs, vault):
-    for rel in ("Assistant/Profile.md", "assistant/new.md", "Assistant\u200b/new.md"):
+    for rel in ("me/me.md", "assistant/new.md", "Assistant\u200b/new.md"):
         with pytest.raises(PermissionError):
             put(docs, rel, "x")
     assert not (vault / "Assistant/new.md").exists()
@@ -412,9 +412,13 @@ def test_list_skips_hidden_and_marks_assistant(docs, vault):
     (vault / "Notes/latin1.md").write_bytes(b"caf\xe9")
     found = {meta.path: meta for meta in docs.list()}
     assert set(found) == {
+        "AGENTS.md",
         "Assistant/Lexicon.md",
         "Assistant/Memory/m.md",
-        "Assistant/Profile.md",
+        "README.md",
+        "me/me.md",
+        "me/work-activity-log.md",
+        "me/working-preferences.md",
         "Notes/Sub/a.md",
         "Root.md",
     }
@@ -426,7 +430,7 @@ def test_list_skips_hidden_and_marks_assistant(docs, vault):
 
 
 def test_read(docs, vault):
-    assert docs.read("Assistant/Profile.md").read_only
+    assert docs.read("me/me.md").read_only
     for rel in ("Notes/none.md", "Notes/x.txt", "Notes"):
         with pytest.raises(FileNotFoundError):
             docs.read(rel)

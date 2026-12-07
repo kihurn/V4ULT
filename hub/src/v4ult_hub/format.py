@@ -29,6 +29,7 @@ from v4ult_hub.indexer import Indexer, is_ignored
 from v4ult_hub.labels import Labeller, judge
 from v4ult_hub.layout import Judged, layout_pass
 from v4ult_hub.lexicon import _lines, _scan, replace_file
+from v4ult_hub.vault_layout import MEMORY_FOLDERS, PROFILE
 from v4ult_hub.writer import list_items
 
 log = logging.getLogger(__name__)
@@ -530,7 +531,7 @@ def tidy_assistant(
     grace_s: float,
     clock: Callable[[], float] = time.time,
 ) -> Tidied:
-    """Format the ``Assistant/`` notes that changed since they were last done."""
+    """Format the memory writer's notes that changed since they were last done."""
     store = data_dir / "format" / "hashes.json"
     try:
         done: dict[str, str] = json.loads(store.read_bytes())
@@ -540,12 +541,15 @@ def tidy_assistant(
         log.exception("ignoring unreadable %s", store)
         done = {}
     result = Tidied()
-    for path in sorted((vault / "Assistant").rglob("*.md")):
+    # The memory writer's notes: Assistant/ and, since the Pi Brain layout, the fact folders.
+    owned = ["Assistant", *MEMORY_FOLDERS.values()]
+    paths = [p for top in owned for p in (vault / top).rglob("*.md")] + [vault / PROFILE]
+    for path in sorted(paths):
         rel = path.relative_to(vault).as_posix()
         if rel == vaultio.CHANGELOG or is_ignored(rel) or not path.is_file():
             continue
         try:
-            if not path.resolve().is_relative_to(vault.resolve() / "Assistant"):
+            if not path.resolve().is_relative_to(vault.resolve() / rel.split("/")[0]):
                 continue  # a link out of the folder
             text, digest = vaultio.read_file(path)
             if text is None or done.get(rel) == digest:

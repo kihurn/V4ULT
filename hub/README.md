@@ -120,8 +120,13 @@ If `deploy/v4ult-hub.service` changed, install it again and run `sudo systemctl 
 The vault (`/home/kihurn/vault`) is the source of truth:
 
 ```text
-Assistant/Profile.md
-Assistant/Memory/{People,Places,Preferences,Events}/<Entity>.md
+README.md  AGENTS.md    (seeded once, then yours)
+index.md                (generated each night; the only file the hub rewrites whole)
+me/me.md                (the profile)
+me/working-preferences.md  me/work-activity-log.md
+{people,places,preferences,events}/<Entity>.md   (facts from write_memory)
+projects/  topics/  activities/  comparisons/    (pages for you and your agents)
+inbox/                  (free text staged by add_to_inbox)
 Assistant/Sessions/YYYY/MM/<session_id>.md
 Assistant/Lexicon.md
 Assistant/Changelog.md
@@ -129,7 +134,8 @@ Notes/  Lists/  Tasks/  (and any other top-level category folder)
 .trash/                 (deleted documents)
 ```
 
-Documents cannot be created under `Assistant/`. A write to a file a person changed in the last
+Documents cannot be created under `Assistant/`, in `people/`, `places/`, `preferences/` or
+`events/`, or at `me/me.md`: only the memory writer changes those. A write to a file a person changed in the last
 5 seconds is deferred and retried.
 
 The data directory (`/home/kihurn/.local/share/v4ult-hub`) must stay outside the vault. Its
@@ -152,11 +158,16 @@ notification switches and completions) cannot be rebuilt.
   link to the hits, marked `via_link`, up to `2 * k` hits.
 - `related_notes` (MCP) and `GET /vault/v1/related?path=...` list one note's links, backlinks
   and links that name no note.
-- When the memory writer adds or replaces a fact under `Assistant/`, it links the names (file
-  name or alias, three characters or more) of notes in `Assistant/Memory/`. A name stays plain
+- When the memory writer adds or replaces a fact in the fact folders, it links the names (file
+  name or alias, three characters or more) of notes in them. A name stays plain
   if two of those notes share it, or if any other note in the vault has the same file name.
   A fact is matched as typed first; failing that, links are ignored if only one fact then fits
-  and it links no text elsewhere. Notes outside `Assistant/` are never edited.
+  and it links no text elsewhere. Other notes are never edited.
+
+A vault from before the Pi Brain layout (`Assistant/Profile.md`, `Assistant/Memory/...`) moves
+with `scripts/migrate_layout.py <vault>`, a dry run that prints each move and link change. Stop
+the hub, run it with `--apply`, then start the hub (it reindexes). It refuses if a target exists
+and changes only the moved link targets in your notes.
 
 To link facts written earlier, on the laptop. The first command is a dry run that prints the
 diff and writes nothing:

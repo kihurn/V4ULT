@@ -17,7 +17,7 @@ from v4ult_hub.notes import parse_note
 from v4ult_hub.store import Store
 from v4ult_hub.writer import MemoryWriter, entity_note_path, normalize_fact
 
-PEOPLE = "Assistant/Memory/People"
+PEOPLE = "people"
 MOM = f"{PEOPLE}/Mom.md"
 
 
@@ -75,10 +75,10 @@ def changelog(env):
     ("type", "rel"),
     [
         ("person", MOM),
-        ("place", "Assistant/Memory/Places/Mom.md"),
-        ("preference", "Assistant/Memory/Preferences/Mom.md"),
-        ("event", "Assistant/Memory/Events/Mom.md"),
-        ("profile", "Assistant/Profile.md"),
+        ("place", "places/Mom.md"),
+        ("preference", "preferences/Mom.md"),
+        ("event", "events/Mom.md"),
+        ("profile", "me/me.md"),
     ],
 )
 def test_entity_note_path(type, rel):
@@ -343,8 +343,8 @@ def test_profile_op(env):
     env.now[0] += 10
     result = env.writer.apply([op("Vegetarian", type="profile", entity="me")])
     assert result.applied == 1
-    assert read(env, "Assistant/Profile.md").endswith("# Profile\n- Vegetarian\n")
-    assert changelog(env)[-1].endswith("upsert profile/Profile: Vegetarian (source: otto/1)")
+    assert read(env, "me/me.md").endswith("# Profile\n- Vegetarian\n")
+    assert changelog(env)[-1].endswith("upsert profile/me: Vegetarian (source: otto/1)")
 
 
 def test_concurrent_applies_lose_nothing(env):
@@ -535,7 +535,7 @@ PLAIN = "Lives in Ipoh"
 TWINS = [PLAIN, "Lives in [[Ipoh]]", "Lives in [[Ipoh|ipoh]].", "lives in [[Ipoh\\|Ipoh]]"]
 
 
-def place(env, rel="Assistant/Memory/Places/Ipoh.md", text="---\ntype: place\n---\n# Ipoh\n"):
+def place(env, rel="places/Ipoh.md", text="---\ntype: place\n---\n# Ipoh\n"):
     put(env, rel, text)
     env.indexer.index_path(rel)
 
@@ -647,7 +647,7 @@ def test_replace_keeps_the_other_target_when_the_new_fact_differs_only_there(env
 @pytest.mark.parametrize(
     ("stored", "sent", "same"),
     [
-        ("[[Ipoh]]", "[[Assistant/Memory/Places/Ipoh|Ipoh]]", True),
+        ("[[Ipoh]]", "[[places/Ipoh|Ipoh]]", True),
         ("[[Ipoh#Food|town]]", "[[Ipoh|town]]", True),
         ("[[Places/Ipoh|town]]", "[[Events/Ipoh|town]]", False),
         ("[[A|x]] and y", "x and [[B|y]]", True),
@@ -675,7 +675,7 @@ def test_upsert_links_an_existing_entity(env):
     assert changelog(env)[-1].endswith(f"upsert person/Mom: {PLAIN} (source: otto/1)")
     assert env.writer.apply([op(PLAIN)]).applied == 1  # Kira sends it again
     assert bullets(env) == ["- Lives in [[Ipoh]]"] and len(changelog(env)) == 1
-    assert env.store.backlinks("Assistant/Memory/Places/Ipoh.md") == [MOM]
+    assert env.store.backlinks("places/Ipoh.md") == [MOM]
 
 
 def test_replace_links_the_new_fact(env):
@@ -693,10 +693,10 @@ def test_entities_written_in_one_batch_link(env):
 def test_profile_facts_link_but_nothing_links_to_the_profile(env):
     place(env)
     vaultio.seed_vault(env.vault)
-    env.indexer.index_path("Assistant/Profile.md")
+    env.indexer.index_path("me/me.md")
     env.now[0] += 10
     env.writer.apply([op("From Ipoh", type="profile", entity="me"), op("Has a Profile")])
-    assert bullets(env, "Assistant/Profile.md") == ["- From [[Ipoh]]"]
+    assert bullets(env, "me/me.md") == ["- From [[Ipoh]]"]
     assert bullets(env) == ["- Has a Profile"]
 
 
@@ -723,7 +723,7 @@ def test_a_name_shared_with_a_user_note_is_not_linked(env, namesake):
 
 def test_a_deleted_entity_still_indexed_is_not_linked(env):
     place(env)
-    (env.vault / "Assistant/Memory/Places/Ipoh.md").unlink()
+    (env.vault / "places/Ipoh.md").unlink()
     env.writer.apply([op(PLAIN)])
     assert bullets(env) == [f"- {PLAIN}"]
 
@@ -747,7 +747,7 @@ def test_deferred_op_is_linked_when_applied(env):
 
 def test_writing_leaves_the_linked_note_untouched(env):
     place(env)
-    ipoh = env.vault / "Assistant/Memory/Places/Ipoh.md"
+    ipoh = env.vault / "places/Ipoh.md"
     before = ipoh.read_bytes()
     env.writer.apply([op(PLAIN)])
     assert ipoh.read_bytes() == before

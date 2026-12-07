@@ -19,6 +19,7 @@ from v4ult_hub.core import HubCore
 from v4ult_hub.dashboard_api import create_dashboard_app
 from v4ult_hub.embed import HashEmbedder
 from v4ult_hub.lexicon import read_lexicon
+from v4ult_hub.vault_layout import PROFILE
 from v4ult_hub.writer import list_items
 
 
@@ -591,6 +592,7 @@ class Env:
         self.core = HubCore.build(settings, HashEmbedder(), clock=lambda: self.now)
         for path in (self.vault / "Assistant").rglob("*.md"):
             path.unlink()  # the seeds
+        (self.vault / PROFILE).unlink(missing_ok=True)
 
     def write(self, rel, text):
         path = self.vault / rel
@@ -689,7 +691,7 @@ def test_batch_never_reindents_a_list_item(env):
 
 def test_batch_keeps_memory_facts_matchable(env):
     text = "# Ana\n- likes green tea\n- [[Bo]] is a friend\n## More\nloose line\n1. x\n- y\n"
-    note = env.write("Assistant/Memory/People/Ana.md", text)
+    note = env.write("people/Ana.md", text)
     before = list(list_items(text.split("\n")).values())
     env.run()
     out = note.read_text(encoding="utf-8")
@@ -727,7 +729,7 @@ def batch(env):
 
 
 def test_nightly_batch_tidies_and_the_hub_knows_its_own_write(env):
-    note = env.write("Assistant/Profile.md", MESSY.decode())
+    note = env.write("me/me.md", MESSY.decode())
     batch(env).start().join(30)
     assert note.read_bytes() == TIDIED
     # Within the grace period of that write: taken for a human's, it would count as recent.

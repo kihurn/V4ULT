@@ -31,6 +31,7 @@ from v4ult_hub.dashboard_models import DeleteBody
 from v4ult_hub.documents import DocumentWriter, checkboxes
 from v4ult_hub.indexer import Indexer, is_conflict, is_ignored
 from v4ult_hub.notes import extract_links, fold_name, link_stem, strip_links, visible
+from v4ult_hub.vault_layout import PROFILE, is_memory
 
 log = logging.getLogger(__name__)
 
@@ -233,7 +234,7 @@ def check_note(rel: str, text: str, names: Names) -> list[Found]:
     if original != rel:
         return [Found(_item("sync_conflict", rel, f"conflict copy of {original}", False))]
     found = _broken_links(rel, text, names)
-    if _is_assistant(rel):
+    if _is_assistant(rel) or is_memory(rel):
         return found
     _, _, head, body = vaultio.split_note(text)
     try:
@@ -270,7 +271,7 @@ def _qualifies(stem: str) -> bool:
 def _suggestable(path: str) -> bool:
     if _COPY.search(path):
         return False
-    return not _is_assistant(path) or path.startswith("Assistant/Memory/")
+    return not _is_assistant(path) and path != PROFILE
 
 
 def _linked(text: str) -> set[str]:

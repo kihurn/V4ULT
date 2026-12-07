@@ -338,7 +338,7 @@ def test_symlinks_cannot_reach_protected_folders(env, tmp_path, target):
 
 def test_unhandled_documents_survive_a_rewrite(env):
     put(env, GROCERIES, "# Groceries\n", age=1)
-    put(env, "Assistant/Memory/People/Mom.md", "# Mom\n", age=1)
+    put(env, "people/Mom.md", "# Mom\n", age=1)
     append(env, items=["milk"])
     env.memory.apply([MemoryOp(op="upsert", type="person", entity="Mom", fact="hi", source="kira")])
     [doc_line, _] = env.queue_file.read_text().splitlines()
@@ -366,14 +366,14 @@ def test_retry_never_raises_and_keeps_the_change_on_a_bug(env, monkeypatch):
 def test_queued_path_that_is_now_forbidden_is_dropped(env):
     put(env, GROCERIES, "# Groceries\n", age=1)
     append(env, items=["milk"])
-    line = env.queue_file.read_text().replace("Lists/Groceries.md", "Assistant/Profile.md")
+    line = env.queue_file.read_text().replace("Lists/Groceries.md", "me/me.md")
     env.queue_file.write_text(line)
     vaultio.seed_vault(env.vault)
-    before = read(env, "Assistant/Profile.md")
+    before = read(env, "me/me.md")
     env.now[0] += 10
     env.start()
     assert env.memory.retry_deferred() == 0 and queued(env) == []
-    assert read(env, "Assistant/Profile.md") == before
+    assert read(env, "me/me.md") == before
 
 
 def test_create_losing_the_race_is_deferred(env, monkeypatch):
@@ -439,10 +439,10 @@ def test_assistant_folder_refused(env, folder):
 @pytest.mark.parametrize(
     "path",
     [
-        "Assistant/Profile.md",
+        "me/me.md",
         "assistant/Profile.md",
-        "./Assistant/Profile.md",
-        "Lists/../Assistant/Profile.md",
+        "./me/me.md",
+        "Lists/../me/me.md",
         "../x.md",
         "/etc/x.md",
         ".trash/x.md",
@@ -452,7 +452,7 @@ def test_assistant_folder_refused(env, folder):
 def test_writes_outside_documents_refused(env, path):
     vaultio.seed_vault(env.vault)
     put(env, ".trash/x.md", "binned")
-    before = read(env, "Assistant/Profile.md")
+    before = read(env, "me/me.md")
     for call in (
         lambda: append(env, path=path, items=["x"]),
         lambda: check(env, "x", path=path),
@@ -460,7 +460,7 @@ def test_writes_outside_documents_refused(env, path):
     ):
         with pytest.raises(PermissionError):
             call()
-    assert read(env, "Assistant/Profile.md") == before and read(env, ".trash/x.md") == "binned"
+    assert read(env, "me/me.md") == before and read(env, ".trash/x.md") == "binned"
 
 
 @pytest.mark.parametrize("title", ["../x", "a/b", "con:", "CON", "..\\..\\y"])
@@ -482,7 +482,7 @@ def test_unusable_input_refused(env, bad):
 
 def test_read_works_anywhere_in_the_vault(env):
     vaultio.seed_vault(env.vault)
-    assert env.docs.read("Assistant/Profile.md").frontmatter["type"] == "profile"
+    assert env.docs.read("me/me.md").frontmatter["type"] == "profile"
     assert env.docs.read("Assistant/Changelog.md").body.startswith("# Changelog")
     put(env, "x.md", "---\na: b: [\n---\n- [ ] y\n")
     doc = env.docs.read("x.md")
@@ -520,7 +520,7 @@ def test_recent_human_edit_deferred(env):
 
 def test_queue_shared_with_memory_and_survives_restart(env):
     put(env, GROCERIES, "# Groceries\n", age=1)
-    put(env, "Assistant/Memory/People/Mom.md", "# Mom\n", age=1)
+    put(env, "people/Mom.md", "# Mom\n", age=1)
     append(env, items=["milk"])
     env.memory.apply([MemoryOp(op="upsert", type="person", entity="Mom", fact="hi", source="kira")])
     check(env, "milk")  # waits behind the append
@@ -529,7 +529,7 @@ def test_queue_shared_with_memory_and_survives_restart(env):
     env.start()
     assert env.memory.retry_deferred() == 3
     assert items(env) == [("milk", True)] and queued(env) == []
-    assert "- hi" in read(env, "Assistant/Memory/People/Mom.md")
+    assert "- hi" in read(env, "people/Mom.md")
 
 
 def test_document_ops_kept_until_their_writer_exists(env):
@@ -837,7 +837,7 @@ def test_change_in_another_case_follows_a_queued_create(env, action):
     ],
 )
 def test_assistant_in_another_case_stays_refused(env, action, asked):
-    note = put(env, "Assistant/Memory/People/Mom.md", _NOTE)
+    note = put(env, "people/Mom.md", _NOTE)
     with pytest.raises(PermissionError):
         _ACTIONS[action](env, asked)
     assert note.read_text(encoding="utf-8") == _NOTE

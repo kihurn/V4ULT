@@ -12,6 +12,7 @@ from v4ult_hub.api import create_app
 from v4ult_hub.config import HubSettings
 from v4ult_hub.core import HubCore
 from v4ult_hub.embed import HashEmbedder
+from v4ult_hub.vault_layout import SEEDS
 
 SCRIPTS = Path(__file__).parents[1] / "scripts"
 TOKEN = "test-token"
@@ -88,12 +89,12 @@ def test_gen_vault_layout(gen_vault, tmp_path):
     paths = list(files(out))
     assert len(paths) == 200
     for folder in ("People", "Places", "Preferences", "Events"):
-        assert sum(p.startswith(f"Assistant/Memory/{folder}/") for p in paths) == 20
+        assert sum(p.startswith(f"{folder.lower()}/") for p in paths) == 20
     sessions = [p for p in paths if p.startswith("Assistant/Sessions/")]
     assert sessions and all(len(p.split("/")) == 5 for p in sessions)
     for folder in ("Notes", "Lists", "Tasks"):
         assert any(p.startswith(f"{folder}/") for p in paths)
-    assert {"Assistant/Profile.md", "Assistant/Lexicon.md"} <= set(paths)
+    assert {"me/me.md", "Assistant/Lexicon.md"} <= set(paths)
     assert "Assistant/Changelog.md" not in paths  # not indexed: it would skew the count
     stems = [Path(p).stem.casefold() for p in paths]
     assert len(set(stems)) == len(stems)  # case-insensitive filesystems, unambiguous links
@@ -103,7 +104,7 @@ def test_gen_vault_indexes_every_note_and_links_resolve(gen_vault, tmp_path):
     out = tmp_path / "vault"
     gen_vault.main(["--out", str(out), "--notes", "200"])
     core = build_hub(tmp_path, out)
-    assert core.health().notes_indexed == 200
+    assert core.health().notes_indexed == 200 + len(SEEDS)  # the hub seeds its own pages
     hits = core.search(SearchRequest(query="Cheras", k=5, expand_links=True)).hits
     assert any(hit.via_link for hit in hits)
     for kind in ("person", "place", "preference", "event"):

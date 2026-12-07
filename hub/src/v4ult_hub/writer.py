@@ -22,16 +22,10 @@ from v4ult_hub.config import HubSettings
 from v4ult_hub.indexer import Indexer
 from v4ult_hub.notes import fold_name, links_shown, strip_links
 from v4ult_hub.store import Store
+from v4ult_hub.vault_layout import MEMORY_FOLDERS, PROFILE
 
 log = logging.getLogger(__name__)
 
-_PROFILE = "Assistant/Profile.md"
-_FOLDERS = {
-    NoteType.person: "People",
-    NoteType.place: "Places",
-    NoteType.preference: "Preferences",
-    NoteType.event: "Events",
-}
 _BULLET = re.compile(r"(\s*[-*+] )(.*)")
 _FENCE = re.compile(r"\s*(`{3,}|~{3,})")
 # Worth retrying; any other OSError would fail the same way for ever.
@@ -58,14 +52,14 @@ def one_line(text: str) -> str:
 
 
 def _folder(type: NoteType) -> str:
-    if type not in _FOLDERS:
+    if type not in MEMORY_FOLDERS:
         raise ValueError(f"no memory folder for {type.value!r}")
-    return f"Assistant/Memory/{_FOLDERS[type]}"
+    return MEMORY_FOLDERS[type]
 
 
 def entity_note_path(type: NoteType, entity: str) -> str:
     if type is NoteType.profile:
-        return _PROFILE
+        return PROFILE
     return f"{_folder(type)}/{vaultio.sanitize_name(one_line(entity))}.md"
 
 
@@ -128,7 +122,7 @@ def linked_fact(store: Store, vault: Path, fact: str, rel: str) -> str:
         alone = store.resolve_link(stem) == path and store.count_stem(stem) == 1
         return alone and (vault / path).is_file()
 
-    folders = [f"Assistant/Memory/{name}" for name in _FOLDERS.values()]
+    folders = list(MEMORY_FOLDERS.values())
     return link_fact(fact, store.entity_notes(folders), rel, usable)
 
 
@@ -329,7 +323,7 @@ class MemoryWriter:
         if op.type is NoteType.session:
             raise Skip("session ops not allowed")
         if op.type is NoteType.profile:
-            folder, rel = "Assistant", _PROFILE
+            folder, rel = PurePosixPath(PROFILE).parent.as_posix(), PROFILE
         else:
             folder = _folder(op.type)
             name = one_line(op.entity)

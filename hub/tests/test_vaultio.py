@@ -547,12 +547,16 @@ def test_append_changelog_lets_errors_raise(env):
 def test_seed_vault_idempotent(env):
     vaultio.seed_vault(env.vault)
     assert files(env.vault) == [
+        "AGENTS.md",
         "Assistant/Changelog.md",
         "Assistant/Lexicon.md",
-        "Assistant/Profile.md",
+        "README.md",
+        "me/me.md",
+        "me/work-activity-log.md",
+        "me/working-preferences.md",
     ]
-    profile = env.vault / "Assistant/Profile.md"
-    note = parse_note("Assistant/Profile.md", profile.read_text(encoding="utf-8"))
+    profile = env.vault / "me/me.md"
+    note = parse_note("me/me.md", profile.read_text(encoding="utf-8"))
     assert note.type == "profile" and note.title == "Profile"
     assert note.frontmatter["sources"] == []
     lexicon = (env.vault / "Assistant/Lexicon.md").read_text(encoding="utf-8")
@@ -563,7 +567,11 @@ def test_seed_vault_idempotent(env):
     vaultio.seed_vault(env.vault)
     assert profile.read_bytes() == b"# Mine\n" and profile.stat().st_mtime == before
     assert files(env.vault) == [
+        "AGENTS.md",
         "Assistant/Changelog.md",
         "Assistant/Lexicon.md",
-        "Assistant/Profile.md",
+        "README.md",
+        "me/me.md",
+        "me/work-activity-log.md",
+        "me/working-preferences.md",
     ]

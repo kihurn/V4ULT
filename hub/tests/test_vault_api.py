@@ -197,19 +197,19 @@ def test_vault_search_drops_unsafe_paths(env, client):
         lambda c: c.post(DOCS, json=new(title="x", folder="Assistant")),
         lambda c: c.post(DOCS, json=new(title="x", folder="assistant/Memory")),
         lambda c: c.post(DOCS, json=new(title="x", folder="../out")),
-        lambda c: c.post(f"{DOCS}/Assistant/Profile.md/append", json={"text": "x", "source": "o"}),
+        lambda c: c.post(f"{DOCS}/me/me.md/append", json={"text": "x", "source": "o"}),
         lambda c: c.post(
-            f"{DOCS}/Assistant/Profile.md/check",
+            f"{DOCS}/me/me.md/check",
             json={"item": "x", "done": True, "source": "o"},
         ),
-        lambda c: c.delete(f"{DOCS}/Assistant/Profile.md", params={"source": "o"}),
+        lambda c: c.delete(f"{DOCS}/me/me.md", params={"source": "o"}),
     ],
 )
 def test_assistant_write_403(env, client, call):
-    before = (env.vault / "Assistant/Profile.md").read_bytes()
+    before = (env.vault / "me/me.md").read_bytes()
     assert call(client).status_code == 403
-    assert (env.vault / "Assistant/Profile.md").read_bytes() == before
-    assert client.get(f"{DOCS}/Assistant/Profile.md").status_code == 200  # reading is allowed
+    assert (env.vault / "me/me.md").read_bytes() == before
+    assert client.get(f"{DOCS}/me/me.md").status_code == 200  # reading is allowed
 
 
 def test_requires_token_401(env):
@@ -302,6 +302,9 @@ def test_surrogate_400(env, client, url, body):
     assert res.status_code == 400 and "surrogate" in res.json()["detail"]
 
 
+SEEDED = {"Assistant", "me", "README.md", "AGENTS.md"}  # what seed_vault makes
+
+
 @pytest.mark.parametrize("invisible", ["\u200b", "\u200d", "\u202e", "\ufeff", "\u00ad"])
 def test_invisible_characters_make_no_lookalike_folder(env, client, invisible):
     for folder in (f"Assistant{invisible}", f"{invisible}assistant/Memory"):
@@ -310,7 +313,7 @@ def test_invisible_characters_make_no_lookalike_folder(env, client, invisible):
     assert create(client, title=f"Gro{invisible}ceries", folder=f"Li{invisible}sts").path == (
         GROCERIES
     )
-    assert {p.name for p in env.vault.iterdir()} == {"Assistant", "Lists"}
+    assert {p.name for p in env.vault.iterdir()} == SEEDED | {"Lists"}
 
 
 # Zero-width-joiner emoji, which a person can type in Obsidian.
@@ -329,7 +332,7 @@ def by_hand(env, rel, text="# hand\n"):
 def test_hand_made_joined_emoji_folder_is_reused(env, client, folder):
     (env.vault / f"{CODER} Work").mkdir(parents=True)
     assert create(client, title="x", folder=folder).path == f"{CODER} Work/x.md"
-    assert {p.name for p in env.vault.iterdir()} == {"Assistant", f"{CODER} Work"}
+    assert {p.name for p in env.vault.iterdir()} == SEEDED | {f"{CODER} Work"}
 
 
 @pytest.mark.parametrize("title", [f"{COOK} cook", f"{COOK} cook".replace("\u200d", "")])
@@ -397,7 +400,7 @@ def memory(client, entity):
 
 
 def test_alias_bomb_is_bounded(env):
-    note = "Assistant/Memory/People/Bomb.md"
+    note = "people/Bomb.md"
     by_hand(env, note, f"---\n{alias_bomb(9)}\n---\n# Bomb\nzebra\n")
     by_hand(env, "Notes/bomb.md", f"---\n{alias_bomb(9)}\n---\n# Bomb\nyak\n")
     client = env.client()
@@ -430,7 +433,7 @@ def block(depth):
 )
 def test_deep_frontmatter_is_never_fatal(env, head, parsed):
     text = f"---\n{head}\n---\n# Deep\nzebra\n"
-    notes = ["Assistant/Memory/People/Deep.md", "Notes/deep.md"]
+    notes = ["people/Deep.md", "Notes/deep.md"]
     paths = [by_hand(env, rel, text) for rel in notes]
     by_hand(env, "Notes/z.md", "# Z\nyak\n")
     env.now += 60
@@ -460,7 +463,7 @@ def test_deep_frontmatter_is_never_fatal(env, head, parsed):
 def test_note_starting_with_blank_lines(env):
     top = "\r\n  \r\n"
     text = f"{top}---\r\ntype: note\r\n---\r\n# D\r\nzebra\r\n"
-    paths = [by_hand(env, rel, text) for rel in ("Assistant/Memory/People/Ana.md", "Notes/d.md")]
+    paths = [by_hand(env, rel, text) for rel in ("people/Ana.md", "Notes/d.md")]
     env.settle()
     client = env.client()
     res = client.get(f"{DOCS}/Notes/d.md")
@@ -521,9 +524,9 @@ def test_a_name_matching_two_notes_is_409_and_changes_neither(env, client):
 
 
 def test_related_route(env, client):
-    create(client, body="- [ ] milk from [[Profile]]")
+    create(client, body="- [ ] milk from [[me]]")
     url = "/vault/v1/related"
-    res = client.get(url, params={"path": "Assistant/Profile.md"})
+    res = client.get(url, params={"path": "me/me.md"})
     assert res.status_code == 200
     assert [note["path"] for note in res.json()["backlinks"]] == [GROCERIES]
     assert client.get(url, params={"path": "Nope.md"}).status_code == 404

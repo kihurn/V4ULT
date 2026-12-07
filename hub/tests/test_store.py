@@ -129,7 +129,7 @@ def test_frontmatter_with_dates_is_json_safe(store):
 
 
 def test_resolve_entity_case_and_alias(store):
-    folder = "Assistant/Memory/People"
+    folder = "people"
     add(store, f"{folder}/Mom.md", "---\naliases: [Mother, Straße]\n---\n# Mom")
     add(store, f"{folder}/Mama.md", "---\naliases: [Mom]\n---\n# Mama")
     add(store, "Notes/Dad.md", "x")
@@ -137,7 +137,7 @@ def test_resolve_entity_case_and_alias(store):
     assert store.resolve_entity(folder, "MOTHER") == f"{folder}/Mom.md"
     assert store.resolve_entity(folder + "/", "STRASSE") == f"{folder}/Mom.md"
     assert store.resolve_entity(folder, "Dad") is None
-    assert store.resolve_entity("Assistant/Memory", "Mom") is None
+    assert store.resolve_entity("places", "Mom") is None
 
 
 def test_resolve_entity_prefers_the_exact_name(store):

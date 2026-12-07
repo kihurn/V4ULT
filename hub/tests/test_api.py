@@ -115,7 +115,7 @@ def test_search_ok(env, client):
     res = client.post("/v1/search", json={"query": "ramen", "types": ["person"]})
     assert res.status_code == 200
     hits = SearchResponse.model_validate(res.json()).hits
-    assert hits[0].note_path == "Assistant/Memory/People/Mom.md"
+    assert hits[0].note_path == "people/Mom.md"
     assert client.get("/v1/health").json()["notes_indexed"] >= 1
 
 
@@ -155,7 +155,7 @@ def test_profile_on_fresh_vault(env):
 
 
 def test_profile_missing_404(env, client):
-    (env.vault / "Assistant/Profile.md").unlink()
+    (env.vault / "me/me.md").unlink()
     assert client.get("/v1/profile").status_code == 404
 
 
@@ -346,7 +346,7 @@ def test_retry_loop_applies_memory_and_lexicon(env):
     stop.wait = lambda timeout: stop.set()  # one pass
     run_retry_loop(env.core, stop=stop)
 
-    assert "- Tall" in (env.vault / "Assistant/Profile.md").read_text(encoding="utf-8")
+    assert "- Tall" in (env.vault / "me/me.md").read_text(encoding="utf-8")
     assert [entry.term for entry in env.core.lexicon().entries] == ["Ipoh"]
 
 
@@ -398,7 +398,7 @@ def test_main_runs_and_shuts_down(tmp_path, run_main):
     assert (seen["port"], seen["host"]) == (8799, "0.0.0.0")
     assert {"watcher", "retry"} <= seen["threads"]
     assert not {"watcher", "retry"} & {t.name for t in threading.enumerate()}
-    assert (tmp_path / "v/Assistant/Profile.md").is_file()
+    assert (tmp_path / "v/me/me.md").is_file()
 
 
 def test_x_forwarded_for_ignored(run_main, monkeypatch):

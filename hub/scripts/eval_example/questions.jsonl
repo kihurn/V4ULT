@@ -1,12 +1,12 @@
-{"question": "Where does Mum live and what is that town like?", "expected": ["Assistant/Memory/People/Mum.md", "Assistant/Memory/Places/Ipoh.md"]}
-{"question": "Who is cooking the reunion dinner?", "expected": ["Assistant/Memory/Events/Reunion Dinner.md", "Assistant/Memory/People/Mum.md"]}
-{"question": "What did Mum give us for the balcony?", "expected": ["Notes/Balcony Garden.md", "Assistant/Memory/People/Mum.md"]}
-{"question": "Bean sprout chicken town", "expected": ["Assistant/Memory/Places/Ipoh.md", "Notes/North Road Trip.md", "Assistant/Memory/People/Mum.md"]}
-{"question": "When is the coffee shop Uncle Rafiq runs closed?", "expected": ["Assistant/Memory/People/Uncle Rafiq.md", "Assistant/Memory/Places/Kopi Corner.md"]}
-{"question": "What food must Uncle Rafiq avoid?", "expected": ["Assistant/Memory/People/Uncle Rafiq.md", "Notes/Seafood Order.md"]}
-{"question": "Which durian do I prefer and where do I buy it?", "expected": ["Assistant/Memory/Preferences/Durian.md", "Notes/Fruit Run.md"]}
-{"question": "Where is my dental appointment and where do I park?", "expected": ["Assistant/Memory/Events/Dental Check.md", "Assistant/Memory/Places/Bangsar Clinic.md"]}
-{"question": "Who leads the Sunday ride?", "expected": ["Assistant/Memory/Events/Sunday Ride.md", "Assistant/Memory/People/Wei Han.md"]}
-{"question": "Who does Priya live with?", "expected": ["Assistant/Memory/People/Priya.md", "Assistant/Memory/People/Wei Han.md"]}
-{"question": "Everything connected to Wei Han", "expected": ["Assistant/Memory/People/Wei Han.md", "Assistant/Memory/People/Priya.md", "Assistant/Memory/Events/Sunday Ride.md"]}
-{"question": "What happens at Kopi Corner?", "expected": ["Assistant/Memory/Places/Kopi Corner.md", "Assistant/Memory/Events/Sunday Ride.md", "Assistant/Memory/People/Uncle Rafiq.md"]}
+{"question": "Where does Mum live and what is that town like?", "expected": ["people/Mum.md", "places/Ipoh.md"]}
+{"question": "Who is cooking the reunion dinner?", "expected": ["events/Reunion Dinner.md", "people/Mum.md"]}
+{"question": "What did Mum give us for the balcony?", "expected": ["Notes/Balcony Garden.md", "people/Mum.md"]}
+{"question": "Bean sprout chicken town", "expected": ["places/Ipoh.md", "Notes/North Road Trip.md", "people/Mum.md"]}
+{"question": "When is the coffee shop Uncle Rafiq runs closed?", "expected": ["people/Uncle Rafiq.md", "places/Kopi Corner.md"]}
+{"question": "What food must Uncle Rafiq avoid?", "expected": ["people/Uncle Rafiq.md", "Notes/Seafood Order.md"]}
+{"question": "Which durian do I prefer and where do I buy it?", "expected": ["preferences/Durian.md", "Notes/Fruit Run.md"]}
+{"question": "Where is my dental appointment and where do I park?", "expected": ["events/Dental Check.md", "places/Bangsar Clinic.md"]}
+{"question": "Who leads the Sunday ride?", "expected": ["events/Sunday Ride.md", "people/Wei Han.md"]}
+{"question": "Who does Priya live with?", "expected": ["people/Priya.md", "people/Wei Han.md"]}
+{"question": "Everything connected to Wei Han", "expected": ["people/Wei Han.md", "people/Priya.md", "events/Sunday Ride.md"]}
+{"question": "What happens at Kopi Corner?", "expected": ["places/Kopi Corner.md", "events/Sunday Ride.md", "people/Uncle Rafiq.md"]}

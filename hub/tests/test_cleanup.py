@@ -292,9 +292,9 @@ def test_longer_title_claims_its_text(tmp_path):
 
 
 def test_assistant_is_no_source_and_only_memory_is_a_target(tmp_path):
-    assert suggest(tmp_path, "SSS\n", "SSS", rel="Assistant/Memory/People/Mum.md") == []
+    assert suggest(tmp_path, "SSS\n", "SSS", rel="people/Mum.md") == []
     assert suggest(tmp_path / "b", "CS50\n", "Assistant/Sessions/CS50.md") == []
-    assert suggest(tmp_path / "c", "CS50\n", "Assistant/Memory/Places/CS50.md")
+    assert suggest(tmp_path / "c", "CS50\n", "places/CS50.md")
 
 
 def test_conflict_copies_are_no_target(tmp_path):
@@ -636,7 +636,7 @@ def test_bookkeeping_frontmatter_is_empty(tmp_path):
     [
         ("Notes/A.md", "see [[Idea]]\n"),
         ("Lists/A.md", "![[notes/idea.md#x|y]]\n"),
-        ("Assistant/Memory/People/Mum.md", "- likes [[Idea]]\n"),
+        ("people/Mum.md", "- likes [[Idea]]\n"),
         ("Notes/A.md", "---\nrelated: '[[Idea]]'\n---\n"),
     ],
 )

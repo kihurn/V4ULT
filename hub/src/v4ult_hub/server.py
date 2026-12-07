@@ -20,6 +20,7 @@ from v4ult_hub.format import AssistantBatch
 from v4ult_hub.mcp_server import create_mcp_app
 from v4ult_hub.push import Push
 from v4ult_hub.retry import run_retry_loop
+from v4ult_hub.vault_layout import rebuild_index
 from v4ult_hub.watcher import run_watcher
 
 log = logging.getLogger(__name__)
@@ -114,10 +115,18 @@ def main(argv: list[str] | None = None) -> None:
     # Daemon, like the listeners: a send stuck on the network must not block the exit.
     scheduler = threading.Thread(target=push.run, args=(stop,), name="push", daemon=True)
     tidy = AssistantBatch(settings, core.indexer)
+
+    def after_check() -> None:
+        try:
+            rebuild_index(settings.vault_path)
+        except Exception:  # the batch below must still start
+            log.exception("could not rebuild index.md")
+        tidy.start()
+
     nightly = threading.Thread(
         target=run_nightly,
         args=(core.cleanup, stop),
-        kwargs={"then": tidy.start},
+        kwargs={"then": after_check},
         name="cleanup",
         daemon=True,
     )
