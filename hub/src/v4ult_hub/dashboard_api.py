@@ -12,7 +12,7 @@ from va_contracts.hub import SearchResponse
 from v4ult_hub import calendar_api
 from v4ult_hub import push as web_push
 from v4ult_hub.api import invalid_request
-from v4ult_hub.ask import Answer, ask_notes
+from v4ult_hub.ask import MAX_VEC_DISTANCE, Answer, ask_notes
 from v4ult_hub.cleanup import cleanup_router
 from v4ult_hub.config import HubSettings
 from v4ult_hub.core import HubCore
@@ -36,9 +36,6 @@ from v4ult_hub.vault_api import GuardedRoute, run_search
 from v4ult_hub.vault_models import VaultSearchRequest
 
 _MAX_NOTE_BYTES = 5 * 1024 * 1024
-# bge-small L2 distance, measured on the live index: real queries reach 0.54-0.79, nonsense 0.82-0.93. Only a
-# meaning-only hit needs this; a keyword hit always counts.
-_MAX_VEC_DISTANCE = 0.80
 
 
 class _Route(GuardedRoute):
@@ -81,7 +78,7 @@ def organiser_for(settings: HubSettings) -> Labeller | None:
     )
     if (url, model, gpu) == (settings.format_url, settings.format_model, settings.format_num_gpu):
         return None
-    return Labeller(url, model, gpu, settings.data_dir)
+    return Labeller(url, model, gpu, settings.data_dir, cache="organise-labels.json")
 
 
 def _router(core: HubCore) -> APIRouter:
@@ -108,11 +105,11 @@ def _router(core: HubCore) -> APIRouter:
     # Plain "def": the core blocks, so FastAPI runs these in its thread pool.
     @api.post("/search")
     def search(req: VaultSearchRequest) -> SearchResponse:
-        return run_search(core, req, _MAX_VEC_DISTANCE)
+        return run_search(core, req, MAX_VEC_DISTANCE)
 
     @api.post("/ask")
     def ask(body: AskBody) -> Answer:
-        return ask_notes(core, body.question.strip(), _MAX_VEC_DISTANCE)
+        return ask_notes(core, body.question.strip(), MAX_VEC_DISTANCE)
 
     @api.get("/documents")
     def list_documents() -> list[DocMeta]:

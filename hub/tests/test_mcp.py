@@ -606,3 +606,18 @@ def test_add_to_inbox_gives_up_after_nine(env):
     for _ in range(9):
         env.ok("add_to_inbox", title="Day", text="a", source="t")
     assert "through ' 9'" in env.error("add_to_inbox", title="Day", text="a", source="t")
+
+
+def test_ask_notes_tool_searches_like_the_dashboard(tmp_path, monkeypatch):
+    from v4ult_hub import ask as ask_module, mcp_server
+
+    seen = []
+    monkeypatch.setattr(
+        mcp_server,
+        "ask",
+        lambda core, q, d: (
+            seen.append(d) or ask_module.Answer(text="", sources=[], used_model=False)
+        ),
+    )
+    Env(tmp_path, agent_inbox=False, ask_model="").ok("ask_notes", question="ramen")
+    assert seen == [ask_module.MAX_VEC_DISTANCE]

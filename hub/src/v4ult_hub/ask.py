@@ -17,6 +17,9 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+# bge-small L2 distance, measured on the live index: real queries reach 0.54-0.79, nonsense 0.82-0.93. Only a
+# meaning-only hit needs this; a keyword hit always counts. The dashboard and MCP both ask with it.
+MAX_VEC_DISTANCE = 0.80
 HITS = 6
 FALLBACK_HITS = 3
 NOTE_CHARS = 1200
@@ -31,7 +34,10 @@ SYSTEM = (
 )
 SCHEMA = {
     "type": "object",
-    "properties": {"answer": {"type": "string"}, "sources": {"type": "array", "items": {"type": "integer"}}},
+    "properties": {
+        "answer": {"type": "string"},
+        "sources": {"type": "array", "items": {"type": "integer"}},
+    },
     "required": ["answer", "sources"],
 }
 _ME = re.compile(r"\b(?:me|my)\b", re.IGNORECASE)
@@ -82,7 +88,9 @@ def answer(
         return fallback
     picked = found.get("sources")
     indices = picked if isinstance(picked, list) else []
-    valid = [i for i in indices if isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(hits)]
+    valid = [
+        i for i in indices if isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(hits)
+    ]
     return Answer(
         text=found["answer"].strip(), sources=_unique([hits[i][0] for i in valid]), used_model=True
     )
@@ -93,7 +101,9 @@ def asker_for(settings: "HubSettings") -> Labeller | None:
     url = settings.ask_url or settings.format_url
     if not settings.ask_model or not url:
         return None
-    return Labeller(url, settings.ask_model, settings.format_num_gpu, settings.data_dir)
+    return Labeller(
+        url, settings.ask_model, settings.format_num_gpu, settings.data_dir, cache="ask-labels.json"
+    )
 
 
 def ask_notes(core: "HubCore", question: str, max_distance: float | None = None) -> Answer:

@@ -8,6 +8,7 @@ A dry run by default: it prints each move and relink and writes nothing. ``--app
 It refuses if a target already exists, unless that is an untouched seed. A note changes only in
 the link targets that moved (wiki links and embeds); every other byte stays. Links it cannot
 tell are the moved notes (bare names, other case, Markdown-style) are listed, never changed.
+Links inside fenced code blocks are left alone. Files it does not move are listed.
 Safe to run again.
 """
 
@@ -21,6 +22,7 @@ from urllib.parse import unquote
 from va_contracts.hub import NoteType
 
 from v4ult_hub import vaultio
+from v4ult_hub.cleanup import _fenced, _lines
 from v4ult_hub.vault_layout import MEMORY_FOLDERS, PROFILE
 
 _OLD_FOLDERS = {
@@ -46,11 +48,21 @@ def plan_moves(vault: Path) -> dict[str, str]:
     return {old: new for old, new in moves.items() if (vault / old).is_file()}
 
 
+def _code(data: bytes) -> list[tuple[int, int]]:
+    """Byte ranges of the lines in fenced code blocks (Latin-1 keeps offsets as bytes)."""
+    lines = _lines(data.decode("latin-1"))
+    ends = [start - 1 for start, _ in lines[1:]] + [len(data)]
+    return [(lines[n][0], ends[n]) for n in sorted(_fenced(lines, 0))]
+
+
 def relink(data: bytes, links: dict[str, str]) -> tuple[bytes, list[tuple[str, str]]]:
     """``data`` with the moved link targets replaced, and the (old, new) of each."""
     done: list[tuple[str, str]] = []
+    code = _code(data)
 
     def swap(match: re.Match[bytes]) -> bytes:
+        if any(a <= match.start() < b for a, b in code):
+            return match.group(0)
         raw = match.group(2).decode("utf-8", "replace")
         target = raw.strip()
         new = links.get(target.removesuffix(".md"))
@@ -69,13 +81,18 @@ def unrelinked(data: bytes, links: dict[str, str]) -> list[str]:
     exact = {old.casefold(): old for old in links}
     renamed = {PurePosixPath(o).name: PurePosixPath(n).name for o, n in links.items()}
     found = []
+    code = _code(data)
     for match in _TARGET.finditer(data):
+        if any(a <= match.start() < b for a, b in code):
+            continue
         target = match.group(2).decode("utf-8", "replace").strip()
         key = target.removesuffix(".md").removesuffix(".MD")
         other_case = key.casefold() in exact and target.removesuffix(".md") != exact[key.casefold()]
         if other_case or renamed.get(key, key) != key:  # a bare name whose file got a new name
             found.append(f"[[{target}]]")
     for match in _MD_LINK.finditer(data):
+        if any(a <= match.start() < b for a, b in code):
+            continue
         target = unquote(match.group(1).decode("utf-8", "replace")).strip()
         if target.casefold().removesuffix(".md") in exact:
             found.append(f"]({target})")
@@ -99,6 +116,20 @@ def _notes(vault: Path):
             yield path
 
 
+_ROOTS = (PROFILE.split("/")[0], *MEMORY_FOLDERS.values())
+
+
+def _existing(vault: Path):
+    """Files already under a target root folder, whatever its case: ``People/`` too."""
+    for folder in sorted(p for p in vault.iterdir() if p.is_dir() and p.name.casefold() in _ROOTS):
+        for path in sorted(p for p in folder.rglob("*") if p.is_file()):
+            rel = path.relative_to(vault)
+            if not any(part.startswith(".") for part in rel.parts) and not _is_seed(
+                vault, rel.as_posix()
+            ):
+                yield folder.name, rel.as_posix()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("vault", type=Path)
@@ -106,6 +137,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     vault: Path = args.vault
 
+    found = list(_existing(vault))
+    for folder, rel in found:
+        print(f"already in {folder}: {rel}")
+    if found:
+        print("  (these become memory notes in the new layout)")
     moves = plan_moves(vault)
     clashes = [n for n in moves.values() if (vault / n).exists() and not _is_seed(vault, n)]
     if clashes:
@@ -125,6 +161,11 @@ def main(argv: list[str] | None = None) -> int:
             tmp = path.with_name(f".{path.name}.migrate")
             tmp.write_bytes(new_data)
             os.replace(tmp, path)
+    memory = vault / "Assistant/Memory"
+    for path in sorted(memory.rglob("*")) if memory.is_dir() else []:
+        rel = path.relative_to(vault).as_posix()
+        if path.is_file() and rel not in moves:
+            print(f"not moved: {rel}")
     for old, new in moves.items():
         print(f"move {old} -> {new}")
         if args.apply:
@@ -132,9 +173,12 @@ def main(argv: list[str] | None = None) -> int:
             (vault / new).unlink(missing_ok=True)  # only an untouched seed gets this far
             os.rename(vault / old, vault / new)
     if args.apply:
-        for folder in {Path(old).parent for old in moves} | {Path("Assistant/Memory")}:
+        subdirs = sorted(
+            (p for p in memory.rglob("*") if p.is_dir()), reverse=True
+        )  # deepest first
+        for folder in [*subdirs, memory, vault / "Assistant"]:
             try:
-                (vault / folder).rmdir()  # only when now empty
+                folder.rmdir()  # only when now empty
             except OSError:
                 pass
     elif moves:

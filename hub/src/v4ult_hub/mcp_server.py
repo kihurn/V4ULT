@@ -20,6 +20,7 @@ from pydantic import ValidationError
 from va_contracts.hub import MemoryOp, WriteMemoryRequest
 
 from v4ult_hub.access import AccessMiddleware
+from v4ult_hub.ask import MAX_VEC_DISTANCE
 from v4ult_hub.ask import ask_notes as ask
 from v4ult_hub.core import HubCore
 from v4ult_hub.search import related_notes as find_related
@@ -148,7 +149,7 @@ def build_mcp(core: HubCore) -> MCPServer:
     @mcp.tool()
     def ask_notes(question: str) -> dict[str, Any]:
         """Answer a question from the notes with a local model: text, sources, used_model."""
-        return ask(core, question).model_dump()
+        return ask(core, question.strip(), MAX_VEC_DISTANCE).model_dump()
 
     @mcp.tool()
     def related_notes(note_path: str) -> dict[str, Any]:

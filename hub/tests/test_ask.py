@@ -120,3 +120,26 @@ def test_profile_symlink_out_of_vault_not_read(tmp_path):
     env.core.asker = fake
     ask.ask_notes(env.core, "what do I like")
     assert not fake.users or "private" not in fake.users[0]
+
+
+def test_each_model_has_its_own_label_cache(tmp_path):
+    from v4ult_hub.config import HubSettings
+
+    settings = HubSettings(
+        vault_path=tmp_path / "v",
+        data_dir=tmp_path / "d",
+        token="t",
+        ask_model="a:1b",
+        ask_url="http://127.0.0.1:1",
+        format_model="f:1b",
+        format_url="http://127.0.0.1:1",
+        organise_model="o:1b",
+    )
+    from v4ult_hub.dashboard_api import organiser_for
+    from v4ult_hub.format import make_labeller
+
+    stores = {
+        x._store
+        for x in (ask.asker_for(settings), organiser_for(settings), make_labeller(settings))
+    }
+    assert len(stores) == 3

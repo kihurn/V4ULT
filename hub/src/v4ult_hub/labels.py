@@ -103,10 +103,11 @@ class Labeller:
         num_gpu: int,
         data_dir: Path,
         clock: Callable[[], float] = time.monotonic,
+        cache: str = "labels.json",  # a Labeller with its own model needs its own file
     ) -> None:
         self._url = url.rstrip("/") + "/api/chat"
         self._model, self._num_gpu, self._clock = model, num_gpu, clock
-        self._store = data_dir / "format" / "labels.json"
+        self._store = data_dir / "format" / cache
         self._lock = threading.Lock()  # one note at a time: the model has the cores to itself
         self.stats: list[dict] = []  # Ollama's counts and timings for each ask_json call
 
@@ -154,7 +155,10 @@ class Labeller:
                     "num_predict": num_predict,
                 },
                 "format": schema,
-                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
             }
             try:
                 with requests.Session() as session:
@@ -170,7 +174,16 @@ class Labeller:
                 log.warning("format model gave an unusable answer")
                 return None
             self.stats.append(
-                {k: data.get(k) for k in ("prompt_eval_count", "eval_count", "prompt_eval_duration", "eval_duration", "total_duration")}
+                {
+                    k: data.get(k)
+                    for k in (
+                        "prompt_eval_count",
+                        "eval_count",
+                        "prompt_eval_duration",
+                        "eval_duration",
+                        "total_duration",
+                    )
+                }
             )
             if not isinstance(found, dict):
                 return None

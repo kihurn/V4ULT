@@ -164,3 +164,39 @@ def test_migrate_refuses_when_target_exists(tmp_path):
     before = files(tmp_path)
     assert migrate.main([str(tmp_path), "--apply"]) == 1
     assert files(tmp_path) == before
+
+
+def test_migrate_leaves_fenced_links_alone(tmp_path, capsys):
+    migrate = load("migrate_layout")
+    put(tmp_path, "Assistant/Profile.md", b"# P\n")
+    note = b"[[Assistant/Profile]]\n```\n[[Assistant/Profile]] [x](Assistant/Profile.md)\n```\n"
+    put(tmp_path, "Notes/N.md", note)
+    assert migrate.main([str(tmp_path), "--apply"]) == 0
+    assert (tmp_path / "Notes/N.md").read_bytes() == note.replace(
+        b"[[Assistant/Profile]]", b"[[me/me]]", 1
+    )
+    assert "not relinked" not in capsys.readouterr().out
+
+
+def test_migrate_lists_existing_target_folders(tmp_path, capsys):
+    migrate = load("migrate_layout")
+    put(tmp_path, "People/Sam.md", b"# Sam\n")
+    assert migrate.main([str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "already in People: People/Sam.md" in out and "memory notes" in out
+
+
+def test_migrate_lists_what_it_leaves_and_removes_empty_folders(tmp_path, capsys):
+    migrate = load("migrate_layout")
+    put(tmp_path, "Assistant/Memory/People/Alex.md", b"# Alex\n")
+    put(tmp_path, "Assistant/Memory/Misc/x.md", b"x\n")
+    (tmp_path / "Assistant/Memory/People/Old/Deep").mkdir(parents=True)
+    migrate.main([str(tmp_path)])
+    assert "not moved: Assistant/Memory/Misc/x.md" in capsys.readouterr().out
+    migrate.main([str(tmp_path), "--apply"])
+    assert (tmp_path / "Assistant/Memory/Misc/x.md").is_file()
+    assert not (tmp_path / "Assistant/Memory/People").exists()
+    (tmp_path / "Assistant/Memory/Misc/x.md").unlink()
+    (tmp_path / "Assistant/Memory/Misc").rmdir()
+    migrate.main([str(tmp_path), "--apply"])
+    assert not (tmp_path / "Assistant").exists()

@@ -14,6 +14,7 @@ from pydantic import BaseModel, TypeAdapter
 from va_contracts.hub import MemoryOp
 
 from .cleanup import Ids, Result, Results
+from .lexicon import replace_file
 from .writer import MemoryWriter
 
 
@@ -49,10 +50,7 @@ class Inbox:
             return []
 
     def _save(self, items: list[Staged]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_bytes(_FILE.dump_json(items))
-        os.replace(tmp, self.path)
+        replace_file(self.path, _FILE.dump_json(items))
 
     def stage(self, ops: list[MemoryOp]) -> list[str]:
         with self._lock:
