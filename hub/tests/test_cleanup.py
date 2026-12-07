@@ -323,6 +323,31 @@ def test_duplicates_outside_entity_folders_ignored(tmp_path):
     assert check(tmp_path, {"Notes/x.md": DUP}, "Notes/x.md", "duplicate_fact") == []
 
 
+def test_duplicate_fact_folder_is_case_insensitive_and_detail_as_written(tmp_path):
+    [hit] = check(tmp_path, {"People/alex.md": DUP}, "People/alex.md", "duplicate_fact")
+    assert hit.item.detail == "Likes  tea"
+
+
+def test_duplicate_fact_ignores_fences_frontmatter_and_rules(tmp_path):
+    text = "---\ntags:\n- a\n- a\n---\n```\n- x\n- x\n```\n- - -\n- - -\n* * *\n* * *\n"
+    assert check(tmp_path, {"people/alex.md": text}, "people/alex.md", "duplicate_fact") == []
+
+
+def test_duplicate_fact_three_times_one_item_all_repeats_removed(tmp_path):
+    text = "- tea\n- Tea.\n- runs\n- TEA\n"
+    [hit] = check(tmp_path, {"people/alex.md": text}, "people/alex.md", "duplicate_fact")
+    assert hit.fixed == "- tea\n- runs\n"
+
+
+def test_duplicate_fact_is_applied_to_a_memory_note(hub):
+    hub.write("people/alex.md", DUP)
+    items = hub.run()
+    item = items[("duplicate_fact", "people/alex.md")]
+    assert hub.apply(item) == [(item.id, "applied")]
+    assert hub.text("people/alex.md") == DUP.replace("- Likes  tea\n", "")
+    assert ("duplicate_fact", "people/alex.md") not in hub.run()
+
+
 # -- run, report, dismiss
 
 
@@ -787,6 +812,10 @@ def test_inbox_waiting_staged(hub):
     hub.now += 2 * 86400
     item = hub.run()[("inbox_waiting", "inbox")]
     assert (item.detail, item.fixable) == ("1", False)
+    hub.write("inbox/idea.md", "x")  # the count changes, the id does not
+    hub.now += 9 * 86400
+    again = hub.run()[("inbox_waiting", "inbox")]
+    assert again.detail == "2" and again.id == item.id
 
 
 def test_inbox_waiting_old_note(hub):

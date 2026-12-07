@@ -43,7 +43,8 @@ _SOURCE = "cleanup"
 _NIGHT_HOUR = 3
 _TICK_S = 60.0
 _WAITING_S = 7 * 86400
-_BULLET = re.compile(r"\s*[-*+]\s+(.*)")
+_BULLET = re.compile(r"[-*+][ \t]+(.*)")
+_BREAK = re.compile(r"([-*])(?:[ \t]*\1){2,}[ \t]*")  # a thematic break, not a bullet
 
 Kind = Literal[
     "reminder_mismatch",
@@ -266,25 +267,33 @@ def check_note(rel: str, text: str, names: Names) -> list[Found]:
 
 
 def _duplicate_facts(rel: str, text: str) -> list[Found]:
-    """One item per fact a note repeats; the fix removes the first repeat, line ending too."""
+    """One item per fact a note repeats; the fix removes every repeat, line endings too."""
     lines = _lines(text)
     first = _body_line(lines)
     fenced = _fenced(lines, first)
     seen: set[str] = set()
-    found: dict[str, Found] = {}
+    repeats: dict[str, list[tuple[int, int]]] = {}
+    shown: dict[str, str] = {}
     for number in range(first, len(lines)):
         start, line = lines[number]
-        match = None if number in fenced else _BULLET.fullmatch(line)
+        match = None if number in fenced or _BREAK.fullmatch(line) else _BULLET.fullmatch(line)
         fact = " ".join(normalize_fact(match[1]).split()) if match else ""
         if not fact:
             continue
         if fact not in seen:
             seen.add(fact)
-        elif fact not in found:
-            end = text.find("\n", start)
-            end = len(text) if end < 0 else end + 1
-            found[fact] = Found(_item("duplicate_fact", rel, fact, True), text[:start] + text[end:])
-    return list(found.values())
+            continue
+        end = text.find("\n", start)
+        repeats.setdefault(fact, []).append((start, len(text) if end < 0 else end + 1))
+        shown.setdefault(fact, match[1].strip())
+    found = []
+    for fact, spans in repeats.items():
+        fixed = text
+        for start, end in reversed(spans):
+            fixed = fixed[:start] + fixed[end:]
+        item = _item("duplicate_fact", rel, fact, True)
+        found.append(Found(item.model_copy(update={"detail": shown[fact]}), fixed))
+    return found
 
 
 def _is_assistant(rel: str) -> bool:
@@ -557,7 +566,10 @@ class Cleanup:
                 old += path.is_file() and path.stat().st_mtime < cutoff
             except OSError:
                 pass
-        return [_item("inbox_waiting", INBOX, str(old), False)] if old else []
+        if not old:
+            return []
+        # The id leaves the count out: a dismissed item stays dismissed.
+        return [_item("inbox_waiting", INBOX, "", False).model_copy(update={"detail": str(old)})]
 
     # -- what the user sees and ticks
 
@@ -604,9 +616,16 @@ class Cleanup:
 
         ``names`` is kept up to date with what is changed here.
         """
+        if item.kind != "duplicate_fact":
+            self._writer.check_writable(item.path)
+            return self._fix_locked(item, notes, names)
+        # A memory note: the memory writer's lock keeps this off its appends.
+        with self._writer.queue.lock:
+            return self._fix_locked(item, notes, names)
+
+    def _fix_locked(self, item: Item, notes: list[str], names: Names) -> tuple[str, str]:
         changed = "stale", "changed since the check"
         rel = item.path
-        self._writer.check_writable(rel)
         path = self._vault / rel
         if rel not in notes or path.is_symlink():
             return changed

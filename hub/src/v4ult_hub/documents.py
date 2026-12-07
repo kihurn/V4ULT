@@ -101,6 +101,10 @@ class DocumentWriter:
         self._queue = queue
         queue.register("doc", self._replay)
 
+    @property
+    def queue(self) -> DeferredQueue:
+        return self._queue
+
     # -- operations
 
     def create(self, req: DocumentCreate) -> WriteResult:
