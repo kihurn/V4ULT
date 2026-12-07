@@ -1,7 +1,7 @@
 /* App shell and screens: graphite cards on ink, a calm editor, iPhone safe areas first. */
 .pixel-background{position:fixed;inset:0;z-index:-1;pointer-events:none}
 .pixel-background canvas{display:block;width:100%;height:100%}
-.app{max-width:1180px;margin:auto;min-height:100svh;padding:0 calc(16px + var(--safe-right)) calc(var(--nav-bottom) + var(--nav-height) + 28px) calc(16px + var(--safe-left))}
+.app{max-width:1120px;margin:auto;min-height:100svh;padding:0 calc(16px + var(--safe-right)) calc(var(--nav-bottom) + var(--nav-height) + 28px) calc(16px + var(--safe-left))}
 .app.note-open{padding-bottom:calc(24px + var(--safe-bottom))}
 .app.note-open .bottom-nav,.app.note-open .app-top{display:none}
 
@@ -156,7 +156,7 @@
 .reminder-open{flex:1;min-width:0;min-height:52px;padding:10px 12px 10px 4px;background:none;text-align:left;border-radius:var(--radius-row);display:flex;flex-direction:column;justify-content:center;gap:3px;transition:background-color 120ms ease}
 .reminder-open:active{background:#ffffff0d}
 .when-overdue{color:var(--danger)}
-.struck{text-decoration:line-through;text-decoration-color:var(--text-faint);color:var(--text-dim)}
+.struck{text-decoration:line-through;text-decoration-color:currentColor;color:var(--text-faint)}
 details.group>summary{list-style:none;cursor:pointer;min-height:44px;display:flex;align-items:center;gap:6px;border-radius:12px}
 details.group>summary::-webkit-details-marker{display:none}
 details.group>summary svg{transition:transform 180ms var(--ease-out)}
@@ -317,7 +317,7 @@ html:has(.note-tools[data-on]) .update-pill{display:none}
 .rows>li.swipe[data-folding]{grid-template-rows:0fr;opacity:0}
 
 /* A ticked reminder's check pops in. */
-.tick svg{transition:transform 260ms cubic-bezier(.34,1.56,.64,1),opacity 160ms ease}
+.tick svg{transition:transform 160ms var(--ease-out),opacity 160ms ease}
 @starting-style{.rows[data-live] .tick svg{transform:scale(.3);opacity:0}}
 
 /* The undo toast rises in and sinks out. */
@@ -377,11 +377,13 @@ dialog.modal[data-closing]{animation:sheet-out 200ms var(--ease-out) forwards}
 .event-sheet dd{margin:0;min-width:0;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .categories{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px;padding:3px;border-radius:14px;background:#0003;box-shadow:inset 0 0 0 1px var(--hairline)}
 .categories button{min-width:0;padding:0 2px;border-radius:11px;background:none;font-size:13px;font-weight:500;color:var(--text-dim);text-transform:capitalize;transition:transform 140ms var(--ease-out),background-color 150ms ease,color 150ms ease}
-.categories button[aria-pressed=true]{background:var(--accent);color:#151516}
-.categories button.cat-deadline[aria-pressed=true]{background:var(--danger)}
+.categories button[aria-pressed=true]{background:#ffffff1c;color:var(--text);box-shadow:inset 0 1px 0 #ffffff14}
+/* Deadline is marked by a coral dot and ring, not a coral fill. */
+.categories button.cat-deadline[aria-pressed=true]{background:#f0a5a014;color:var(--danger);box-shadow:inset 0 0 0 1px #f0a5a059}
+.categories button.cat-deadline[aria-pressed=true]:before{content:'';display:inline-block;width:6px;height:6px;margin-right:6px;border-radius:50%;background:var(--danger);vertical-align:1px}
 .task-category{flex:none;width:100%;max-width:68ch;margin:0 auto}
 .wide .task-category{margin:0}
-.quick-add .categories{margin:0 4px 4px}
+.quick-add .categories{margin:0}
 .categories button:active:not(:disabled){transform:scale(.96)}
 .switch-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:52px;padding:8px 12px 8px 14px;border-radius:14px;background:#ffffff0b;text-align:left;font-size:16px}
 .switch-row small{display:block;font-size:13px;color:var(--text-dim)}
@@ -427,3 +429,89 @@ dialog.modal[data-closing]{animation:sheet-out 200ms var(--ease-out) forwards}
 /* Over the card's edge overlay (z-index 2). Translucent and blurred, so it sits on the backdrop, not in a band. */
 .scroll-list .group-label,.scroll-list .day-label{position:sticky;top:0;z-index:3;margin:0;padding-top:4px;padding-bottom:4px;border-radius:8px;background:color-mix(in srgb,var(--ink) 55%,transparent);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
 .calendar-days{display:flex;flex-direction:column;gap:8px}
+
+/* ---- Layout pass: one workspace width, two columns where a tab has two kinds of thing. */
+.split-main,.split-side{display:flex;flex-direction:column;gap:22px;min-width:0}
+@media(min-width:1024px){
+/* Clear of the navigation rail; no dock at the bottom to clear. */
+.app{padding-left:calc(120px + var(--safe-left));padding-bottom:calc(32px + var(--safe-bottom));max-width:calc(1120px + 120px + 24px)}
+.app-top{margin-left:0;padding-left:0}
+.app-top .search{max-width:none}
+.screen.split{max-width:none;display:grid;grid-template-columns:minmax(0,1fr) 320px;column-gap:32px;row-gap:22px;align-items:start}
+.screen.split>.screen-head{grid-column:1/-1}
+.screen.split-start{grid-template-columns:340px minmax(0,1fr)}
+.split-start>.split-side{position:sticky;top:calc(var(--top-clear) + 72px)}
+.toast,.action-bar{bottom:calc(24px + var(--safe-bottom))}
+}
+/* Phones and tablets: content fades out above the dock, and nothing shows below or beside it. */
+@media(max-width:1023px){
+.app:not(.note-open):after{content:'';position:fixed;z-index:9;left:0;right:0;bottom:0;height:calc(var(--nav-base) + var(--nav-height) + 28px);background:linear-gradient(to bottom,transparent,var(--ink) 55%);pointer-events:none}
+}
+
+/* Notes on a wide screen: the page holds still; only the list and the note scroll, under pinned bars. */
+@media(min-width:768px){
+.app:has(.notes.wide){height:100dvh;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.app:has(.notes.wide)>.app-main{flex:1;min-height:0;display:flex;flex-direction:column}
+.notes.wide{flex:1;min-height:0;align-items:stretch}
+.wide .col:not([hidden]){max-height:none;min-height:0;overflow:hidden}
+.wide .col-list .note-list-pane{flex:1;min-height:0;display:flex;flex-direction:column}
+.wide .date-groups{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-bottom:16px}
+.wide .col-note{min-height:0;padding-bottom:0}
+.wide .note-view{flex:1;min-height:0}
+.wide .note-bar{flex:none}
+.wide .note-body{flex:1;min-height:0;max-width:none;overflow-y:auto;overscroll-behavior:contain;padding:0 4px 28px}
+/* Lines stay readable however wide the pane grows. */
+.wide .note-body .cm-editor,.wide .task-category{max-width:68ch;margin:0 auto;width:100%}
+.wide .no-note{margin:auto}
+}
+.new-note{display:inline-flex;align-items:center;gap:6px;font-weight:600;background:#ffffff0f;box-shadow:inset 0 0 0 1px var(--hairline)}
+.no-note{display:flex;flex-direction:column;align-items:center;gap:14px;width:min(360px,100%);margin:auto;text-align:center}
+.no-note .rows{width:100%;text-align:left}
+.no-note-hint{font-size:13px}
+kbd{font:inherit;font-size:12px;padding:1px 6px;border-radius:5px;background:#ffffff14;box-shadow:inset 0 -1px 0 #0006;font-variant-numeric:tabular-nums}
+
+/* Activity: which week, and a way back to this one. */
+.week-rel{display:inline-flex;align-items:center;gap:8px}
+
+/* Fold-outs: the body grows by grid rows, never by animating height. */
+.fold-head{width:100%;min-height:44px;background:none;text-align:left;border-radius:12px;cursor:pointer}
+.fold-head svg{transition:transform 200ms var(--ease-out)}
+.fold[data-open=true]>.fold-head svg{transform:rotate(90deg)}
+.fold-body{display:grid;grid-template-rows:0fr;opacity:0;visibility:hidden;transition:grid-template-rows 200ms var(--ease-out),opacity 160ms ease,visibility 0s 200ms}
+/* Hidden once folded, so it is out of reach as well as out of sight; shown at once on opening. */
+.fold[data-open=true]>.fold-body{grid-template-rows:1fr;opacity:1;visibility:visible;transition-delay:0s}
+.fold-inner{min-height:0;overflow:hidden;padding:0 2px 2px}
+.device-sync>.fold-head{color:var(--text-dim)}
+
+/* Reminders: the new-reminder card, the text above one bar of choices. */
+.quick-add{padding:8px;gap:6px}
+.quick-text{margin:0;border:0;background:none;padding:0 10px;min-height:46px;font-size:16px}
+.quick-text:focus-visible{outline:none}
+.quick-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.quick-bar .categories{display:inline-grid;grid-template-columns:auto auto}
+.quick-bar .categories button{min-height:40px;padding:0 12px}
+.quick-bar .when{min-height:40px}
+.quick-bar .add{margin-left:auto}
+.when-off{padding:0 12px;color:var(--text-faint);cursor:default}
+.when-hint{font-size:13px;white-space:nowrap}
+/* Reminders' calendar: one card by month, the day in a column of its own. */
+.calendar-list .month-label{padding:12px 14px 4px;font-size:12px;font-weight:600;color:var(--text-faint);font-variant-numeric:tabular-nums}
+.rows>li.month-label+li:before{display:none}
+.date-gutter{flex:0 0 52px;align-self:flex-start;padding-top:2px;font-size:13px;font-weight:500;color:var(--text-dim);font-variant-numeric:tabular-nums;white-space:pre}
+.show-more{align-self:flex-start}
+
+/* Search: matched words, and finished reminders read as finished. */
+.search-results mark{background:#f2f1ee26}
+.done-mark{flex:none;width:20px;height:20px;border-radius:50%;background:var(--text);color:var(--ink);display:inline-flex;align-items:center;justify-content:center}
+
+/* Cleanup: nothing to do, said with what was checked. */
+.all-clear{display:flex;align-items:flex-start;gap:14px;padding:16px;font-size:14px;line-height:1.45}
+.all-clear svg{flex:none;color:var(--text-unit)}
+.all-clear-title{font-size:15px;font-weight:600;margin-bottom:2px}
+
+/* Organise preview: one line per section until opened. */
+.group-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;padding:6px 0}
+.group-line{display:flex;align-items:center;gap:8px;min-width:0}
+.group-line .group-title{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.group-badge{flex:none;font-size:11px;font-weight:600;padding:1px 6px;border-radius:6px;background:#ffffff14;color:var(--text-unit)}
+.group-summary{font-size:13px;color:var(--text-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

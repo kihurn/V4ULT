@@ -7,11 +7,17 @@ export function Group({
   count,
   startOpen,
   tick,
+  badge,
+  summary,
   children,
 }: {
   title: string
   count: number
   startOpen: boolean
+  /** A short word beside the title, such as "New". */
+  badge?: string
+  /** One line under the title while closed: what the group holds. */
+  summary?: string
   /** The group tick: all on, some on, or none. */
   tick?: { state: 'all' | 'some' | 'none'; label: string; onChange: () => void }
   children: ReactNode
@@ -32,7 +38,13 @@ export function Group({
           </label>
         )}
         <button type="button" className="group-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <span className="group-title">{title}</span>
+          <span className="group-text">
+            <span className="group-line">
+              <span className="group-title">{title}</span>
+              {badge && <span className="group-badge">{badge}</span>}
+            </span>
+            {summary && !open && <span className="group-summary">{summary}</span>}
+          </span>
           <span className="group-count">{count}</span>
           <ChevronRight size={18} aria-hidden="true" className="group-chevron" />
         </button>

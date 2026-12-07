@@ -25,6 +25,14 @@ export function rangeLabel(monday: string): string {
   }).formatRange(new Date(`${monday}T00:00:00Z`), new Date(`${sunday}T00:00:00Z`))
 }
 
+/** "This week", "Next week", "In 3 weeks", "2 weeks ago": where week `offset` lies from the current one. */
+export function relativeWeek(offset: number): string {
+  if (offset === 0) return 'This week'
+  if (offset === 1) return 'Next week'
+  if (offset === -1) return 'Last week'
+  return offset > 0 ? `In ${offset} weeks` : `${-offset} weeks ago`
+}
+
 /** How much of the week lies in what the hub had synced on `synced`: 30 days back to 90 ahead. */
 export function coverage(monday: string, synced: string): 'all' | 'part' | 'none' {
   const [from, to, sunday] = [addDays(synced, -30), addDays(synced, 90), addDays(monday, 6)]

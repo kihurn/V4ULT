@@ -108,3 +108,8 @@ it('reads a copy cached from an older hub the same way', () => {
   expect(savedCalendar()!.events[0].category).toBe('deadline')
   vi.unstubAllGlobals()
 })
+
+it('names an event that has no title', () => {
+  expect(normalize(event('  ', '2026-12-01', null)).title).toBe('Untitled event')
+  expect(normalize(event("Mom's Birthday", '2027-01-05T00:00', '2027-01-05T01:00')).title).toBe("Mom's Birthday")
+})

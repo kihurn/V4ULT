@@ -29,7 +29,13 @@ export type FormatChange = {
   /** What the change is about; missing from an older hub. */
   kind?: string
 }
-export type OrganiseResult = { text: string; sections: { title: string; lines: string[] }[]; todos: { text: string }[] }
+export type OrganiseResult = {
+  text: string
+  sections: { title: string; lines: string[] }[]
+  todos: { text: string }[]
+  /** Headings the model added in plan mode; absent from an older hub. */
+  new_headings?: string[]
+}
 export type SearchOptions = { k?: number; types?: string[]; folder?: string; expand_links?: boolean }
 
 export class ApiError extends Error {

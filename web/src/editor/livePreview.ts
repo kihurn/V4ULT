@@ -143,8 +143,18 @@ class PropsWidget extends WidgetType {
   }
 }
 
+/** Open at first where the properties are most of what there is to read: a read-only note, or one with no body. */
+function startMode(state: EditorState): PropsMode {
+  const end = frontmatterEnd(state)
+  if (end === null) return 'chip'
+  if (state.readOnly) return 'open'
+  let lines = 0
+  for (let n = state.doc.lineAt(end).number + 1; n <= state.doc.lines; n++) if (state.doc.line(n).text.trim()) lines++
+  return lines <= 1 ? 'open' : 'chip' // the title alone is no body
+}
+
 const frontmatter = StateField.define<{ mode: PropsMode; deco: DecorationSet }>({
-  create: (s) => build(s, 'chip'),
+  create: (s) => build(s, startMode(s)),
   update(v, tr) {
     let mode = v.mode
     for (const e of tr.effects) if (e.is(setProps)) mode = e.value
@@ -276,6 +286,111 @@ class CheckboxWidget extends WidgetType {
   }
 }
 
+// ---- tables ----
+
+/** A GFM separator row: `| --- | :---: |`. */
+const SEPARATOR = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/
+const cells = (line: string) =>
+  line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map((c) => c.trim().replace(/[*_`]/g, ''))
+
+/** A Markdown table drawn as a table. Display only: the note keeps its pipes, and a tap edits them. */
+class TableWidget extends WidgetType {
+  constructor(readonly source: string) {
+    super()
+  }
+  eq(o: TableWidget) {
+    return o.source === this.source
+  }
+  toDOM(view: EditorView) {
+    const [head, , ...rows] = this.source.split('\n')
+    const wrap = document.createElement('div')
+    wrap.className = 'cm-table-wrap'
+    const table = document.createElement('table')
+    table.className = 'cm-table'
+    const columns = cells(head)
+    const tr = (values: string[], tag: 'th' | 'td') => {
+      const row = document.createElement('tr')
+      for (let i = 0; i < columns.length; i++) {
+        const cell = document.createElement(tag)
+        cell.textContent = values[i] ?? ''
+        row.append(cell)
+      }
+      return row
+    }
+    const thead = document.createElement('thead')
+    thead.append(tr(columns, 'th'))
+    const tbody = document.createElement('tbody')
+    for (const line of rows) tbody.append(tr(cells(line), 'td'))
+    if (!rows.length) {
+      const row = document.createElement('tr')
+      const cell = document.createElement('td')
+      cell.colSpan = columns.length
+      cell.className = 'cm-table-empty'
+      cell.textContent = 'No entries yet.'
+      row.append(cell)
+      tbody.append(row)
+    }
+    table.append(thead, tbody)
+    wrap.append(table)
+    wrap.onmousedown = (e) => {
+      if (view.state.readOnly) return
+      e.preventDefault()
+      view.dispatch({ selection: { anchor: view.posAtDOM(wrap) } })
+      view.focus()
+    }
+    return wrap
+  }
+  ignoreEvent() {
+    return true
+  }
+}
+
+function tableDeco(state: EditorState): DecorationSet {
+  const { doc, selection } = state
+  const fm = frontmatterEnd(state)
+  const out: Range<Decoration>[] = []
+  for (let n = fm === null ? 1 : doc.lineAt(fm).number + 1; n < doc.lines; n++) {
+    const head = doc.line(n)
+    if (!head.text.includes('|') || !SEPARATOR.test(doc.line(n + 1).text) || inCode(state, head.from)) continue
+    let last = n + 1
+    while (last < doc.lines && doc.line(last + 1).text.includes('|') && doc.line(last + 1).text.trim()) last++
+    const from = head.from
+    const to = doc.line(last).to
+    // Where the cursor is, the pipes show, as with every other mark.
+    const editing = !state.readOnly && selection.ranges.some((r) => r.from <= to && r.to >= from)
+    if (!editing) out.push(Decoration.replace({ widget: new TableWidget(doc.sliceString(from, to)), block: true }).range(from, to))
+    n = last
+  }
+  return Decoration.set(out)
+}
+// Block widgets must come from state, not from a view plugin.
+const tables = StateField.define<DecorationSet>({
+  create: tableDeco,
+  update: (deco, tr) => (tr.docChanged || tr.selection ? tableDeco(tr.state) : deco),
+  provide: (f) => EditorView.decorations.from(f),
+})
+
+// ---- bullets ----
+
+class BulletWidget extends WidgetType {
+  eq() {
+    return true
+  }
+  toDOM() {
+    const el = document.createElement('span')
+    el.className = 'cm-bullet'
+    el.setAttribute('aria-hidden', 'true')
+    el.textContent = '•'
+    return el
+  }
+}
+const bullet = Decoration.replace({ widget: new BulletWidget() })
+
 // ---- marks ----
 
 const CODE = new Set(['FencedCode', 'CodeBlock', 'InlineCode'])
@@ -315,6 +430,10 @@ function decorate(view: EditorView, fmEnd: number | null): DecorationSet {
             out.push(Decoration.line({ class: cls }).range(l.from))
             if (l.number === state.doc.lines) break
           }
+        } else if (name === 'ListMark' && n.node.parent?.parent?.name === 'BulletList') {
+          // `- ` reads as a bullet; on the cursor's line it stays as typed. A checkbox line hides it instead.
+          const line = state.doc.lineAt(n.from)
+          if (!active.has(line.number) && !CHECKBOX.test(line.text)) out.push(bullet.range(n.from, n.to))
         } else if (name === 'QuoteMark') {
           const sp = state.sliceDoc(n.to, n.to + 1) === ' ' ? 1 : 0
           mark(n.from, n.to + sp)
@@ -427,12 +546,20 @@ const theme = EditorView.baseTheme({
   '.cm-quote': { color: 'var(--text-dim)', fontStyle: 'italic' },
   '.cm-codeblock': { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: '.88em', background: 'var(--card)', padding: '0 10px' },
   '.cm-fm-line': { color: 'var(--text-dim)', fontSize: '.85em' },
+  '.cm-bullet': { display: 'inline-block', width: '1ch', color: 'var(--text-dim)', textAlign: 'center' },
+  '.cm-table-wrap': { overflowX: 'auto', margin: '6px 0 10px', borderRadius: '12px', boxShadow: 'inset 0 0 0 1px var(--edge)' },
+  '.cm-table': { borderCollapse: 'collapse', width: '100%', fontSize: '15px', lineHeight: '1.45' },
+  '.cm-table th': { textAlign: 'left', fontWeight: '600', color: 'var(--text-dim)', fontSize: '13px', padding: '8px 12px', borderBottom: '1px solid var(--edge)' },
+  '.cm-table td': { padding: '8px 12px', borderTop: '1px solid var(--hairline)', verticalAlign: 'top', overflowWrap: 'anywhere' },
+  '.cm-table tbody tr:first-child td': { borderTop: '0' },
+  '.cm-table .cm-table-empty': { color: 'var(--text-faint)' },
 })
 
 /** Obsidian-style live preview. `onOpenLink` gets the target of a tapped `[[wiki link]]`. */
 export function livePreview(onOpenLink: (target: string) => void): Extension {
   return [
     frontmatter,
+    tables,
     title,
     hints,
     marks,

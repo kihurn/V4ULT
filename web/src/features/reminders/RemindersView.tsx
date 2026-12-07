@@ -1,7 +1,8 @@
-import { Check, ChevronRight, Plus } from 'lucide-react'
+import { Check, Plus } from 'lucide-react'
 import { useMemo, useState, type FormEvent } from 'react'
 import { DotText } from '../../components/DotText'
-import { clock, dayName, deadlines, isOverdue, span, upcomingByDay } from '../calendar/calendar'
+import { Fold } from '../../components/Fold'
+import { clock, deadlines, isOverdue, span, upcomingByDay } from '../calendar/calendar'
 import { CalendarNotice, CategoryChip, CategoryPicker, DeadlineRow, EventRow } from '../calendar/CalendarParts'
 import { useEventSheet } from '../calendar/EventSheet'
 import type { Calendar } from '../calendar/useCalendar'
@@ -59,6 +60,13 @@ const SECTIONS = [
   ['upcoming', 'Upcoming'],
   ['noDate', 'No date'],
 ] as const
+
+/** "December 2026" for a `YYYY-MM-DD` day. */
+const monthName = (day: string) =>
+  new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
+/** "5 Jan" for the date column. */
+const gutterDay = (day: string) =>
+  new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
 
 type Finished = { when: string } & ({ task: Reminder; event?: undefined } | { event: CalendarEvent; task?: undefined })
 
@@ -128,43 +136,49 @@ export function Reminders({
     }
   }
 
+  const hiddenEvents = upcoming.slice(shown.length).reduce((n, [, list]) => n + list.length, 0)
   return (
-    <div className="screen">
+    <div className="screen split split-start">
       <header className="screen-head">
         <h1 className="screen-title">
           <DotText text="Reminders" />
         </h1>
       </header>
+      <aside className="split-side">
       <form className="glass quick-add" onSubmit={add}>
-        <div className="quick-line">
-          <input
-            value={text}
-            onChange={(e) => setDraft({ ...draft, text: e.target.value })}
-            placeholder="New reminder"
-            aria-label="New reminder"
-            enterKeyHint="done"
-            disabled={saving}
-          />
+        <input
+          className="quick-text"
+          value={text}
+          onChange={(e) => setDraft({ ...draft, text: e.target.value })}
+          placeholder="New reminder"
+          aria-label="New reminder"
+          enterKeyHint="done"
+          disabled={saving}
+        />
+        <div className="quick-bar">
+          <CategoryPicker value={category} disabled={saving} onPick={(category) => setDraft({ ...draft, category })} />
+          <label className="when">
+            <span className="sr-only">Date</span>
+            <input type="date" value={date} disabled={saving} onChange={(e) => setDraft({ ...draft, date: e.target.value })} />
+          </label>
+          {/* Time only means something on a day: until one is picked, the field says so. */}
+          <label className={`when ${date ? '' : 'when-off'}`} title={date ? undefined : 'Pick a date first'}>
+            <span className="sr-only">Time</span>
+            {date ? (
+              <input type="time" value={time} disabled={saving} onChange={(e) => setDraft({ ...draft, time: e.target.value })} />
+            ) : (
+              <span className="when-hint">Time after date</span>
+            )}
+          </label>
           <button type="submit" className="add" aria-label="Add reminder" disabled={saving || !text.trim()}>
             <Plus size={20} strokeWidth={2.25} aria-hidden="true" />
           </button>
         </div>
-        <CategoryPicker value={category} disabled={saving} onPick={(category) => setDraft({ ...draft, category })} />
-        <div className="quick-when">
-          <label className="when">
-            Date
-            <input type="date" value={date} disabled={saving} onChange={(e) => setDraft({ ...draft, date: e.target.value })} />
-          </label>
-          {date && (
-            <label className="when">
-              Time
-              <input type="time" value={time} disabled={saving} onChange={(e) => setDraft({ ...draft, time: e.target.value })} />
-            </label>
-          )}
-        </div>
       </form>
       {error && <p className="error-line">{error}</p>}
       {calendar.loaded && <CalendarNotice calendar={calendar} sheetOpen={sheet !== null} />}
+      </aside>
+      <div className="split-main">
       {due.open.length > 0 && (
         <section className="group" aria-label="Deadlines">
           <h2 className={`group-label ${due.open.some((e) => isOverdue(e)) ? 'danger' : ''}`}>
@@ -173,7 +187,7 @@ export function Reminders({
           </h2>
           <ul className="rows glass card" data-live={live}>
             {due.open.map((event) => (
-              <DeadlineRow key={event.key} event={event} today={today} calendar={calendar} onShow={show} />
+              <DeadlineRow key={event.key} event={event} today={today} calendar={calendar} chip={false} onShow={show} />
             ))}
           </ul>
         </section>
@@ -208,37 +222,39 @@ export function Reminders({
           )}
           {upcoming.length > 0 && !shown.length && <p className="empty">Nothing in the next 14 days.</p>}
           {shown.length > 0 && (
-            <div className="calendar-days scroll-list">
-              {shown.map(([day, list]) => (
-                <div key={day} className="day">
-                  <h3 className={`day-label ${day === today ? 'today' : ''}`}>
-                    {day === today ? `Today · ${dayName(day)}` : dayName(day)}
-                  </h3>
-                  <ul className="rows glass card" data-live={live}>
-                    {list.map((event) => (
-                      <EventRow key={event.key} event={event} today={today} day={day} onShow={show} />
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </div>
+            // One card, by month, with the date in a column of its own: no repeated day headings.
+            <ul className="rows glass card calendar-list" data-live={live}>
+              {shown.flatMap(([day, list], i) => [
+                ...(i === 0 || monthName(shown[i - 1][0]) !== monthName(day)
+                  ? [
+                      <li key={`month ${day}`} className="month-label" aria-hidden="true">
+                        {monthName(day)}
+                      </li>,
+                    ]
+                  : []),
+                ...list.map((event, n) => (
+                  <EventRow
+                    key={event.key}
+                    event={event}
+                    today={today}
+                    day={day}
+                    chip={false}
+                    gutter={n === 0 ? (day === today ? 'Today' : gutterDay(day)) : ' '}
+                    onShow={show}
+                  />
+                )),
+              ])}
+            </ul>
           )}
-          {shown.length < upcoming.length && (
-            <button type="button" className="ghost" onClick={() => setAllDays(true)}>
-              Show more
+          {upcoming.length > shown.length || allDays ? (
+            <button type="button" className="ghost show-more" onClick={() => setAllDays(!allDays)}>
+              {allDays ? 'Show less' : `Show ${hiddenEvents} more ${hiddenEvents === 1 ? 'event' : 'events'}`}
             </button>
-          )}
+          ) : null}
         </section>
       )}
       {done.length > 0 && (
-        <details className="group">
-          <summary className="group-label">
-            <span className="disclosure">
-              <ChevronRight size={14} aria-hidden="true" />
-              Done
-            </span>
-            <span className="count">{done.length}</span>
-          </summary>
+        <Fold label="Done" end={<span className="count">{done.length}</span>}>
           <ul className="rows glass card" data-live={live}>
             {done.map(({ task, event }) =>
               task ? (
@@ -254,8 +270,9 @@ export function Reminders({
               ),
             )}
           </ul>
-        </details>
+        </Fold>
       )}
+      </div>
       {sheet}
     </div>
   )

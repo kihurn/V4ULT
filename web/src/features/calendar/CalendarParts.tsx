@@ -83,24 +83,31 @@ export function EventRow({
   event,
   today,
   day = today,
+  chip = true,
+  gutter,
   onShow,
 }: {
   event: CalendarEvent
   today: string
   day?: string
+  /** Off in a list of one category, where every row would say the same. */
+  chip?: boolean
+  /** A date column at the row's start, in a list not split by day. */
+  gutter?: string
   onShow: (key: string) => void
 }) {
   const overdue = isOverdue(event)
   return (
     <li className={event.completed ? undefined : `is-${event.category}`}>
       <button type="button" className="row" onClick={() => onShow(event.key)}>
+        {gutter && <span className="date-gutter">{gutter}</span>}
         <span className="row-main">
           <span className={`row-title ${event.completed ? 'struck' : ''}`}>{event.title}</span>
           <span className="row-meta">
             <span className={overdue ? 'when-overdue' : ''}>
               {overdue ? `Overdue · ${dueLabel(event, today)}` : timeOn(event, day)}
             </span>
-            <CategoryChip category={event.category} />
+            {chip && <CategoryChip category={event.category} />}
           </span>
         </span>
       </button>
@@ -113,11 +120,13 @@ export function DeadlineRow({
   event,
   today,
   calendar,
+  chip = true,
   onShow,
 }: {
   event: CalendarEvent
   today: string
   calendar: Calendar
+  chip?: boolean
   onShow: (key: string) => void
 }) {
   return (
@@ -137,7 +146,7 @@ export function DeadlineRow({
         <span className={`row-title ${event.completed ? 'struck' : ''}`}>{event.title}</span>
         <span className="row-meta">
           <span className={isOverdue(event) ? 'when-overdue' : ''}>{dueLabel(event, today)}</span>
-          <CategoryChip category={event.category} />
+          {chip && <CategoryChip category={event.category} />}
         </span>
       </button>
     </li>

@@ -50,3 +50,9 @@ it('adds the day when the check was not today', () => {
   expect(checkedLine(earlier.toISOString(), now)).toContain('Dec')
   expect(checkedLine(new Date(2026, 11, 7, 3, 26).toISOString(), now)).not.toContain('Dec')
 })
+
+it('says a check from the last minute was just now', () => {
+  const now = new Date(2026, 11, 7, 10, 0, 30)
+  expect(checkedLine(new Date(2026, 11, 7, 10, 0, 0).toISOString(), now)).toBe('Checked just now')
+  expect(checkedLine(new Date(2026, 11, 7, 9, 58).toISOString(), now)).toContain('Last checked')
+})

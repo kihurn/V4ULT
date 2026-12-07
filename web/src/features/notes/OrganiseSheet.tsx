@@ -16,7 +16,6 @@ type Result =
   | { state: 'error'; message: string; final?: boolean }
 
 const MOVED = 'The note changed since this preview. Run Organise again.'
-const COLLAPSE_OVER = 5
 
 /** A line holding a CR or LF is a mixed-endings note (or a stray CR): its breaks would not survive the rewrite. */
 const mixedEndings = (state: EditorState) => {
@@ -125,6 +124,7 @@ export function OrganiseSheet({
   // The to-dos have their own list below, so their section is not shown twice.
   const sections = (ready?.organised.sections ?? []).filter((s) => !(todos.length && isTodoTitle(s.title)))
   // Nothing to apply and nothing to add: the body already reads as it would come back.
+  const newHeadings = new Set(ready?.organised.new_headings ?? [])
   const rewrites = !!ready && ready.doc.sliceString(ready.from, undefined, '\n') !== ready.organised.text
   const empty = !!ready && !todos.length && !rewrites
   const action = added.size
@@ -156,7 +156,15 @@ export function OrganiseSheet({
       {ready && !note && !empty && (
         <div className="groups">
           {sections.map((s, i) => (
-            <Group key={`${i}-${s.title}`} title={s.title} count={s.lines.length} startOpen={s.lines.length <= COLLAPSE_OVER}>
+            // Compact: one line per section, opened on a tap. Headings the model wrote (not the note) say so.
+            <Group
+              key={`${i}-${s.title}`}
+              title={s.title}
+              count={s.lines.length}
+              startOpen={sections.length === 1}
+              badge={newHeadings.has(s.title) ? 'New' : undefined}
+              summary={s.lines.find((l) => l.trim())?.replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, '')}
+            >
               <ul className="change-lines">
                 {s.lines.map((line, j) => (
                   <li key={j} className="change-line">
@@ -167,7 +175,7 @@ export function OrganiseSheet({
             </Group>
           ))}
           {todos.length > 0 && (
-            <Group title="To do" count={todos.length} startOpen={todos.length <= COLLAPSE_OVER}>
+            <Group title="To do" count={todos.length} startOpen={false} summary={todos[0]?.text}>
               <ul className="change-lines">
                 {todos.map((t, i) => (
                   <li key={i} className="change-line">

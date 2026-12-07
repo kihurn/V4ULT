@@ -1,8 +1,8 @@
-import { SquarePen, Trash2 } from 'lucide-react'
+import { Plus, SquarePen, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { LocalDoc, Store } from '../../sync/db'
 import { plain } from '../search/searchLocal'
-import { blankDraft, displayTitle, folderLabel, folderOf, groupByDate, preview } from './notes'
+import { blankDraft, displayTitle, folderOf, groupByDate, preview } from './notes'
 import { usePendingDelete } from './pendingDelete'
 import { useLive, usePresence } from '../../lib/presence'
 
@@ -44,16 +44,21 @@ export function NoteList({
   const [folding, setFolding] = useState<string | null>(null)
   const toast = usePresence(!!deleting.pending, 200)
 
-  const newNote = (
-    <button type="button" className={compose ? 'compose chrome' : 'icon-button'} aria-label="New note" onClick={onNew}>
-      <SquarePen size={compose ? 22 : 19} aria-hidden="true" />
+  const newNote = compose ? (
+    <button type="button" className="compose chrome" aria-label="New note" onClick={onNew}>
+      <SquarePen size={22} aria-hidden="true" />
+    </button>
+  ) : (
+    <button type="button" className="ghost new-note" onClick={onNew}>
+      <Plus size={18} aria-hidden="true" />
+      New
     </button>
   )
   return (
     <section className={`note-list-pane ${compose ? 'phone' : ''}`}>
       {!compose && (
         <header className="pane-bar">
-          {folderPicker ?? <h2 className="pane-title">{folderLabel(folder)}</h2>}
+          {folderPicker ?? <span aria-hidden="true" />}
           {newNote}
         </header>
       )}

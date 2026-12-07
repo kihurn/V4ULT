@@ -112,12 +112,14 @@ const section = (name: string) => host.querySelector(`section[aria-label="${name
 const titles = (el: Element | null) => [...(el?.querySelectorAll('.row-title') ?? [])].map((t) => t.textContent)
 const button = (name: string, within: ParentNode = host) =>
   [...within.querySelectorAll('button')].find((b) =>
-    (b.getAttribute('aria-label') ?? b.textContent ?? '').startsWith(name),
+    // A row's own title counts too: the date column comes first in its text.
+    (b.getAttribute('aria-label') ?? b.textContent ?? '').startsWith(name) ||
+    b.querySelector('.row-title')?.textContent === name,
   )!
 const click = (name: string, within?: ParentNode) => act(async () => button(name, within).click())
 const patches = () => calls.filter((c) => c.method === 'PATCH')
 const dialog = () => host.querySelector('dialog')!
-const fold = () => host.querySelector('details')
+const fold = () => host.querySelector<HTMLElement>('.fold:not(.device-sync)')
 const week = () => host.querySelector('.week')!
 const day = (iso: string) => section(dayName(iso))
 const days = () => [...week().querySelectorAll('section')].map((s) => s.getAttribute('aria-label'))
@@ -160,13 +162,15 @@ it('steps through weeks and jumps back to this one', async () => {
   docs = [{ path: 'Tasks/Late.md', text: '---\ndue: 2026-11-28\n---\n' }]
   await mount('activity')
   expect(titles(section('Overdue'))).toEqual(['Fee', 'Late'])
-  expect(button('This week')).toBeUndefined()
+  expect(button('Back to this week')).toBeUndefined()
+  expect(week().textContent).toContain('This week')
   await click('Next week')
+  expect(week().textContent).toContain('Next week')
   expect(days()).toEqual([dayName('2026-12-08')])
   expect(titles(day('2026-12-08'))).toEqual(['Seminar'])
   await click('Next week')
   expect(week().textContent).toContain('Nothing that week.')
-  await click('This week')
+  await click('Back to this week')
   expect(days()[0]).toBe('Overdue')
   // A past week has no overdue block: what is late shows on its own day.
   await click('Previous week')
@@ -224,11 +228,12 @@ it('judges the synced range by when the list was synced, not by today', async ()
 it('lists every upcoming event in Reminders, by day, and opens its sheet', async () => {
   await mount('reminders')
   const list = section('Calendar')!
-  expect([...list.querySelectorAll('h3')].map((h) => h.textContent)).toEqual([
-    `Today · ${dayName('2026-12-01')}`,
-    dayName('2026-12-05'),
-    dayName('2026-12-08'),
-  ])
+  // One card by month, the day in a column of its own.
+  expect([...list.querySelectorAll('.month-label')].map((h) => h.textContent)).toEqual(['December 2026'])
+  const gutters = [...list.querySelectorAll('.date-gutter')].map((g) => g.textContent)
+  expect(gutters[0]).toBe('Today')
+  expect(gutters).toHaveLength(3)
+  expect(list.querySelectorAll('.chip')).toHaveLength(0)
   expect(titles(list)).toEqual(['Lecture', 'Trip', 'Seminar']) // Essay is under Deadlines only
   await click('Trip', list)
   await click('deadline', dialog())
@@ -241,9 +246,11 @@ it('shows two weeks of the calendar in Reminders, then the rest on request', asy
   events.push(event('Edge', '2026-12-14'), event('Far', '2026-12-15'))
   await mount('reminders')
   expect(titles(section('Calendar'))).toEqual(['Lecture', 'Trip', 'Seminar', 'Edge'])
-  await click('Show more', section('Calendar')!)
+  await click('Show 1 more event', section('Calendar')!)
   expect(titles(section('Calendar'))).toEqual(['Lecture', 'Trip', 'Seminar', 'Edge', 'Far'])
-  expect(button('Show more')).toBeUndefined()
+  expect(button('Show 1 more')).toBeUndefined()
+  await click('Show less', section('Calendar')!)
+  expect(titles(section('Calendar'))).toEqual(['Lecture', 'Trip', 'Seminar', 'Edge'])
 })
 
 it('says why there is no calendar in Reminders when none is loaded', async () => {
@@ -286,10 +293,9 @@ it('keeps open overdue deadlines on top of Activity, once each, until completed'
   const late = () => section('Overdue')!
   expect(titles(late())).toEqual(['Fee', 'Quiz'])
   expect(titles(day('2026-12-01'))).toEqual(['Lecture', 'Essay'])
-  expect([...late().querySelectorAll('.when-overdue')].map((e) => e.textContent)).toEqual([
-    'Overdue · 2 days ago',
-    'Overdue · Today 09:00',
-  ])
+  // Ticked here as in Reminders; under Overdue the word is said once, by the heading.
+  expect(late().querySelectorAll('[role=checkbox]')).toHaveLength(2)
+  expect([...late().querySelectorAll('.when-overdue')].map((e) => e.textContent)).toEqual(['2 days ago', 'Today 09:00'])
   await click('Fee', late())
   await click('Mark complete', dialog())
   expect(titles(late())).toEqual(['Quiz'])
@@ -398,7 +404,8 @@ it('offers only Event and Deadline, and shows what an older hub calls urgent as 
     'reminder is-deadline',
     'reminder is-deadline',
   ])
-  expect(section('Deadlines')!.querySelectorAll('.chip.cat-deadline')).toHaveLength(2)
+  // Every row here is a deadline: no chip says so again.
+  expect(section('Deadlines')!.querySelectorAll('.chip')).toHaveLength(0)
   expect(titles(section('Calendar'))).toContain('Bank holiday')
   expect(section('Calendar')!.querySelector('.is-deadline')).toBeNull()
   await act(async () => host.querySelector<HTMLButtonElement>('.reminder-open')!.click())
@@ -447,9 +454,9 @@ it('keeps done tasks and completed deadlines in one Done group, newest first', a
   ]
   events.push(event('Report', '2026-11-20', { category: 'deadline', completed: true }))
   await mount('reminders')
-  expect(host.querySelectorAll('details')).toHaveLength(1)
-  expect(fold()!.querySelector('summary')!.textContent).toBe('Done4')
-  expect(fold()!.open).toBe(false)
+  expect(host.querySelectorAll('.fold')).toHaveLength(1)
+  expect(fold()!.querySelector('.fold-head')!.textContent).toBe('Done4')
+  expect(fold()!.dataset.open).toBe('false')
   expect(titles(fold())).toEqual(['New', 'Report', 'Old', 'Undated'])
   expect([...fold()!.querySelectorAll('li')].map((li) => li.className)).toEqual([
     'reminder',
@@ -461,9 +468,9 @@ it('keeps done tasks and completed deadlines in one Done group, newest first', a
   expect(fold()!.querySelectorAll('.chip.cat-deadline')).toHaveLength(2)
 })
 
-it('puts each calendar list in a box that scrolls', async () => {
+it('puts the Reminders calendar in one card and the Activity week in a box that scrolls', async () => {
   await mount('reminders')
-  expect(titles(section('Calendar')!.querySelector('.scroll-list'))).toEqual(['Lecture', 'Trip', 'Seminar'])
+  expect(titles(section('Calendar')!.querySelector('.calendar-list'))).toEqual(['Lecture', 'Trip', 'Seminar'])
   await mount('activity')
   expect(titles(week().querySelector('.scroll-list'))).toContain('Lecture')
   expect(week().querySelector('.scroll-list .week-bar')).toBeNull()

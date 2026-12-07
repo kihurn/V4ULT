@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import type { CalendarEvent } from '../../lib/api'
 import { upcomingByDay } from '../calendar/calendar'
 import { groupReminders, localDay } from '../reminders/reminders'
-import { addDays, coverage, dayItems, lapsed, mondayOf, rangeLabel, swipeStep, weekDays } from './week'
+import { addDays, coverage, dayItems, lapsed, mondayOf, rangeLabel, swipeStep, weekDays, relativeWeek } from './week'
 
 // The user's days. Set before any Date is made; the first test fails loudly if it did not take.
 process.env.TZ = 'Asia/Kuala_Lumpur'
@@ -120,4 +120,8 @@ it('groups upcoming events by day, one row each', () => {
     ['2026-12-01', ['Running', 'Early']],
     ['2026-12-09', ['Later']],
   ])
+})
+
+it('names a week by where it lies from this one', () => {
+  expect([0, 1, -1, 3, -2].map(relativeWeek)).toEqual(['This week', 'Next week', 'Last week', 'In 3 weeks', '2 weeks ago'])
 })

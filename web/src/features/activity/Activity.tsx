@@ -1,8 +1,9 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useMemo, useRef, useState, type ReactNode, type TouchEvent } from 'react'
 import { DotText } from '../../components/DotText'
-import { dayName, deadlines, isOverdue } from '../calendar/calendar'
-import { CalendarNotice, EventRow } from '../calendar/CalendarParts'
+import { Fold } from '../../components/Fold'
+import { dayName, deadlines, isOverdue, needsDone } from '../calendar/calendar'
+import { CalendarNotice, DeadlineRow, EventRow } from '../calendar/CalendarParts'
 import { useEventSheet } from '../calendar/EventSheet'
 import type { Calendar } from '../calendar/useCalendar'
 import type { LocalDoc } from '../../sync/db'
@@ -12,7 +13,7 @@ import { ReminderRow } from '../reminders/RemindersView'
 import { groupReminders, localDay, stem, useToday, type Reminder } from '../reminders/reminders'
 import { plain } from '../search/searchLocal'
 import { useLive } from '../../lib/presence'
-import { addDays, coverage, dayItems, lapsed, mondayOf, rangeLabel, swipeStep, weekDays, type DayItem } from './week'
+import { addDays, coverage, dayItems, lapsed, mondayOf, rangeLabel, relativeWeek, swipeStep, weekDays, type DayItem } from './week'
 
 type Props = {
   docs: LocalDoc[]
@@ -99,7 +100,10 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
     sync.tooLarge.length ? `${sync.tooLarge.length} too large` : '',
   ].filter(Boolean).join(' · ')
   const row = (item: DayItem, day: string) =>
-    item.event ? (
+    item.event && needsDone(item.event) ? (
+      // A deadline can be ticked here, as in Reminders.
+      <DeadlineRow key={item.event.key} event={item.event} today={today} calendar={calendar} onShow={show} />
+    ) : item.event ? (
       <EventRow key={item.event.key} event={item.event} today={today} day={day} onShow={show} />
     ) : (
       <ReminderRow
@@ -112,12 +116,13 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
       />
     )
   return (
-    <div className="screen">
+    <div className="screen split">
       <header className="screen-head">
         <h1 className="screen-title">
           <DotText text="Activity" />
         </h1>
       </header>
+      <div className="split-main">
       {sync.conflicts.length > 0 && (
         <section className="conflicts glass card banner" aria-label="Conflicts">
           <div className="notice">
@@ -143,13 +148,14 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
           </button>
           <div className="week-range">
             <h2 aria-live="polite">{rangeLabel(monday)}</h2>
-            {current ? (
-              <span>This week</span>
-            ) : (
-              <button type="button" onClick={() => go(0)}>
-                This week
-              </button>
-            )}
+            <span className="week-rel">
+              {relativeWeek(offset)}
+              {!current && (
+                <button type="button" onClick={() => go(0)}>
+                  Back to this week
+                </button>
+              )}
+            </span>
           </div>
           <button type="button" className="week-step" aria-label="Next week" onClick={() => go(offset + 1)}>
             <ChevronRight size={20} aria-hidden="true" />
@@ -165,7 +171,7 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
               </h2>
               <Rows>
                 {lateEvents.map((event) => (
-                  <EventRow key={event.key} event={event} today={today} onShow={show} />
+                  <DeadlineRow key={event.key} event={event} today={today} calendar={calendar} onShow={show} />
                 ))}
                 {lateTasks.map((item) => (
                   <ReminderRow key={item.path} item={item} today={today} onTick={onTick} onOpen={onOpen} />
@@ -201,6 +207,8 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
           <p className="calendar-note">The calendar syncs 30 days back and 90 ahead. Events outside that are not shown.</p>
         )}
       </section>
+      </div>
+      <aside className="split-side">
       {recent.length > 0 && (
         <section className="group recent-notes" aria-label="Recent notes">
           <h2 className="group-label">Recent</h2>
@@ -220,23 +228,23 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
           </ul>
         </section>
       )}
-      <details className="group device-sync">
-        <summary className="group-label">
-          <span className="disclosure">
-            <ChevronRight size={14} aria-hidden="true" />
-            Device sync
-          </span>
+      <Fold
+        className="device-sync"
+        label="Device sync"
+        end={
           <span className="device-sync-state" role="status">
             <span className={`sync-dot ${dotState}`} aria-hidden="true" />
             {syncSummary}
           </span>
-        </summary>
+        }
+      >
         <div className="device-sync-details">
           <p>{lastSync(sync.lastSynced)}</p>
           {sync.denied && <p>The hub refused this device. Sign in to Tailscale and reload.</p>}
           {sync.tooLarge.length > 0 && <p>Too large to sync: {sync.tooLarge.map(stem).join(', ')}</p>}
         </div>
-      </details>
+      </Fold>
+      </aside>
       {sheet}
     </div>
   )

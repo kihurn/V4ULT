@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
-import { ChevronDown, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
+import { ChevronDown, PanelLeftClose, PanelLeftOpen, Plus } from 'lucide-react'
 import { Dialog } from '../../components/Dialog'
 import { DotText } from '../../components/DotText'
 import type { LocalDoc, Store } from '../../sync/db'
@@ -7,7 +7,7 @@ import { nameFromFirstLine } from '../../sync/names'
 import { Folders, folderNames } from './Folders'
 import { NoteList } from './NoteList'
 import { NoteView } from './NoteView'
-import { folderLabel, folderOf, isTask, shownFolder } from './notes'
+import { blankDraft, displayTitle, folderLabel, folderOf, isTask, shownFolder } from './notes'
 import { settle, useSwipeBack } from './swipeBack'
 
 const query = typeof matchMedia === 'function' ? matchMedia('(min-width: 768px)') : null
@@ -60,6 +60,10 @@ export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLin
   const wide = useWide()
   const shown = shownFolder(folder)
   const listed = useMemo(() => docs.filter((d) => !isTask(d.path)), [docs])
+  const recent = useMemo(
+    () => listed.filter((d) => !blankDraft(d)).sort((a, b) => b.modified - a.modified).slice(0, 3),
+    [listed],
+  )
   const multipleFolders = useMemo(() => folderNames(listed, shown).length > 1, [listed, shown])
   const [picking, setPicking] = useState(false)
   const [listHidden, setListHidden] = useState(false)
@@ -185,15 +189,13 @@ export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLin
       style={stack ? ({ '--under-top': `${under.current.top}px` } as CSSProperties) : undefined}
     >
       <div id="notes-list" ref={listCol} className="col col-list" hidden={wide && listHidden} inert={stack} aria-hidden={stack || undefined}>
-        {!wide && (
-          // The same header as every tab; the folder is picked here, not behind a back link.
-          <header className="screen-head screen-head-row">
-            <h1 className="screen-title">
-              <DotText text="Notes" />
-            </h1>
-            {folderSwitch}
-          </header>
-        )}
+        {/* The same header as every tab; on a phone the folder is picked here, not behind a back link. */}
+        <header className="screen-head screen-head-row">
+          <h1 className="screen-title">
+            <DotText text="Notes" />
+          </h1>
+          {!wide && folderSwitch}
+        </header>
         {list}
       </div>
       {stack && <div ref={scrim} className="push-scrim" aria-hidden="true" />}
@@ -201,10 +203,27 @@ export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLin
         {note ?? (
           <>
             <div className="note-bar">{listControl}</div>
-            <p className="empty">No note open.</p>
-            <button type="button" className="ghost" onClick={newNote}>
-              New note
-            </button>
+            <div className="no-note">
+              <p className="muted">No note open.</p>
+              <button type="button" className="primary" onClick={newNote}>
+                <Plus size={18} aria-hidden="true" />
+                New note
+              </button>
+              {recent.length > 0 && (
+                <ul className="rows glass card" aria-label="Recently edited">
+                  {recent.map((d) => (
+                    <li key={d.path}>
+                      <button type="button" className="row" onClick={() => (remember(), setOpen(d.path))}>
+                        <span className="row-main row-title">{displayTitle(d)}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p className="muted no-note-hint">
+                Press <kbd>/</kbd> to search
+              </p>
+            </div>
           </>
         )}
       </div>

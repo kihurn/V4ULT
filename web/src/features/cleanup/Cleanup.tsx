@@ -1,4 +1,4 @@
-import { Check, Info, RefreshCw, X } from 'lucide-react'
+import { Check, CircleCheck, Info, RefreshCw, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Dialog } from '../../components/Dialog'
 import { DotText } from '../../components/DotText'
@@ -256,7 +256,17 @@ export function Cleanup({
         </section>
       ))}
       {report && !items.length && !running && (
-        <p className="empty">{report.generated_at === null ? 'Run a check to see suggestions.' : 'Nothing to clean up.'}</p>
+        report.generated_at === null ? (
+          <p className="empty">Run a check to see suggestions.</p>
+        ) : (
+          <div className="glass card all-clear" role="status">
+            <CircleCheck size={22} aria-hidden="true" />
+            <div>
+              <p className="all-clear-title">Nothing to clean up</p>
+              <p className="muted">The check looks for sync conflicts, reminders out of step, broken links, missing links and empty notes.</p>
+            </div>
+          </div>
+        )
       )}
       {chosen.length > 0 && !offline && (
         <>

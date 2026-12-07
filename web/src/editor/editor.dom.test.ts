@@ -353,3 +353,27 @@ describe('the editing bar on a touch screen', () => {
     mount.remove()
   })
 })
+
+describe('reading view', () => {
+  it('draws a Markdown table as a table and keeps its text', () => {
+    const text = '# Lexicon\n\n| term | respelling |\n|---|---|\n| kubectl | cube control |\n'
+    render({ text, readOnly: true })
+    const cells = [...host.querySelectorAll('.cm-table td')].map((c) => c.textContent)
+    expect(cells).toEqual(['kubectl', 'cube control'])
+    expect(doc()).toBe(text)
+  })
+  it('says a table with no rows is empty', () => {
+    render({ text: 'Lexicon\n\n| term | respelling |\n|---|---|\n', readOnly: true })
+    expect(host.querySelector('.cm-table-empty')!.textContent).toBe('No entries yet.')
+  })
+  it('shows a bullet for "- " away from the cursor, and the text is unchanged', () => {
+    const text = 'Title\n\n- one\n- two\n'
+    render({ text, readOnly: true })
+    expect(host.querySelectorAll('.cm-bullet')).toHaveLength(2)
+    expect(doc()).toBe(text)
+  })
+  it('opens the properties of a note with no body', () => {
+    render({ text: '---\nname: Kim\nrole: student\n---\nProfile\n' })
+    expect(host.querySelector('.cm-props')!.classList.contains('cm-props-opened')).toBe(true)
+  })
+})

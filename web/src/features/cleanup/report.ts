@@ -60,6 +60,7 @@ export function isOffline(error: unknown): boolean {
 export function checkedLine(at: Report['generated_at'], now = new Date()): string {
   const date = new Date(typeof at === 'number' ? at * 1000 : (at ?? NaN))
   if (Number.isNaN(date.getTime())) return 'Not checked yet'
+  if (Math.abs(now.getTime() - date.getTime()) < 60_000) return 'Checked just now'
   const time =
     date.toDateString() === now.toDateString()
       ? date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })

@@ -10,6 +10,8 @@ export type Span = { first: string; last: string; start: Date; end: Date }
 /** An event as this app knows it: an older hub also says `urgent` and `holiday`, and may leave `notify` out. */
 export const normalize = (event: CalendarEvent): CalendarEvent => ({
   ...event,
+  // iCloud allows an event with no title; a blank row would read as a glitch.
+  title: event.title?.trim() || 'Untitled event',
   // `urgent` was a kind of deadline.
   category: (event.category as string) === 'urgent' ? 'deadline' : categoryOf(event.category),
   notify: event.notify ?? true,
