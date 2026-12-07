@@ -14,8 +14,7 @@ export function Ask({ onOpen }: { onOpen: (path: string) => void }) {
   function submit(e: FormEvent) {
     e.preventDefault()
     const q = question.trim()
-    if (!q) return
-    running.current?.abort()
+    if (!q || waiting) return // the hub keeps working on an aborted question
     const ctrl = (running.current = new AbortController())
     setWaiting(true)
     setFailed(false)
