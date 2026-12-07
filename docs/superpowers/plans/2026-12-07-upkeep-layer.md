@@ -7,7 +7,7 @@
 **Architecture:** There are four phases, and each ships on its own.
 - **A.** Organise gets its own Ollama URL and GPU setting, pointed at the desktop over the 10.10.10.0/30 link. If the desktop is off, Organise falls back to rules.
 - **B.** A hub-side inbox stages `write_memory` operations from agents. The dashboard accepts or rejects them, and an accepted one goes through the existing `MemoryWriter`.
-- **C.** A desktop scheduled job summarises the day's commits into an `Inbox/` note through a new MCP tool.
+- **C.** A desktop scheduled job summarises the day's commits into an `inbox/` note through a new MCP tool.
 - **D.** The existing nightly Cleanup check gains duplicate-fact and inbox-waiting items. A model pass marks conflicting facts.
 
 **Tech Stack:** Python 3.11, FastAPI, the MCP SDK, pydantic-settings, Ollama HTTP, React + vitest, Windows Task Scheduler, and the `claude -p` CLI.
@@ -203,14 +203,14 @@ The `writer` fixture is a fake with `apply()` recording ops. It returns a `Write
 - Consumes: `Inbox.stage` from Task 3, and `documents.create(DocumentCreate)`.
 - Produces:
   - When `agent_inbox` is on, `write_memory(ops)` returns `{"staged": [ids], "note": "Waiting for the user to accept in the dashboard."}`.
-  - `add_to_inbox(title: str, text: str, source: str) -> dict` creates `Inbox/<YYYY-MM-DD> <title>.md` through `documents.create`, with `type="inbox"`, `body=text` and `source`. An existing title gets ` 2`, ` 3` and so on, retried on `FileExistsError` up to 9 times.
+  - `add_to_inbox(title: str, text: str, source: str) -> dict` creates `inbox/<YYYY-MM-DD> <title>.md` through `documents.create`, with `type="inbox"`, `body=text` and `source`. An existing title gets ` 2`, ` 3` and so on, retried on `FileExistsError` up to 9 times.
   - `core.inbox: Inbox`.
 
 - [ ] **Step 1: Write the failing tests**
   - `test_write_memory_is_staged`: call the tool. The entity note does not exist and `core.inbox.pending()` has 1 entry.
   - `test_write_memory_direct_when_inbox_off`: settings `agent_inbox=False`. The old behaviour is unchanged.
-  - `test_add_to_inbox_creates_a_dated_note`: the frozen clock is 2026-12-07. Result path `Inbox/2026-12-07 Day.md` and the body is the given text.
-  - `test_add_to_inbox_same_title_twice`: second path `Inbox/2026-12-07 Day 2.md`.
+  - `test_add_to_inbox_creates_a_dated_note`: the frozen clock is 2026-12-07. Result path `inbox/2026-12-07 Day.md` and the body is the given text.
+  - `test_add_to_inbox_same_title_twice`: second path `inbox/2026-12-07 Day 2.md`.
 - [ ] **Step 2: Run them and see them fail.**
 - [ ] **Step 3: Implement.** The tool docstrings tell agents that memory goes to the inbox and that `add_to_inbox` is for anything they learned that does not fit one fact.
 - [ ] **Step 4: Run the hub checks.**
@@ -277,7 +277,7 @@ The `writer` fixture is a fake with `apply()` recording ops. It returns a `Write
     - open threads.
   - Write in plain sentences, under 200 words, and quote no code.
   - Call `add_to_inbox` exactly once, with source `day-summary`.
-- [ ] **Step 3: Run it by hand.** `pwsh tools/day-summary/run.ps1`. Expected: `Inbox/2026-12-07 Day summary.md` appears in the vault, and the log has one line.
+- [ ] **Step 3: Run it by hand.** `pwsh tools/day-summary/run.ps1`. Expected: `inbox/2026-12-07 Day summary.md` appears in the vault, and the log has one line.
 - [ ] **Step 4: Register the task** after the user approves: `schtasks /Create /TN "V4ULT day summary" /SC DAILY /ST 22:00 /TR "pwsh -NoProfile -File D:\Projects\V4ULT\tools\day-summary\run.ps1"`. Then turn on "Run task as soon as possible after a scheduled start is missed" in Task Scheduler. `schtasks` cannot set it.
 - [ ] **Step 5: Commit.** `git commit -m "feat(tools): nightly day summary from the day's commits, filed in the inbox"`
 
@@ -301,13 +301,13 @@ The `writer` fixture is a fake with `apply()` recording ops. It returns a `Write
   - `writer._FOLDERS` values and `_PROFILE`
   - `Inbox.pending()` from Task 3
 - Produces:
-  - In People/, Places/, Preferences/, Events/ and `Assistant/Profile.md`, a bullet whose normalised fact equals an earlier bullet's in the same note becomes one `duplicate_fact` item. The item is fixable; the fix splices out exactly that line and its line ending.
-  - `inbox_waiting` is one item when any staged op or any `Inbox/*.md` note is older than 7 days. It is not fixable, and its detail is the count.
+  - In every memory folder and the profile note named by `vault_layout` (Task 9), a bullet whose normalised fact equals an earlier bullet's in the same note becomes one `duplicate_fact` item. The item is fixable; the fix splices out exactly that line and its line ending.
+  - `inbox_waiting` is one item when any staged op or any `inbox/*.md` note is older than 7 days. It is not fixable, and its detail is the count.
 
 - [ ] **Step 1: Write the failing tests**
   - `test_duplicate_fact_found_and_fixed`: the text is `"---\ntype: person\n---\n- likes tea\n- Likes  tea\n- runs\n"`. Expect one item, and the fixed text equals the input with exactly the line `- Likes  tea\n` removed.
   - `test_duplicate_fact_keeps_crlf`: the same test with `\r\n`. The fix removes `- Likes  tea\r\n` only.
-  - `test_duplicates_outside_entity_folders_ignored`: the same text in `Notes/x.md` gives no item.
+  - `test_duplicates_outside_entity_folders_ignored`: the same text in `Notes/x.md` gives no item; the positive test uses `people/alex.md`.
   - `test_inbox_waiting`: staged at `clock - 8 days` gives one item; at `clock - 6 days` none.
 - [ ] **Step 2: Run them and see them fail.**
 - [ ] **Step 3: Implement.** Bullets inside fences are skipped by reusing `_fenced` (line 169). The id detail is the normalised fact, not a line number, following the `Item.detail` comment.
@@ -344,6 +344,146 @@ The `writer` fixture is a fake with `apply()` recording ops. It returns a `Write
   - Cap the pass at 300 s in total; the remaining notes go to next week.
 - [ ] **Step 4: Run the hub and web checks.**
 - [ ] **Step 5: Commit.** `git commit -m "feat(hub): weekly check marks facts that contradict each other"`
+
+---
+
+---
+
+## Amendment 2026-12-07: Pi Brain layout, Ask, memory import
+
+These were added on the user's request after Task 1. **Execution order:** 1, 9, 3, 4, 5, 6, 7, 8, 10, 11, then 2 (operations, done with the user).
+
+**Decisions:**
+- **Layout.** The user chose Pi Brain's exact names, replacing V4ULT's own. Folders V4ULT has that Pi Brain lacks are kept, in lowercase.
+- **Ask.** The user was unsure, so the ruling is to build it into V4ULT. Hermes Agent can later use the same MCP tool.
+- **Memory import sources.**
+  - Claude Code memory files, `%USERPROFILE%\.claude\projects\*\memory\*.md` except each `MEMORY.md` index.
+  - Codex `~/.codex/memories_1.sqlite` table `stage1_outputs` (`raw_memory`, `rollout_summary`). It is empty today, so the importer must handle 0 rows.
+  - Claude.ai and ChatGPT app memory can only be exported by hand, so the importer also accepts pasted text files.
+
+**Layout (vault root):**
+
+| Path | Holds | Was |
+|---|---|---|
+| `README.md` | Vault overview and entry point. Seeded once, then the user's. | none |
+| `index.md` | Map of every entity page, by folder. Rebuilt by the hub each night; `generated: true` front matter; the only file the hub rewrites whole. | none |
+| `AGENTS.md` | Operating contract: read order (README, index, then pages), write rule (memory goes through `write_memory`, which waits in the inbox; free text through `add_to_inbox`), privacy. Seeded once. | none |
+| `me/me.md` | The profile | `Assistant/Profile.md` |
+| `me/working-preferences.md` | Seeded empty, the user's | none |
+| `me/work-activity-log.md` | Seeded empty; the nightly day summary links here | none |
+| `people/` | person facts | `Assistant/Memory/People/` |
+| `projects/` | `type: project` pages | none |
+| `topics/`, `activities/`, `comparisons/` | user and agent pages | none |
+| `inbox/` | staged free text (`add_to_inbox`) | none |
+| `places/`, `preferences/`, `events/` | place, preference and event facts (kept, V4ULT's own) | `Assistant/Memory/Places/` and so on |
+| `Assistant/` | hub machinery only: `Changelog.md`, `Lexicon.md`, `Sessions/` | unchanged |
+| `Notes/`, `Tasks/` | the user's notes and reminders | unchanged |
+
+### Task 9: Pi Brain vault layout
+
+**Files:**
+- Create: `hub/src/v4ult_hub/vault_layout.py` (constants only, plus `build_index`)
+- Modify: `hub/src/v4ult_hub/writer.py:28-33,63,131,332`, `core.py:37`, `cleanup.py:273`, `vaultio.py:62` (seeds)
+- Create: `hub/scripts/migrate_layout.py`
+- Modify: `hub/src/v4ult_hub/cleanup.py` `run_nightly` caller, or `server.py`: rebuild `index.md` after the nightly check
+- Modify: `hub/README.md` (layout section)
+- Test: `hub/tests/test_vault_layout.py`, plus existing tests that assert the old paths
+
+**Interfaces:**
+- Produces, in `vault_layout`:
+  - `PROFILE = "me/me.md"`
+  - `MEMORY_FOLDERS: dict[NoteType, str]`, mapping person to `people`, place to `places`, preference to `preferences`, event to `events`
+  - `INBOX = "inbox"`
+  - `INDEX = "index.md"`
+  - `SEEDS: dict[str, str]`, the seed text for `README.md`, `AGENTS.md`, `me/working-preferences.md` and `me/work-activity-log.md`
+  - `build_index(vault: Path) -> str`, the full text of `index.md`
+- Every module that names one of these paths imports it from `vault_layout`. No string copies.
+
+- [ ] **Step 1: Write the failing tests**
+  - `test_person_fact_lands_in_people`: `write_memory` upsert person "Alex" creates `people/Alex.md`. Match the name casing `entity_note_path` uses today.
+  - `test_profile_path`: a profile fact lands in `me/me.md`.
+  - `test_seeds_never_overwrite`: an existing `README.md` with user text is untouched after seeding.
+  - `test_build_index_lists_pages_by_folder`: `people/Alex.md` and `projects/Lifebot.md` give `## people` with `- [[Alex]]` and `## projects` with `- [[Lifebot]]`. Folders are in a fixed order (me, projects, people, topics, activities, comparisons, places, preferences, events). Empty folders are left out. The text starts with `---\ngenerated: true\n---\n`.
+  - `test_index_rewrite_skips_when_unchanged`: no write when the text is equal, so the mtime stays.
+  - `test_migrate_moves_and_relinks`, for `migrate_layout.py`:
+    - `Assistant/Profile.md` moves to `me/me.md`, byte-for-byte.
+    - `Assistant/Memory/People/Alex.md` moves to `people/Alex.md`.
+    - A note holding `[[Assistant/Memory/People/Alex|Alex]]` gets only that link target spliced to `people/Alex`; every other byte stays.
+    - A second run is a no-op.
+- [ ] **Step 2: Run them and see them fail.**
+- [ ] **Step 3: Implement.**
+  - The migration is a dry run unless given `--apply`. It prints each move and each relink.
+  - It refuses when a target already exists.
+  - Seeds are written only when missing, using the existing `vaultio` seed path.
+  - `AGENTS.md` seed text: read order; "Change memory only with write_memory (it waits for the user); put anything else in inbox/ with add_to_inbox; never edit me/, people/, projects/ pages directly"; and "Do not copy private facts from me/ into replies to anyone but the user."
+- [ ] **Step 4: Run the hub checks.** Every test that asserted `Assistant/Memory/...` or `Assistant/Profile.md` is updated to the new paths, not deleted.
+- [ ] **Step 5: Commit.** `git commit -m "feat(hub): Pi Brain vault layout with README, AGENTS and a nightly index"`
+- [ ] **Step 6 (with the user, at deploy):** on the laptop, run `uv run python scripts/migrate_layout.py` (dry run), show the output, then run it with `--apply` only on the user's yes.
+
+### Task 10: Ask your notes (local model)
+
+**Files:**
+- Create: `hub/src/v4ult_hub/ask.py`
+- Modify: `hub/src/v4ult_hub/config.py` (`ask_model: str = "qwen3.5:4b"`, `ask_url: str = ""` meaning `format_url`, `ask_budget_s: float = 90`)
+- Modify: `hub/src/v4ult_hub/mcp_server.py` (tool `ask_notes`)
+- Modify: `hub/src/v4ult_hub/dashboard_api.py` (route `POST /app/v1/ask {question}`)
+- Modify: `web/src/lib/api.ts`, `web/src/features/assistant/Assistant.tsx` (an Ask box at the top of the Assistant screen)
+- Test: `hub/tests/test_ask.py`, `web/src/features/assistant/assistant.dom.test.ts`
+
+**Interfaces:**
+- Consumes: `run_search` (`search.py`). Check its signature there; use the same call the MCP `search_notes` tool makes. Also `Labeller.ask_json` (`labels.py:121`).
+- Produces:
+  - `answer(question: str, search: Callable, labeller: Labeller, budget_s: float) -> Answer`
+  - `Answer(BaseModel)`, with fields:
+    - `text: str`;
+    - `sources: list[str]`, vault paths, each one of the given hits;
+    - `used_model: bool`.
+  - Steps:
+    1. Take the top 6 search hits. Always include `me/me.md` when the question names "me", "my" or "I".
+    2. Cap each hit to 1,200 characters.
+    3. Ask JSON `{"answer": str, "sources": [int]}`, where the indices point into the numbered hits.
+    4. Map the indices back to paths and drop out-of-range ones.
+  - On timeout or no model: `used_model=False`, `text` is "The model is not available; these notes match:", and `sources` is the top 3 hits.
+
+- [ ] **Step 1: Write the failing tests** (fake search, fake labeller)
+  - `test_answer_cites_hits`: the fake returns `{"answer": "Tea.", "sources": [1]}`. Expect `sources == [hits[1].path]`.
+  - `test_bad_indices_dropped`: `[0, 7, -1]` gives `[hits[0].path]` only.
+  - `test_no_model_lists_matches`: the fake returns None. Expect `used_model` False and 3 sources.
+  - `test_profile_added_for_personal_question`: "what do I like" adds `me/me.md` to the prompt even when search misses it.
+  - `test_ask_route`: POST returns the Answer JSON. An empty question gives 422.
+  - Web `asks and shows sources as links`: typing a question and pressing Enter shows the answer and one link per source, each opening that note.
+- [ ] **Step 2: Run them and see them fail.**
+- [ ] **Step 3: Implement.**
+  - System prompt: "Answer only from these notes. If they do not say, answer that the notes do not say. At most 4 sentences."
+  - Use `temperature 0`, `num_ctx 8192` and `num_predict 300`.
+  - The web box disables while it waits, shows "Thinking… (local model)", and keeps the last answer until the next question.
+- [ ] **Step 4: Run the hub and web checks.**
+- [ ] **Step 5: Measure on the laptop at deploy.** Ask 3 questions. If the p50 is over 60 s, record it in the ledger and suggest `qwen3.5:2b` or `granite4.1:3b` in the final report. Do not change the default without the user.
+- [ ] **Step 6: Commit.** `git commit -m "feat: ask your notes, answered by a local model from search hits with sources"`
+
+### Task 11: Import Claude Code and Codex memory into the inbox
+
+**Files:**
+- Create: `tools/memory-import/run.ps1`, `tools/memory-import/prompt.md`, `tools/memory-import/README.md`
+
+**Interfaces:**
+- Consumes: the MCP tools `write_memory` (staged since Task 4) and `add_to_inbox` (Task 4), through the same `%USERPROFILE%\.v4ult\mcp.json` as Task 6.
+- Produces: staged memory ops and inbox notes, each with `source` `import-claude-code`, `import-codex` or `import-paste`.
+
+- [ ] **Step 1: Write `run.ps1`.**
+  - Collect every `%USERPROFILE%\.claude\projects\*\memory\*.md` except `MEMORY.md`. Label each with its project folder name.
+  - Read Codex rows with `python -I -c` and a read-only `sqlite3` URI (`mode=ro`): `select rollout_slug, raw_memory, rollout_summary from stage1_outputs`. Zero rows is fine.
+  - Read any files the user passes with `-Paste <paths>`.
+  - Write the bundle to a temp file. Print its size and source counts.
+  - With `-DryRun`, stop there.
+  - Otherwise run `claude -p (prompt.md) --mcp-config ... --allowedTools mcp__v4ult__write_memory,mcp__v4ult__add_to_inbox` with the bundle on stdin.
+- [ ] **Step 2: Write `prompt.md`.**
+  - Turn each durable fact about the user, their people, projects or preferences into a `write_memory` upsert. Each op has the right type and a short fact, phrased in the user's terms.
+  - Skip coding-tool rules that only matter inside one repository, such as commit conventions. Put each of those projects' context into one `add_to_inbox` note per project, titled `Imported: <project>`.
+  - Never invent facts. Never copy secrets, tokens or emails.
+- [ ] **Step 3: Verify.** Run with `-DryRun`. Expected: counts match the files (about 16 Claude Code memory files, 0 Codex rows) and no network call is made.
+- [ ] **Step 4: Commit.** `git commit -m "feat(tools): import Claude Code and Codex memory into the inbox for review"`
+- [ ] **Step 5 (with the user, after deploy):** run without `-DryRun` once. The user reviews the staged facts in Cleanup.
 
 ---
 
