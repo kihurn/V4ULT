@@ -37,6 +37,8 @@ class HubSettings(BaseSettings):
     # for one plan of the whole note. An empty model name means format_model.
     organise_mode: Literal["lines", "plan"] = "lines"
     organise_model: str = ""
+    organise_url: str = ""  # empty means format_url; the desktop's Ollama, say
+    organise_num_gpu: int | None = None  # None means format_num_gpu
     organise_ctx: int = 8192  # tokens the model is given for a plan
     organise_budget_s: float = 150.0  # the dashboard waits 180 s for the whole request
 

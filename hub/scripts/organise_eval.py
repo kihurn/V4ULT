@@ -34,12 +34,13 @@ from v4ult_hub.format import body_start, split_lines
 from v4ult_hub.labels import Labeller
 
 FIXTURES = Path(__file__).parents[1] / "tests" / "fixtures" / "organise_eval"
+NUM_GPU = 0  # layers on the GPU; 0 is CPU only, set by --num-gpu
 
 
 def run(text: str, url: str, model: str) -> tuple[organise.Organised | None, float, str]:
     """The result, the seconds it took, and why there is none."""
     with tempfile.TemporaryDirectory() as data:
-        labeller = Labeller(url, model, 0, Path(data))
+        labeller = Labeller(url, model, NUM_GPU, Path(data))
         start = time.monotonic()
         try:
             return organise.organise_text(text, labeller), time.monotonic() - start, ""
@@ -56,7 +57,7 @@ def asked(text: str, url: str, model: str) -> dict[str, str]:
     """What the model says for each line the rules would ask it about."""
     with tempfile.TemporaryDirectory() as data:
         units = organise._units(organise.unwrap_prose_fences(body(text)))
-        found = organise._ask(Labeller(url, model, 0, Path(data)), units)
+        found = organise._ask(Labeller(url, model, NUM_GPU, Path(data)), units)
         return {units[i].text: label for i, label in found.items()}
 
 
@@ -226,7 +227,7 @@ def _fmt(value, spec: str = ".2f") -> str:
 def run_case(text: str, gold: dict, url: str, model: str, mode: str, variant: str, ctx: int, budget: float) -> dict:
     """One note, one mode, a fresh labeller with an empty cache."""
     with tempfile.TemporaryDirectory() as data:
-        labeller = Labeller(url, model, 0, Path(data))
+        labeller = Labeller(url, model, NUM_GPU, Path(data))
         start = time.monotonic()
         out, error = None, ""
         try:
@@ -286,7 +287,10 @@ def main() -> None:
     parser.add_argument("--budget", type=float, default=600, help="seconds per note")
     parser.add_argument("--cases", help="glob over fixture folder names; runs the fixtures, not the examples")
     parser.add_argument("--out", type=Path, help="full results as JSON")
+    parser.add_argument("--num-gpu", type=int, default=0, help="layers on the GPU; 0 is CPU only")
     args = parser.parse_args()
+    global NUM_GPU
+    NUM_GPU = args.num_gpu
     args.model = args.model or ["granite4.1:3b"]
     args.variant = args.variant or ["ids", "pos"]
     logging.basicConfig(level=logging.WARNING, format="  log: %(message)s")

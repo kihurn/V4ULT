@@ -13,6 +13,7 @@ from v4ult_hub import calendar_api
 from v4ult_hub import push as web_push
 from v4ult_hub.api import invalid_request
 from v4ult_hub.cleanup import cleanup_router
+from v4ult_hub.config import HubSettings
 from v4ult_hub.core import HubCore
 from v4ult_hub.dashboard_access import BodyLimitMiddleware, OwnerMiddleware
 from v4ult_hub.dashboard_docs import DashboardDocs, VersionConflict
@@ -68,6 +69,18 @@ class _Spa(StaticFiles):
         return response
 
 
+def organiser_for(settings: HubSettings) -> Labeller | None:
+    """A Labeller of its own for Organise, or None when Clean up's one will do."""
+    url = settings.organise_url or settings.format_url
+    model = settings.organise_model or settings.format_model
+    gpu = (
+        settings.format_num_gpu if settings.organise_num_gpu is None else settings.organise_num_gpu
+    )
+    if (url, model, gpu) == (settings.format_url, settings.format_model, settings.format_num_gpu):
+        return None
+    return Labeller(url, model, gpu, settings.data_dir)
+
+
 def _router(core: HubCore) -> APIRouter:
     docs = DashboardDocs(core.settings.vault_path, core.indexer, core.documents, core.indexer.now)
     api = APIRouter(prefix="/app/v1", route_class=_Route)
@@ -79,11 +92,7 @@ def _router(core: HubCore) -> APIRouter:
     settings = core.settings
     labeller = make_labeller(settings)
     api.include_router(format_router(_Route, labeller))
-    organiser = labeller
-    if settings.organise_model and settings.organise_model != settings.format_model:
-        organiser = Labeller(
-            settings.format_url, settings.organise_model, settings.format_num_gpu, settings.data_dir
-        )
+    organiser = organiser_for(settings) or labeller
     api.include_router(
         organise_router(
             _Route,

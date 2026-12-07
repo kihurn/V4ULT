@@ -12,7 +12,7 @@ from v4ult_hub import server
 from v4ult_hub.config import HubSettings
 from v4ult_hub.core import HubCore
 from v4ult_hub.dashboard_access import OwnerMiddleware
-from v4ult_hub.dashboard_api import create_dashboard_app
+from v4ult_hub.dashboard_api import create_dashboard_app, organiser_for
 from v4ult_hub.embed import HashEmbedder
 
 TOKEN = "test-token"
@@ -347,3 +347,25 @@ def test_main_serves_the_dashboard_and_stops_it(tmp_path, monkeypatch):
         signal.signal(signal.SIGTERM, before)
     assert (stopped.value.code, seen) == (0, [200])
     assert "dashboard" not in {t.name for t in threading.enumerate()}
+
+
+def test_organiser_uses_its_own_url(tmp_path):
+    s = HubSettings(
+        vault_path=tmp_path,
+        data_dir=tmp_path / "data",
+        token=TOKEN,
+        organise_url="http://10.10.10.1:11434",
+        organise_model="m",
+        organise_num_gpu=99,
+    )
+    labeller = organiser_for(s)
+    assert (labeller._url, labeller.model, labeller._num_gpu) == (
+        "http://10.10.10.1:11434/api/chat",
+        "m",
+        99,
+    )
+
+
+def test_organiser_defaults_to_clean_up_labeller(tmp_path):
+    s = HubSettings(vault_path=tmp_path, data_dir=tmp_path / "data", token=TOKEN)
+    assert organiser_for(s) is None  # None: share the Clean up labeller

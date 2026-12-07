@@ -465,6 +465,8 @@ the rules alone, with no error. The nightly `Assistant/` tidy never asks the mod
 | `V4ULT_HUB_FORMAT_MODEL` | `granite4.1:3b` | empty: rules only |
 | `V4ULT_HUB_FORMAT_URL` | `http://127.0.0.1:11434` | the hub machine's own Ollama |
 | `V4ULT_HUB_FORMAT_NUM_GPU` | `0` | `0`: CPU only |
+| `V4ULT_HUB_ORGANISE_URL` | empty | Ollama for Organise, e.g. `http://10.10.10.1:11434` (the desktop GPU); empty: `FORMAT_URL` |
+| `V4ULT_HUB_ORGANISE_NUM_GPU` | unset | GPU layers for Organise; unset: `FORMAT_NUM_GPU` |
 
 Setup, once: `ollama pull granite4.1:3b`. The model stays in memory for 2 minutes after a
 request.
