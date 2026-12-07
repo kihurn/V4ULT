@@ -2,6 +2,7 @@ import { Check, ChevronLeft, ChevronRight, Plus } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { addDays, dayItems, mondayOf, type DayItem } from '../activity/week'
 import type { Category, Groups, Reminder } from '../reminders/reminders'
+import { reducedMotion } from '../../lib/presence'
 import { clock, span } from './calendar'
 import type { Calendar } from './useCalendar'
 
@@ -78,9 +79,14 @@ export function MonthCalendar({ today, calendar, groups, onTick, onOpen, onShow,
   // Days outside what the hub syncs are empty of iCloud events, not free.
   const partly = calendar.loaded && (shown[0] < addDays(synced, -30) || lastShown > addDays(synced, 90))
 
-  function pick(day: string) {
+  function pick(day: string, reveal = false) {
     setSelected(day)
     if (day.slice(0, 7) !== month.slice(0, 7)) setMonth(monthFrom(day, 0))
+    // From Upcoming on a phone the day's list is above, out of view: bring it in.
+    if (reveal)
+      requestAnimationFrame(() =>
+        document.querySelector('.day-list')?.scrollIntoView?.({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' }),
+      )
   }
 
   const locked = (item: DayItem) => !!item.event && (calendar.offline || calendar.pending.has(item.event.uid))
@@ -225,7 +231,7 @@ export function MonthCalendar({ today, calendar, groups, onTick, onOpen, onShow,
             {upcoming.flatMap(([day, list]) =>
               list.map((item, n) => (
                 <li key={`${day} ${keyOf(item)}`} className={`day-entry is-${categoryOf(item)}`}>
-                  <button type="button" className="row" onClick={() => pick(day)} aria-label={`${titleOf(item)}, ${fullDay(day)}`}>
+                  <button type="button" className="row" onClick={() => pick(day, true)} aria-label={`${titleOf(item)}, ${fullDay(day)}`}>
                     <span className="date-gutter">{n === 0 ? (day === today ? 'Today' : shortDay(day)) : ' '}</span>
                     <span className="row-main">
                       <span className="row-title">{titleOf(item)}</span>

@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import type { CalendarEvent } from '../../lib/api'
 import { upcomingByDay } from '../calendar/calendar'
 import { groupReminders, localDay } from '../reminders/reminders'
-import { addDays, coverage, dayItems, lapsed, mondayOf, rangeLabel, swipeStep, weekDays, relativeWeek } from './week'
+import { addDays, coverage, dayItems, lapsed, mondayOf, nextUp, rangeLabel, swipeStep, weekDays, relativeWeek } from './week'
 
 // The user's days. Set before any Date is made; the first test fails loudly if it did not take.
 process.env.TZ = 'Asia/Kuala_Lumpur'
@@ -124,4 +124,17 @@ it('groups upcoming events by day, one row each', () => {
 
 it('names a week by where it lies from this one', () => {
   expect([0, 1, -1, 3, -2].map(relativeWeek)).toEqual(['This week', 'Next week', 'Last week', 'In 3 weeks', '2 weeks ago'])
+})
+
+it('says what is next: today without what is over, else the next day with anything', () => {
+  const at = (title: string, start: string, end: string | null = null) =>
+    ({ key: title, uid: title, title, start, end, all_day: start.length === 10, location: null, calendar: 'Uni', category: 'event', notify: false, nag: false, completed: false }) as CalendarEvent
+  const none = groupReminders([], '2026-12-07')
+  const noon = new Date(2026, 11, 7, 12, 0)
+  const over = at('Lecture', '2026-12-07T08:00:00', '2026-12-07T09:00:00')
+  const later = at('Gym', '2026-12-07T18:00:00', '2026-12-07T19:00:00')
+  const trip = at('Trip', '2026-12-09')
+  expect(nextUp([over, later, trip], none, '2026-12-07', noon).items.map((i) => i.event!.title)).toEqual(['Gym'])
+  expect(nextUp([over, trip], none, '2026-12-07', noon)).toMatchObject({ day: '2026-12-09', items: [{ event: trip }] })
+  expect(nextUp([over], none, '2026-12-07', noon)).toEqual({ day: '', items: [] })
 })

@@ -74,3 +74,26 @@ export function dayItems(events: CalendarEvent[], groups: Groups, day: string, t
   const title = (i: DayItem) => (i.event ?? i.task).title
   return [...fromEvents, ...fromTasks].sort((a, b) => a.time.localeCompare(b.time) || title(a).localeCompare(title(b)))
 }
+
+/**
+ * What is next from `now`: today's open items, less timed events already over and what `skip` drops; else the
+ * first of the next 30 days with an open item. `day` is blank when there is nothing.
+ */
+export function nextUp(
+  events: CalendarEvent[],
+  groups: Groups,
+  today: string,
+  now: Date,
+  skip: (item: DayItem) => boolean = () => false,
+): { day: string; items: DayItem[] } {
+  const open = (i: DayItem) => !(i.event ? i.event.completed : i.task.done) && !skip(i)
+  const over = (i: DayItem) => !!i.event && !i.event.all_day && span(i.event).end <= now
+  const todays = dayItems(events, groups, today, today).filter((i) => open(i) && !over(i))
+  if (todays.length) return { day: today, items: todays }
+  for (let n = 1; n <= 30; n++) {
+    const day = addDays(today, n)
+    const items = dayItems(events, groups, day, today).filter(open)
+    if (items.length) return { day, items }
+  }
+  return { day: '', items: [] }
+}

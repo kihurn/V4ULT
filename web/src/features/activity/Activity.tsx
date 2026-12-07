@@ -13,7 +13,7 @@ import { ReminderRow } from '../reminders/RemindersView'
 import { groupReminders, localDay, stem, useToday, type Reminder } from '../reminders/reminders'
 import { plain } from '../search/searchLocal'
 import { useLive } from '../../lib/presence'
-import { addDays, coverage, dayItems, lapsed, mondayOf, rangeLabel, relativeWeek, swipeStep, weekDays, type DayItem } from './week'
+import { addDays, coverage, dayItems, lapsed, mondayOf, nextUp, rangeLabel, relativeWeek, swipeStep, weekDays, type DayItem } from './week'
 
 type Props = {
   docs: LocalDoc[]
@@ -128,15 +128,13 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
     )
   // On a phone: what is next, not the week. The week is a tap away.
   if (small && !wholeWeek) {
-    const todayItems = dayItems(calendar.events, groups, today, today).filter(
-      (i) => !(i.event ? i.event.completed || lateEvents.some((late) => late.key === i.event.key) : i.task.done || lateTasks.includes(i.task)),
+    // What is overdue has its own list above.
+    const next = nextUp(calendar.events, groups, today, new Date(), (i) =>
+      i.event ? lateEvents.some((late) => late.key === i.event.key) : lateTasks.includes(i.task),
     )
-    let nextDay = ''
-    let nextItems: DayItem[] = []
-    for (let n = 1; !todayItems.length && n <= 30 && !nextItems.length; n++) {
-      nextDay = addDays(today, n)
-      nextItems = dayItems(calendar.events, groups, nextDay, today).filter((i) => !(i.event ? i.event.completed : i.task.done))
-    }
+    const todayItems = next.day === today ? next.items : []
+    const nextDay = next.day
+    const nextItems = next.items
     return (
       <div className="screen activity-compact">
         <header className="screen-head">
