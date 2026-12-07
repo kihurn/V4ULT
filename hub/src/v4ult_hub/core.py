@@ -61,7 +61,7 @@ class HubCore:
         self.lexicon_writer = lexicon_writer
         self.inbox = inbox
         self._clock = clock
-        self.cleanup = Cleanup(settings, indexer, documents, clock)
+        self.cleanup = Cleanup(settings, indexer, documents, clock, inbox)
         self.calendar = ICloudCalendar.from_settings(settings, clock)
         # The server points this at its watcher thread.
         self.watcher_alive: Callable[[], bool] = lambda: True

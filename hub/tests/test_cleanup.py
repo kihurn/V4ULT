@@ -302,6 +302,27 @@ def test_conflict_copies_are_no_target(tmp_path):
     assert suggest(tmp_path, f"{name}\n", name) == []
 
 
+# -- duplicate_fact
+
+DUP = "---\ntype: person\n---\n- likes tea\n- Likes  tea\n- runs\n"
+
+
+def test_duplicate_fact_found_and_fixed(tmp_path):
+    [hit] = check(tmp_path, {"people/alex.md": DUP}, "people/alex.md", "duplicate_fact")
+    assert hit.item.fixable
+    assert hit.fixed == DUP.replace("- Likes  tea\n", "")
+
+
+def test_duplicate_fact_keeps_crlf(tmp_path):
+    text = DUP.replace("\n", "\r\n")
+    [hit] = check(tmp_path, {"people/alex.md": text}, "people/alex.md", "duplicate_fact")
+    assert hit.fixed == text.replace("- Likes  tea\r\n", "")
+
+
+def test_duplicates_outside_entity_folders_ignored(tmp_path):
+    assert check(tmp_path, {"Notes/x.md": DUP}, "Notes/x.md", "duplicate_fact") == []
+
+
 # -- run, report, dismiss
 
 
@@ -751,3 +772,25 @@ def test_a_markdown_or_canvas_link_keeps_an_empty_note(tmp_path, rel, text):
 def test_other_links_do_not(tmp_path, rel, text):
     _, names = vault_with(tmp_path, {"Notes/My Idea.md": "", rel: text})
     assert check_note("Notes/My Idea.md", "", names)
+
+
+# -- inbox_waiting
+
+
+def test_inbox_waiting_staged(hub):
+    from va_contracts.hub import MemoryOp, NoteType
+
+    op = MemoryOp(op="upsert", type=NoteType.person, entity="Alex", fact="likes tea", source="t")
+    hub.core.inbox.stage([op])
+    hub.now += 6 * 86400
+    assert ("inbox_waiting", "inbox") not in hub.run()
+    hub.now += 2 * 86400
+    item = hub.run()[("inbox_waiting", "inbox")]
+    assert (item.detail, item.fixable) == ("1", False)
+
+
+def test_inbox_waiting_old_note(hub):
+    hub.write("inbox/idea.md", "thought\n")
+    assert ("inbox_waiting", "inbox") not in hub.run()
+    hub.now += 8 * 86400
+    assert hub.run()[("inbox_waiting", "inbox")].detail == "1"

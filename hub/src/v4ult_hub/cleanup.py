@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from urllib.parse import unquote
 
 from fastapi import APIRouter
@@ -31,15 +31,29 @@ from v4ult_hub.dashboard_models import DeleteBody
 from v4ult_hub.documents import DocumentWriter, checkboxes
 from v4ult_hub.indexer import Indexer, is_conflict, is_ignored
 from v4ult_hub.notes import extract_links, fold_name, link_stem, strip_links, visible
-from v4ult_hub.vault_layout import PROFILE, is_memory
+from v4ult_hub.vault_layout import INBOX, PROFILE, is_memory
+from v4ult_hub.writer import normalize_fact
+
+if TYPE_CHECKING:  # inbox imports this module
+    from v4ult_hub.inbox import Inbox
 
 log = logging.getLogger(__name__)
 
 _SOURCE = "cleanup"
 _NIGHT_HOUR = 3
 _TICK_S = 60.0
+_WAITING_S = 7 * 86400
+_BULLET = re.compile(r"\s*[-*+]\s+(.*)")
 
-Kind = Literal["reminder_mismatch", "broken_link", "link_suggestion", "empty_note", "sync_conflict"]
+Kind = Literal[
+    "reminder_mismatch",
+    "broken_link",
+    "link_suggestion",
+    "empty_note",
+    "sync_conflict",
+    "duplicate_fact",
+    "inbox_waiting",
+]
 
 # The name ``web/src/sync/names.ts`` gives a dashboard conflict copy.
 _COPY = re.compile(r" \(conflict, [^()]* \d{4}-\d\d-\d\d \d{4}\)(?: \d+)?(?=\.md$)", re.IGNORECASE)
@@ -234,7 +248,9 @@ def check_note(rel: str, text: str, names: Names) -> list[Found]:
     if original != rel:
         return [Found(_item("sync_conflict", rel, f"conflict copy of {original}", False))]
     found = _broken_links(rel, text, names)
-    if _is_assistant(rel) or is_memory(rel):
+    if is_memory(rel):
+        return found + _duplicate_facts(rel, text)
+    if _is_assistant(rel):
         return found
     _, _, head, body = vaultio.split_note(text)
     try:
@@ -247,6 +263,28 @@ def check_note(rel: str, text: str, names: Names) -> list[Found]:
         found.append(Found(_item("empty_note", rel, "no text", True)))
         return found
     return found + _link_suggestions(rel, text, names)
+
+
+def _duplicate_facts(rel: str, text: str) -> list[Found]:
+    """One item per fact a note repeats; the fix removes the first repeat, line ending too."""
+    lines = _lines(text)
+    first = _body_line(lines)
+    fenced = _fenced(lines, first)
+    seen: set[str] = set()
+    found: dict[str, Found] = {}
+    for number in range(first, len(lines)):
+        start, line = lines[number]
+        match = None if number in fenced else _BULLET.fullmatch(line)
+        fact = " ".join(normalize_fact(match[1]).split()) if match else ""
+        if not fact:
+            continue
+        if fact not in seen:
+            seen.add(fact)
+        elif fact not in found:
+            end = text.find("\n", start)
+            end = len(text) if end < 0 else end + 1
+            found[fact] = Found(_item("duplicate_fact", rel, fact, True), text[:start] + text[end:])
+    return list(found.values())
 
 
 def _is_assistant(rel: str) -> bool:
@@ -442,12 +480,14 @@ class Cleanup:
         indexer: Indexer,
         writer: DocumentWriter,
         clock: Callable[[], float] = time.time,
+        inbox: "Inbox | None" = None,
     ) -> None:
         self._vault = settings.vault_path
         self._data = settings.data_dir / "cleanup"  # not in the vault: nothing to sync
         self._grace_s = settings.human_edit_grace_s
         self._indexer = indexer
         self._writer = writer
+        self._inbox = inbox
         self._docs = DashboardDocs(self._vault, indexer, writer, clock)
         self._clock = clock
         self._running = threading.Lock()
@@ -488,6 +528,7 @@ class Cleanup:
                         items += [found.item for found in check_note(rel, text, names)]
                 except Exception:  # one odd note must not lose the report
                     log.exception("could not check %s", rel)
+            items += self._waiting()
             with self._files:
                 self._save(
                     "report.json",
@@ -501,6 +542,22 @@ class Cleanup:
             log.exception("the cleanup check failed")
         finally:
             self._running.release()
+
+    def _waiting(self) -> list[Item]:
+        """One item if a staged op or an ``inbox/`` note has waited over a week."""
+        cutoff = self._clock() - _WAITING_S
+        old = 0
+        for staged in self._inbox.pending() if self._inbox else []:
+            try:
+                old += datetime.fromisoformat(staged.received_at).timestamp() < cutoff
+            except ValueError:
+                log.warning("staged op %s has no usable date", staged.id)
+        for path in (self._vault / INBOX).glob("*.md"):
+            try:
+                old += path.is_file() and path.stat().st_mtime < cutoff
+            except OSError:
+                pass
+        return [_item("inbox_waiting", INBOX, str(old), False)] if old else []
 
     # -- what the user sees and ticks
 

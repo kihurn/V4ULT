@@ -14,6 +14,8 @@ const LABELS: Record<string, string> = {
   broken_link: 'Broken link',
   link_suggestion: 'Link suggestion',
   empty_note: 'Empty note',
+  duplicate_fact: 'Repeated fact',
+  inbox_waiting: 'Waiting in the inbox',
 }
 
 /** One group per kind that has items; a kind this build does not know comes last, as "Other". */
