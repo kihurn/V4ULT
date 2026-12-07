@@ -91,9 +91,8 @@ def _router(core: HubCore) -> APIRouter:
         return {"status": "ok"}
 
     settings = core.settings
-    labeller = make_labeller(settings)
-    api.include_router(format_router(_Route, labeller))
-    organiser = organiser_for(settings) or labeller
+    api.include_router(format_router(_Route, core.labeller))
+    organiser = core.organiser
     api.include_router(
         organise_router(
             _Route,

@@ -25,6 +25,8 @@ _SCHEMA = {
     },
     "required": ["pairs"],
 }
+_VERSION = "conflicts-1"
+_MAX_FACTS = 60
 _NOTE_S = 20.0
 TOTAL_S = 300.0
 
@@ -69,29 +71,33 @@ def find(
     notes: dict[str, list[str]],
     cache: Path,
     *,
+    ask: bool = True,
     clock: Callable[[], float] = time.time,
     total_s: float = TOTAL_S,
 ) -> list[tuple[str, str, str]]:
     """``(path, fact_a, fact_b)`` for each pair the model calls contradictory.
 
     A note whose facts are unchanged is not asked again; a failed ask is retried next time.
-    Notes left when ``total_s`` runs out (on ``clock``) wait for the next pass.
+    Notes left when ``total_s`` runs out (on ``clock``) wait for the next pass; cached
+    findings are still reported then. With ``ask`` False the model is never called.
     """
     stored = _read(cache)
     out: list[tuple[str, str, str]] = []
     started = clock()
     dirty = False
     for path, facts in notes.items():
+        facts = facts[:_MAX_FACTS]  # shortcut: later facts go unchecked, split the note if it matters
         if len(facts) < 2:
             continue
-        key = f"{labeller.model}|{hashlib.sha256(json.dumps(facts).encode()).hexdigest()}"
+        digest = hashlib.sha256(json.dumps(facts).encode()).hexdigest()
+        key = f"{labeller.model}|{_VERSION}|{digest}"
         pairs = stored.get(key)
         if pairs is None:
-            if clock() - started >= total_s:
-                break
+            if not ask or clock() - started >= total_s:
+                continue
             user = "\n".join(f"{n}. {fact}" for n, fact in enumerate(facts))
             answer = labeller.ask_json(
-                "conflicts-1",
+                _VERSION,
                 _SYSTEM,
                 user,
                 _SCHEMA,

@@ -550,8 +550,8 @@ class Cleanup:
                 except Exception:  # one odd note must not lose the report
                     log.exception("could not check %s", rel)
             items += self._waiting()
-            if self._labeller and started.weekday() == 6:  # Sunday: the model pass
-                items += self._conflicts(facts)
+            if self._labeller:  # the model is asked on Sundays only; other nights reuse its answers
+                items += self._conflicts(facts, ask=started.weekday() == 6)
             with self._files:
                 self._save(
                     "report.json",
@@ -566,10 +566,10 @@ class Cleanup:
         finally:
             self._running.release()
 
-    def _conflicts(self, facts: dict[str, list[str]]) -> list[Item]:
+    def _conflicts(self, facts: dict[str, list[str]], ask: bool) -> list[Item]:
         try:
             pairs = conflicts.find(
-                self._labeller, facts, self._data / "conflicts.json", clock=self._clock
+                self._labeller, facts, self._data / "conflicts.json", ask=ask, clock=self._clock
             )
         except Exception:  # the model pass must not lose the report
             log.exception("the conflict pass failed")
@@ -577,7 +577,7 @@ class Cleanup:
         norm = lambda fact: " ".join(normalize_fact(fact).split())  # noqa: E731
         found = []
         for rel, a, b in pairs:
-            item = _item("fact_conflict", rel, json.dumps([norm(a), norm(b)]), False)
+            item = _item("fact_conflict", rel, json.dumps(sorted([norm(a), norm(b)])), False)
             found.append(item.model_copy(update={"detail": f"{a} / {b}"}))
         return found
 

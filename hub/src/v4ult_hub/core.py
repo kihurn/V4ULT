@@ -64,8 +64,10 @@ class HubCore:
         from v4ult_hub.dashboard_api import organiser_for  # it imports this module
         from v4ult_hub.format import make_labeller
 
-        labeller = organiser_for(settings) or make_labeller(settings)
-        self.cleanup = Cleanup(settings, indexer, documents, clock, inbox, labeller)
+        # One of each: their locks make Clean up, Organise and the weekly pass take turns.
+        self.labeller = make_labeller(settings)
+        self.organiser = organiser_for(settings) or self.labeller
+        self.cleanup = Cleanup(settings, indexer, documents, clock, inbox, self.organiser)
         self.calendar = ICloudCalendar.from_settings(settings, clock)
         # The server points this at its watcher thread.
         self.watcher_alive: Callable[[], bool] = lambda: True

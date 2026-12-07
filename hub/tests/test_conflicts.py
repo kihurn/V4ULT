@@ -84,8 +84,35 @@ def test_sunday_run_marks_the_pair(tmp_path):
     assert len(fake.calls) == 1
 
 
-def test_weekday_run_makes_no_call(tmp_path):
-    fake = Fake({"pairs": [[0, 1]]})
-    items = memory_hub(tmp_path, 7, fake).run()
-    assert ("fact_conflict", "people/Sam.md") not in items
+def test_weekday_run_reports_cached_pairs_without_asking(tmp_path):
+    hub = memory_hub(tmp_path, 6, Fake({"pairs": [[0, 1]]}))
+    hub.run()  # Sunday fills the cache
+    fake = Fake(None)
+    hub.cleanup._labeller = fake
+    hub.now = datetime(2026, 12, 7, 12).timestamp()
+    assert ("fact_conflict", "people/Sam.md") in hub.run()
     assert fake.calls == []
+
+
+def test_conflict_id_ignores_order_in_the_note(tmp_path):
+    ids = []
+    for n, facts in enumerate((FACTS, [FACTS[1], FACTS[0], FACTS[2]])):
+        hub = memory_hub(tmp_path / str(n), 6, Fake({"pairs": [[0, 1]]}))
+        hub.write("people/Sam.md", "".join(f"- {f}\n" for f in facts))
+        ids.append(hub.run()[("fact_conflict", "people/Sam.md")].id)
+    assert ids[0] == ids[1]
+
+
+def test_cap_still_reports_cached_notes(tmp_path):
+    notes = {"people/a.md": FACTS, "people/b.md": FACTS[:2]}
+    conflicts.find(Fake({"pairs": [[0, 1]]}), {"people/a.md": FACTS}, tmp_path / "c.json")
+    fake = Fake({"pairs": []})
+    out = conflicts.find(fake, notes, tmp_path / "c.json", clock=iter(range(0, 10000, 400)).__next__)
+    assert [p for p, _, _ in out] == ["people/a.md"]
+    assert fake.calls == []
+
+
+def test_only_the_first_sixty_facts_are_asked(tmp_path):
+    fake = Fake({"pairs": []})
+    find(fake, tmp_path, {"people/A.md": [f"fact {n}" for n in range(80)]})
+    assert len(fake.calls[0].splitlines()) == 60
