@@ -43,9 +43,10 @@ def multistatus(*responses):
     )
 
 
-def collection(name, component):
+def collection(name, component, tag=""):
+    ctag = f'<cs:getctag xmlns:cs="http://calendarserver.org/ns/">{tag}</cs:getctag>' if tag else ""
     return (
-        f"<d:displayname>{name}</d:displayname>"
+        ctag + f"<d:displayname>{name}</d:displayname>"
         "<d:resourcetype><d:collection/><c:calendar/></d:resourcetype>"
         "<c:supported-calendar-component-set>"
         f'<c:comp name="{component}"/></c:supported-calendar-component-set>'
@@ -61,6 +62,7 @@ class Apple:
         self.home = HOME
         self.calendars = {"home": ("Home", "VEVENT"), "todo": ("Reminders", "VTODO")}
         self.events = {"home": [ics(vevent(summary="Essay due"))]}
+        self.tags = {}  # calendar folder -> ctag
 
     def answer(self, method, url, auth):
         if not auth or (auth.username, auth.password) != (USER, PASSWORD):
@@ -78,7 +80,9 @@ class Apple:
             )
         folder = path.rstrip("/").rsplit("/", 1)[-1]
         if method == "PROPFIND" and folder in self.calendars:
-            return 207, multistatus((path, collection(*self.calendars[folder])))
+            return 207, multistatus(
+                (path, collection(*self.calendars[folder], self.tags.get(folder, "")))
+            )
         if method == "REPORT" and folder in self.calendars:
             if folder in self.refused:
                 return 500, ""
@@ -307,7 +311,7 @@ def test_agents_read_it_over_mcp(hub):
 def test_run_syncs_at_once_again_when_woken_and_stops(tmp_path):
     done = threading.Semaphore(0)
 
-    def fetch(start, end):
+    def fetch(start, end, known=None):
         done.release()
         return []
 
@@ -376,3 +380,16 @@ def test_dashboard_takes_the_old_categories(hub, old, new):
     assert (changed.status_code, changed.json()["category"]) == (200, new)
     (row,) = hub.calendar._rows("SELECT category FROM overrides")
     assert row["category"] == new
+
+
+def test_a_calendar_at_the_known_ctag_is_not_fetched(apple):
+    apple.tags["home"] = "42"
+    (found,) = icloud_fetch(USER, PASSWORD)(*WINDOW)
+    assert found.tag == "42" and found.objects
+    apple.seen.clear()
+    (again,) = icloud_fetch(USER, PASSWORD)(*WINDOW, {found.id: "42"})
+    assert again.same and again.objects is None
+    assert not [m for m, _ in apple.seen if m == "REPORT"]
+    apple.tags["home"] = "43"
+    (changed,) = icloud_fetch(USER, PASSWORD)(*WINDOW, {found.id: "42"})
+    assert not changed.same and changed.tag == "43" and changed.objects

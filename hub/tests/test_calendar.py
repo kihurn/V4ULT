@@ -193,15 +193,26 @@ class Env:
         self.now = NOW.timestamp()
         self.calendars = {"Home": []}  # name -> list of ICS texts, or None: unreadable
         self.error = None
+        self.tags = {}  # name -> ctag; a calendar without one is always fetched
+        self.read = []  # the calendars fetched whole, per sync
         self.calendar = self.new()
 
     def new(self):
         return ICloudCalendar(self.path, self.fetch, clock=lambda: self.now)
 
-    def fetch(self, start, end):
+    def fetch(self, start, end, known):
         if self.error:
             raise self.error
-        return [Found(f"/{name}/", name, texts) for name, texts in self.calendars.items()]
+        found, read = [], []
+        for name, texts in self.calendars.items():
+            source, tag = f"/{name}/", self.tags.get(name)
+            if tag and known.get(source) == tag:
+                found.append(Found(source, name, None, tag, same=True))
+            else:
+                read.append(name)
+                found.append(Found(source, name, texts, tag if texts is not None else None))
+        self.read.append(read)
+        return found
 
     def add(self, *events, calendar="Home"):
         self.calendars.setdefault(calendar, []).extend(ics(event) for event in events)
@@ -482,7 +493,7 @@ def test_a_refused_sign_in_backs_off_to_six_hours_until_it_works(env):
     env.error = None
     env.add(vevent())
     env.calendar.sync()
-    assert env.calendar.pause == 15 * 60
+    assert env.calendar.pause == 5 * 60
     env.error = refused()
     env.calendar.sync()
     assert env.calendar.pause == 15 * 60
@@ -504,3 +515,41 @@ def test_a_manual_sync_within_a_minute_of_the_last_try_is_ignored(env):
     env.now += 1
     env.calendar.wake()
     assert woken()
+
+
+def test_an_unchanged_ctag_skips_the_fetch_and_keeps_the_events(env):
+    env.tags = {"Home": "1", "Work": "7"}
+    env.add(vevent(summary="Lunch"))
+    env.add(vevent(uid="w", summary="Standup"), calendar="Work")
+    env.sync()
+    assert env.read[-1] == ["Home", "Work"]  # the first sync reads everything
+    env.now += 60
+    env.calendars["Home"].clear()  # gone, but the tag says nothing changed: not looked at
+    env.sync()
+    assert env.read[-1] == []
+    assert sorted(env.titles()) == ["Lunch", "Standup"]
+    env.tags["Home"] = "2"
+    env.now += 60
+    env.sync()
+    assert env.read[-1] == ["Home"]
+    assert env.titles() == ["Standup"]
+
+
+def test_every_calendar_is_fetched_whole_each_hour(env):
+    env.tags = {"Home": "1"}
+    env.add(vevent())
+    env.sync()
+    env.now += 59 * 60
+    env.sync()
+    assert env.read[-1] == []
+    env.now += 60
+    env.sync()
+    assert env.read[-1] == ["Home"]
+
+
+def test_a_calendar_without_a_ctag_is_always_fetched(env):
+    env.add(vevent())
+    env.sync()
+    env.now += 60
+    env.sync()
+    assert env.read == [["Home"], ["Home"]]

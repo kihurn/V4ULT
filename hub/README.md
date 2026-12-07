@@ -295,6 +295,8 @@ An open note in `Tasks/` (`status` not `done`) sends Web Push notifications to e
 subscribed dashboard: at its `remind: YYYY-MM-DDTHH:MM` time (Asia/Kuala_Lumpur), and on the
 schedule below from its `due` (a date, or a date and time). Its `category` is `deadline` or
 `event`; without one a task is an `event`. `status: done` stops all of them.
+A timed task added in the dashboard can also carry `ends: YYYY-MM-DDTHH:MM`. The dashboard
+shows it; nothing here reads it for pushes.
 
 ### Notification schedule
 
@@ -365,7 +367,10 @@ the dashboard listener only.
 ## iCloud Calendar
 
 The hub reads iCloud Calendar over CalDAV and never writes to it. Every calendar the account
-can read is synced every 15 minutes, 30 days back to 90 days ahead.
+can read is checked every 5 minutes, 30 days back to 90 days ahead. A calendar whose ctag
+has not changed is not fetched again, except once an hour. `POST /app/v1/calendar/sync`
+asks for a check now; the dashboard sends it when it opens or comes back to the front. A
+request within a minute of the last check is ignored.
 
 - Categories are `event` and `deadline`. An item in a calendar whose name contains "holiday"
   is an `event`. Else it is a `deadline` if its title contains "urgent", starts or ends with

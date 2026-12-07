@@ -22,6 +22,7 @@ import caldav
 import icalendar
 import recurring_ical_events
 import requests
+from caldav.elements.base import ValuedBaseElement
 from caldav.lib.error import AuthorizationError
 
 from v4ult_hub.config import HubSettings
@@ -38,7 +39,12 @@ _HOST = re.compile(r"([a-z0-9-]+\.)*icloud\.com")
 _READS = ("GET", "OPTIONS", "PROPFIND", "REPORT")
 _TIMEOUT_S = 30
 _DAY = 24 * 3600.0
-_EVERY_S = 15 * 60.0
+_EVERY_S = 5 * 60.0
+# A refused sign-in waits from here, doubling: repeats can lock the Apple ID.
+_REFUSED_S = 15 * 60.0
+# A calendar whose ctag is unchanged is not fetched again, but every calendar is at least this often:
+# the window moves on, and a server can keep a tag it should have changed.
+_FULL_S = 60 * 60.0
 # After a refused sign-in the wait doubles up to this: repeats can lock the Apple ID.
 _SLOWEST_S = 6 * 3600.0
 _AGAIN_S = 60.0  # a sync asked for sooner after the last try is ignored
@@ -55,15 +61,22 @@ _DEADLINE = re.compile(
 
 @dataclass(frozen=True)
 class Found:
-    """One calendar as fetched. ``objects`` is None if it could not be read."""
+    """One calendar as fetched. ``objects`` is None if it could not be read, or if ``same``."""
 
     id: str
     name: str
     objects: list[str] | None
+    tag: str | None = None  # the server's ctag: it changes when anything in the calendar does
+    same: bool = False  # the ctag was the one given: nothing was fetched
 
 
-# The calendars of the account, with the events between two times.
-Fetch = Callable[[datetime, datetime], list[Found]]
+# The calendars of the account, with the events between two times. ``known`` maps a calendar to the
+# ctag of its last fetch: one still at that tag comes back ``same``.
+Fetch = Callable[[datetime, datetime, dict[str, str]], list[Found]]
+
+
+class _CTag(ValuedBaseElement):
+    tag = "{http://calendarserver.org/ns/}getctag"
 
 
 class _AppleReadOnly(requests.Session):
@@ -87,7 +100,8 @@ class _AppleReadOnly(requests.Session):
 def icloud_fetch(user: str, password: str) -> Fetch:
     """The account's event calendars over CalDAV."""
 
-    def fetch(start: datetime, end: datetime) -> list[Found]:
+    def fetch(start: datetime, end: datetime, known: dict[str, str] | None = None) -> list[Found]:
+        known = known or {}
         with caldav.DAVClient(
             url=_URL,
             username=user,
@@ -100,18 +114,22 @@ def icloud_fetch(user: str, password: str) -> Fetch:
             client.session = _AppleReadOnly()
             found = []
             for calendar in client.principal().get_calendars():
-                source, name = str(calendar.url.path), ""
+                source, name, tag = str(calendar.url.path), "", None
                 try:
                     name = str(calendar.get_display_name() or "")
                     if "VEVENT" not in calendar.get_supported_components():
                         continue  # a list of iOS reminders
+                    tag = calendar.get_property(_CTag()) or None
+                    if tag and known.get(source) == tag:
+                        found.append(Found(source, name, None, tag, same=True))
+                        continue
                     # Unfiltered: the expansion and the range check are this module's.
                     hits = calendar.search(start=start, end=end, event=True, post_filter=False)
                     objects = [hit.data for hit in hits]
                 except Exception as error:  # noqa: BLE001 - the others still sync
                     log.warning("calendar not read: %s", type(error).__name__)
                     objects = None
-                found.append(Found(source, name, objects))
+                found.append(Found(source, name, objects, tag if objects is not None else None))
             return found
 
     return fetch
@@ -264,6 +282,7 @@ class ICloudCalendar:
         self._wake = threading.Event()
         self._tried: float | None = None  # when the last sync began
         self._refusals = 0  # refused sign-ins since the last success
+        self._full_at: float | None = None  # when every calendar was last fetched whole
         self.pause = _EVERY_S  # until the next sync, unless woken
         self._db = None
         if fetch is None:
@@ -320,7 +339,7 @@ class ICloudCalendar:
                 if isinstance(error, AuthorizationError):
                     text = "sign-in failed: check the Apple ID and the app-specific password"
                     self._refusals += 1
-                    doubled = _EVERY_S * 2 ** min(self._refusals - 1, 10)
+                    doubled = _REFUSED_S * 2 ** min(self._refusals - 1, 10)
                     self.pause = min(doubled, _SLOWEST_S)
                 else:
                     text = f"sync failed ({type(error).__name__})"
@@ -352,16 +371,22 @@ class ICloudCalendar:
 
     def _sync(self) -> bool:
         """False if the answer was unusable."""
-        now = datetime.fromtimestamp(self._clock(), _ZONE)
+        clock = self._clock()
+        now = datetime.fromtimestamp(clock, _ZONE)
         start, end = now - _PAST, now + _AHEAD
-        calendars = self._fetch(start, end)
+        full = self._full_at is None or not 0 <= clock - self._full_at < _FULL_S
+        known = {} if full else self._tags()
+        calendars = self._fetch(start, end, known)
         if not calendars:  # an account always has one: the answer is wrong, not empty
             self._failed("sync failed: no calendars found")
             return False
         rows: dict[str, tuple] = {}
-        unread, bad, often = [], 0, 0
+        unread, same, bad, often = [], [], 0, 0
         # In a fixed order, so an event in two calendars always shows under the same one.
         for calendar in sorted(calendars, key=lambda c: (c.name, c.id)):
+            if calendar.same:
+                same.append(calendar.id)
+                continue
             if calendar.objects is None:
                 unread.append(calendar.id)
                 continue
@@ -405,17 +430,35 @@ class ICloudCalendar:
             problems.append(f"{often} event(s) repeating hourly or more often skipped")
         error = f"sync incomplete: {'; '.join(problems)}" if problems else None
         with self._lock, self._db:
-            keep = ",".join("?" * len(unread))
-            self._db.execute(f"DELETE FROM events WHERE source NOT IN ({keep})", unread)
+            # An unchanged calendar keeps its rows, which stay first for an event in two calendars.
+            keep = unread + same
+            marks = ",".join("?" * len(keep))
+            self._db.execute(f"DELETE FROM events WHERE source NOT IN ({marks})", keep)
             self._db.executemany(
                 "INSERT OR IGNORE INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?)", rows.values()
+            )
+            self._db.execute("DELETE FROM meta WHERE key LIKE 'ctag:%'")
+            self._db.executemany(
+                "INSERT INTO meta VALUES (?,?)",
+                [
+                    (f"ctag:{c.id}", c.tag)
+                    for c in calendars
+                    if c.tag and (c.same or c.objects is not None)
+                ],
             )
             self._note("synced_at", _text(now))
             self._note("error", error)
             self._db.execute(
                 "INSERT OR IGNORE INTO meta VALUES ('first_synced_at', ?)", (_text(now),)
             )
+        if full:
+            self._full_at = clock
         return True
+
+    def _tags(self) -> dict[str, str]:
+        """The ctag each calendar had when it was last fetched."""
+        rows = self._rows("SELECT key, value FROM meta WHERE key LIKE 'ctag:%'")
+        return {row["key"][5:]: row["value"] for row in rows}
 
     # -- reading and changing
 
