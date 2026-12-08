@@ -25,8 +25,8 @@ const RETRY_MS = 15_000
 /** One staged change as plain text: what the assistant wants to remember, forget or correct. */
 const stagedWhat = (o: api.StagedOp) =>
   o.op === 'replace' ? `${o.old_fact} → ${o.fact}` : o.op === 'delete' ? `forget ${o.old_fact || o.fact}` : o.fact
-/** The row's text, and its shorter form for button labels. */
-const stagedLine = ({ op: o }: api.Staged) => `${o.entity} · ${o.type}: ${stagedWhat(o)} · from ${o.source}`
+/** The row's second line, and the row's short form for button labels. */
+const stagedFrom = ({ op: o }: api.Staged) => `${o.entity} · ${o.type} · from ${o.source}`
 const stagedName = ({ op: o }: api.Staged) => `${o.entity}: ${stagedWhat(o)}`
 
 const failure = (error: unknown) =>
@@ -272,16 +272,19 @@ export function Cleanup({
           </div>
           <ul className="rows glass card" data-live={live}>
             {staged.map((x) => (
-              <li key={x.id} className="reminder suggestion">
+              <li key={x.id} className="reminder suggestion staged">
                 <div className="suggestion-main">
-                  <span className="row-title">{stagedLine(x)}</span>
+                  <span className="staged-fact">{stagedWhat(x.op)}</span>
+                  <span className="suggestion-detail">{stagedFrom(x)}</span>
                 </div>
-                <button type="button" className="primary" aria-label={`Accept ${stagedName(x)}`} disabled={locked} onClick={() => void settle([x.id], true)}>
-                  Accept
-                </button>
-                <button type="button" className="ghost" aria-label={`Reject ${stagedName(x)}`} disabled={locked} onClick={() => void settle([x.id], false)}>
-                  Reject
-                </button>
+                <div className="staged-actions">
+                  <button type="button" className="primary" aria-label={`Accept ${stagedName(x)}`} disabled={locked} onClick={() => void settle([x.id], true)}>
+                    Accept
+                  </button>
+                  <button type="button" className="ghost" aria-label={`Reject ${stagedName(x)}`} disabled={locked} onClick={() => void settle([x.id], false)}>
+                    Reject
+                  </button>
+                </div>
               </li>
             ))}
           </ul>
@@ -334,12 +337,12 @@ export function Cleanup({
       {report && !items.length && !running && (
         report.generated_at === null ? (
           <p className="empty">Run a check to see suggestions.</p>
-        ) : (
+        ) : staged.length > 0 ? null : (
           <div className="glass card all-clear" role="status">
             <CircleCheck size={22} aria-hidden="true" />
             <div>
               <p className="all-clear-title">Nothing to clean up</p>
-              <p className="muted">The check looks for sync conflicts, reminders out of step, broken links, missing links and empty notes.</p>
+              <p className="muted">The check looks for sync conflicts, reminders out of step, broken links, missing links, empty notes, and repeated or contradicting facts.</p>
             </div>
           </div>
         )

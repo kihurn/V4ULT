@@ -217,8 +217,16 @@ it('shows a staged fact as text', async () => {
   inbox = [staged('s1')]
   await mount()
   const group = host.querySelector(GROUP)!
-  expect(group.textContent).toContain('Alex · person: likes [[Tea]] · from claude-code')
+  expect(group.textContent).toContain('likes [[Tea]]')
+  expect(group.textContent).toContain('Alex · person · from claude-code')
   expect(group.querySelector('a')).toBeNull()
+})
+
+it('does not say all clear while assistant facts wait', async () => {
+  inbox = [staged('s1')]
+  route = () => report([])
+  await mount()
+  expect(host.textContent).not.toContain('Nothing to clean up')
 })
 
 it('shows replace and delete so the user can tell them apart', async () => {
@@ -228,8 +236,8 @@ it('shows replace and delete so the user can tell them apart', async () => {
     { ...staged('s2'), op: { ...base, op: 'delete', fact: '', old_fact: 'gone' } },
   ]
   await mount()
-  expect(host.textContent).toContain('Alex · person: old → new · from claude-code')
-  expect(host.textContent).toContain('Alex · person: forget gone · from claude-code')
+  expect(host.textContent).toContain('old → new')
+  expect(host.textContent).toContain('forget gone')
 })
 
 it('has no assistants group when the inbox is empty', async () => {
