@@ -13,7 +13,7 @@ from pathlib import Path, PurePosixPath
 
 import sqlite_vec
 
-from v4ult_hub.notes import ParsedNote, fold_name, jsonable, link_stem
+from v4ult_hub.notes import CHUNKER_VERSION, ParsedNote, fold_name, jsonable, link_stem
 
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _log = logging.getLogger(__name__)
@@ -135,6 +135,10 @@ class Store:
     def stored_embed_model(self) -> str | None:
         return self._meta("embed_model")
 
+    def stored_chunker(self) -> str | None:
+        """The chunker version the index was built with; None before chunker 2."""
+        return self._meta("chunker")
+
     def upsert_note(self, note: ParsedNote, mtime: float, embeddings: list[list[float]]) -> None:
         path = PurePosixPath(note.note_path)
         folder = "" if str(path.parent) == "." else str(path.parent)
@@ -170,6 +174,7 @@ class Store:
             self._db.execute(
                 "INSERT OR REPLACE INTO meta VALUES ('embed_model', ?)", (self._embed_model,)
             )
+            self._db.execute("INSERT OR REPLACE INTO meta VALUES ('chunker', ?)", (CHUNKER_VERSION,))
 
     def delete_note(self, note_path: str) -> None:
         with self._lock, self._db:

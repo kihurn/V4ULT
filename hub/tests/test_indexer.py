@@ -5,7 +5,7 @@ import pytest
 from v4ult_hub.config import HubSettings
 from v4ult_hub.embed import HashEmbedder
 from v4ult_hub.indexer import Indexer
-from v4ult_hub.notes import parse_note
+from v4ult_hub.notes import CHUNKER_VERSION, parse_note
 from v4ult_hub.store import Store
 
 
@@ -357,3 +357,35 @@ def test_conflict_sink_may_index(settings):
     indexer.refresh_conflict("a.sync-conflict-1.md")
     indexer.report_conflicts()
     assert store.count_notes() == 1
+
+
+class RecordingEmbedder(HashEmbedder):
+    def __init__(self):
+        self.seen = []
+
+    def embed(self, texts):
+        self.seen.extend(texts)
+        return super().embed(texts)
+
+
+def test_embeds_embed_text(settings):
+    indexer, _, _ = build(settings, RecordingEmbedder())
+    write(settings, "people/Alex.md", "# Alex\n- likes tea\n")
+    indexer.sync()
+    assert "Alex: - likes tea" in indexer._embedder.seen
+
+
+def test_chunker_change_forces_reindex(settings, monkeypatch):
+    indexer, store, _ = build(settings)
+    write(settings, "a.md", "apple")
+    indexer.sync()
+    assert store.stored_chunker() == CHUNKER_VERSION
+    with store._db:  # an index from before chunker 2
+        store._db.execute("DELETE FROM meta WHERE key = 'chunker'")
+
+    indexer, store, _ = build(settings)
+    ran = []
+    real = indexer.full_reindex
+    monkeypatch.setattr(indexer, "full_reindex", lambda: ran.append(1) or real())
+    assert indexer.sync() == 1 and ran == [1]
+    assert indexer.sync() == 0 and ran == [1]

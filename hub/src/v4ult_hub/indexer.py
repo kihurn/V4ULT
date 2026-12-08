@@ -11,7 +11,7 @@ from pathlib import Path
 
 from v4ult_hub.config import HubSettings
 from v4ult_hub.embed import Embedder
-from v4ult_hub.notes import parse_note
+from v4ult_hub.notes import CHUNKER_VERSION, parse_note
 from v4ult_hub.store import Store
 from v4ult_hub.vault_layout import INDEX
 
@@ -83,7 +83,7 @@ class Indexer:
                 continue
             note = parse_note(rel_path, text)
             # Slow, so no lock is held: the file is re-checked afterwards.
-            vectors = self._embedder.embed([c.text for c in note.chunks])
+            vectors = self._embedder.embed([c.embed_text for c in note.chunks])
             with self._store_lock:
                 after = self._stat(rel_path)
                 if after and (after.st_mtime_ns, after.st_size) == (
@@ -99,7 +99,10 @@ class Indexer:
 
     def sync(self) -> int:
         """Index new or changed notes, drop deleted ones. Returns the number indexed."""
-        if self._store.stored_embed_model() != self._embedder.name:
+        if (
+            self._store.stored_embed_model() != self._embedder.name
+            or self._store.stored_chunker() != CHUNKER_VERSION
+        ):
             return self.full_reindex()
         return self._scan(everything=False)
 
