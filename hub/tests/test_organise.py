@@ -127,6 +127,20 @@ def test_the_lock_accepts_a_layout():
     assert organise.organise_lock(BEFORE, after)
 
 
+def test_an_empty_bullet_does_not_stop_organise():
+    text = "- alpha one\n- beta two\n- \n- gamma three\n\n- delta four\n"
+    out = organise.organise_text(text, None, body_only=True).text
+    assert out.splitlines().count("- ") == 1  # kept once, as typed
+    for line in ("- alpha one", "- beta two", "- gamma three", "- delta four"):
+        assert line in out
+
+
+def test_the_lock_refuses_an_empty_bullet_the_note_did_not_have():
+    assert not organise.organise_lock(
+        BEFORE, ["# t", "## Notes", "- a b c", "- d e", "- [x] done thing", "- "]
+    )
+
+
 @pytest.mark.parametrize(
     "after",
     [
@@ -280,7 +294,9 @@ def test_the_body_route_keeps_content_between_leading_horizontal_rules(tmp_path)
     from test_format import app_client
 
     text = "\n---\nKeep this body text.\n---\n\n## Notes\nKeep this too.\n"
-    res = app_client(tmp_path).post("/app/v1/organise/body", json={"path": "Notes/m.md", "text": text})
+    res = app_client(tmp_path).post(
+        "/app/v1/organise/body", json={"path": "Notes/m.md", "text": text}
+    )
     assert res.status_code == 200
     assert res.json()["text"] == text
 
@@ -340,7 +356,6 @@ def test_an_exhausted_budget_falls_back_to_the_rules(tmp_path, monkeypatch):
     assert model.bodies == []  # no time left: not one call
     assert organise.organise_lock(split(read("meeting", "in.md")), split(out.text))
     assert BUDGET_OK
-
 
 
 def test_lines_mode_uses_the_given_budget(tmp_path, monkeypatch):

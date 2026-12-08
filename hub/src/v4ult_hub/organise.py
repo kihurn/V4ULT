@@ -200,6 +200,7 @@ def lock_problem(
     if _blocks(old, fixed) != _blocks(after, fixed_after):
         return "a block of code or the like changed"
     quotes: Counter[str] = Counter()  # lines that must come back as they are
+    empty: Counter[str] = Counter()  # lines of marks only, such as "- "
     by_text: defaultdict[str, list[str | None]] = defaultdict(list)  # text -> box of each line
     by_words: defaultdict[tuple[str, ...], list[str]] = defaultdict(list)  # fuzzy key -> text
     for i, line in enumerate(old):
@@ -209,7 +210,9 @@ def lock_problem(
             quotes[line.rstrip()] += 1
             continue
         marks, rest = _marks(line)
-        if _words(rest.strip()):
+        if not _words(rest.strip()):
+            empty[line.strip()] += 1  # a bullet with nothing typed yet may come back as it is
+        else:
             by_text[rest.strip()].append(_box(marks))
             if _box(marks) is None:  # a line with a checkbox is never made a heading
                 by_words[_fuzzy(rest)].append(rest.strip())
@@ -228,6 +231,9 @@ def lock_problem(
             continue
         marks, rest = _marks(line)
         rest = rest.strip()
+        if not _words(rest) and empty[line.strip()]:
+            empty[line.strip()] -= 1
+            continue
         heading = _HEADING.fullmatch(line.rstrip())
         if any(mark["quote"] for mark in marks) or not _words(rest):
             return "a quote mark or no words in a new line"
