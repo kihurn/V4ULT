@@ -18,11 +18,42 @@ _TEXT_PER_NODE = 100
 _FENCE = re.compile(r"\s*(`{3,}|~{3,})")
 
 
+CHUNK_CHARS = 600  # a chunk this long still fits the embedder's 512-token window
+CHUNKER_VERSION = "2"  # bump when chunks change, so the index is rebuilt
+_BULLET = re.compile(r"[-*] \S")
+
+
 @dataclass
 class Chunk:
     heading_path: str
     text: str
     links: list[str]
+    embed_text: str = ""  # what is embedded; empty means ``text``
+
+    def __post_init__(self) -> None:
+        self.embed_text = self.embed_text or self.text
+
+
+def is_memory_path(note_path: str) -> bool:
+    """The profile and every note in a memory folder: one fact per bullet."""
+    from v4ult_hub.vault_layout import MEMORY_FOLDERS, PROFILE
+
+    folder = note_path.split("/", 1)[0] if "/" in note_path else ""
+    return note_path == PROFILE or folder in MEMORY_FOLDERS.values()
+
+
+def _cut_line(line: str, cap: int) -> list[str]:
+    """``line`` in pieces of at most ``cap`` characters, at spaces; a longer word stays whole."""
+    pieces: list[str] = []
+    while len(line) > cap:
+        at = line.rfind(" ", 0, cap + 1)
+        if at <= 0:
+            at = line.find(" ", cap)
+            if at < 0:
+                break
+        pieces.append(line[:at])
+        line = line[at + 1 :]
+    return [*pieces, line]
 
 
 @dataclass
@@ -130,44 +161,87 @@ def links_shown(text: str) -> list[tuple[str, str]]:
     return [_link_parts(raw) for raw in _LINK.findall(text)]
 
 
-def _split_chunks(body: str) -> tuple[list[Chunk], str | None]:
+def _split_chunks(body: str, note_path: str = "") -> tuple[list[Chunk], str | None]:
+    """Chunks by heading, each at most ``CHUNK_CHARS`` (a fenced block is never split).
+
+    In a memory note each top-level bullet, with its continuation lines, is its own chunk,
+    headed by the note's title and embedded as ``<title>: <bullet>``.
+    """
+    memory = is_memory_path(note_path)
+    stem = note_path.rsplit("/", 1)[-1].removesuffix(".md")
     chunks: list[Chunk] = []
     heading_only: list[Chunk] = []
     title: str | None = None
     headings: list[tuple[int, str]] = []
     lines: list[str] = []
+    size = 0
     fence = ""
+    in_bullet = False
 
     def chunk(text: str) -> Chunk:
         path = " > ".join(name for _, name in headings)
         return Chunk(path, text, extract_links(text))
 
+    def fact(text: str) -> Chunk:
+        names = [name for _, name in headings]
+        if not headings or headings[0][0] != 1:
+            names = [stem, *names]
+        return Chunk(" > ".join(names), text, extract_links(text), f"{title or stem}: {text}")
+
     def flush() -> None:
+        nonlocal size
         text = "\n".join(lines).strip()
         if text:
-            chunks.append(chunk(text))
+            chunks.append(fact(text) if in_bullet else chunk(text))
         lines.clear()
+        size = 0
+
+    def add(line: str) -> None:
+        nonlocal size
+        if fence:  # inside a code block: never split
+            lines.append(line)
+            size += len(line) + 1
+            return
+        for piece in _cut_line(line, CHUNK_CHARS):
+            if lines and size + len(piece) > CHUNK_CHARS:
+                flush()
+            lines.append(piece)
+            size += len(piece) + 1
 
     for line in body.splitlines():
         marker = _FENCE.match(line)
-        if marker:
-            if not fence:
-                fence = marker[1]
-            elif marker[1].startswith(fence):
-                fence = ""
-        heading = None if fence else _HEADING.match(line)
-        if not heading:
-            lines.append(line)
+        opening = bool(marker) and not fence
+        heading = None if fence or marker else _HEADING.match(line)
+        if heading:
+            flush()
+            in_bullet = False
+            level = len(heading[1])
+            while headings and headings[-1][0] >= level:
+                headings.pop()
+            headings.append((level, heading[2]))
+            if heading[2]:
+                heading_only.append(chunk(heading[2]))
+                if level == 1 and title is None:
+                    title = heading[2]
             continue
-        flush()
-        level = len(heading[1])
-        while headings and headings[-1][0] >= level:
-            headings.pop()
-        headings.append((level, heading[2]))
-        if heading[2]:
-            heading_only.append(chunk(heading[2]))
-            if level == 1 and title is None:
-                title = heading[2]
+        if memory and not fence:
+            if _BULLET.match(line):
+                flush()
+                in_bullet = True
+            elif in_bullet and not line.strip():
+                flush()
+                in_bullet = False
+        if opening:
+            fence = marker[1]
+            lines.append(line)
+            size += len(line) + 1
+            continue
+        if marker and fence and marker[1].startswith(fence):
+            lines.append(line)
+            size += len(line) + 1
+            fence = ""
+            continue
+        add(line)
     flush()
     # A note that is only headings (an empty list) must still be searchable.
     return chunks or heading_only, title
@@ -191,7 +265,7 @@ def parse_note(note_path: str, text: str) -> ParsedNote:
         # Notes are hand-written: bad YAML must not make a note unsearchable.
         meta, body = {}, text
     note_type = meta.get("type")
-    chunks, title = _split_chunks(body)
+    chunks, title = _split_chunks(body, note_path)
     return ParsedNote(
         note_path=note_path,
         frontmatter=meta,

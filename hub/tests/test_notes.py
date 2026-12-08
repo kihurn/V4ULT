@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 
 from v4ult_hub.config import HubSettings
-from v4ult_hub.notes import extract_links, jsonable, parse_note
+from v4ult_hub.notes import CHUNK_CHARS, extract_links, jsonable, parse_note
 
 
 def test_links_forms():
@@ -119,3 +119,64 @@ def test_jsonable_bounds_repeated_strings_and_huge_numbers():
     out = jsonable({"big": ["x" * 100_000] * 1000})
     assert len(json.dumps(out)) < 2_000_000
     assert jsonable({"n": int("f" * 5000, 16)}) == {"n": "..."}
+
+
+def _texts(note):
+    return [c.text for c in note.chunks]
+
+
+def test_memory_note_one_chunk_per_bullet():
+    n = parse_note("people/Alex.md", "# Alex\n- likes tea\n- moved to Penang\n  in 2024\n")
+    assert _texts(n) == ["- likes tea", "- moved to Penang\n  in 2024"]
+    assert [c.heading_path for c in n.chunks] == ["Alex", "Alex"]
+    assert n.chunks[1].embed_text == "Alex: - moved to Penang\n  in 2024"
+
+
+def test_memory_bullets_under_subheadings():
+    n = parse_note("me/me.md", "# Profile\n## Work\n- a\n## School\n- b\n")
+    assert [(c.heading_path, c.text) for c in n.chunks] == [
+        ("Profile > Work", "- a"),
+        ("Profile > School", "- b"),
+    ]
+
+
+def test_memory_note_title_falls_back_to_stem():
+    n = parse_note("people/Yusri.md", "- x\n- y")
+    assert [c.heading_path for c in n.chunks] == ["Yusri", "Yusri"]
+    assert n.chunks[0].embed_text == "Yusri: - x"
+
+
+def test_memory_prose_follows_general_rule():
+    n = parse_note("people/Mom.md", "# Mom\nShe lives in Ipoh.\nRetired.\n- likes tea\n")
+    assert _texts(n) == ["She lives in Ipoh.\nRetired.", "- likes tea"]
+    assert n.chunks[0].embed_text == n.chunks[0].text
+
+
+def test_other_notes_keep_bullets_together():
+    n = parse_note("Notes/list.md", "# List\n- a\n- b\n")
+    assert _texts(n) == ["- a\n- b"]
+    assert n.chunks[0].embed_text == "- a\n- b"
+
+
+def test_long_section_split_at_lines():
+    lines = [f"{i:02d} " + "word " * 15 for i in range(20)]
+    section = "\n".join(line.strip() for line in lines)
+    n = parse_note("Notes/x.md", "# Long\n" + section)
+    assert len(n.chunks) > 1
+    assert all(len(c.text) <= CHUNK_CHARS for c in n.chunks)
+    assert {c.heading_path for c in n.chunks} == {"Long"}
+    assert "\n".join(_texts(n)) == section
+
+
+def test_long_fence_is_not_split():
+    fence = "```\n" + "\n".join(["x" * 49] * 20) + "\n```"
+    n = parse_note("Notes/code.md", fence)
+    assert _texts(n) == [fence]
+
+
+def test_long_single_line_split_at_words():
+    line = " ".join(["word"] * 300)  # 1,499 characters
+    n = parse_note("Notes/one.md", line)
+    assert len(n.chunks) == 3
+    assert all(len(c.text) <= CHUNK_CHARS + len("word") for c in n.chunks)
+    assert " ".join(_texts(n)) == line
