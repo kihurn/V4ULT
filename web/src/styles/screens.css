@@ -490,6 +490,11 @@ kbd{font:inherit;font-size:12px;padding:1px 6px;border-radius:5px;background:#ff
 .fold[data-open=true]>.fold-body{grid-template-rows:1fr;opacity:1;visibility:visible;transition-delay:0s}
 .fold-inner{min-height:0;overflow:hidden;padding:0 2px 2px}
 .device-sync>.fold-head{color:var(--text-dim)}
+.memory>.group-label{margin-bottom:2px}
+.memory .fold{gap:0}
+.memory .fold-head{min-height:40px}
+.memory .fold-inner>.rows{margin:2px 0 10px}
+.memory-facts{font-size:13px;color:var(--text-dim);font-variant-numeric:tabular-nums}
 
 /* Reminders: the new-reminder card, the text above one bar of choices. */
 .quick-add{padding:8px;gap:6px}

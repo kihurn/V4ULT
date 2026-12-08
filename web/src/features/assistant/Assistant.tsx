@@ -1,13 +1,13 @@
-import { ChevronRight, FileText } from 'lucide-react'
 import { DotText } from '../../components/DotText'
 import { Ask } from './Ask'
 import { About } from './About'
+import { Memory } from './Memory'
 import { Notifications } from './Notifications'
 import type { LocalDoc, Store } from '../../sync/db'
 import { NoteView } from '../notes/NoteView'
 import { isAssistant } from '../notes/notes'
 
-/** A read-only browser of `Assistant/`. */
+/** Ask, the memory folders, and a read-only view of the hub's own `Assistant/` files. */
 export function Assistant({
   docs,
   store,
@@ -39,30 +39,16 @@ export function Assistant({
         />
       </div>
     )
-  const list = docs.filter((d) => isAssistant(d.path)).sort((a, b) => a.path.localeCompare(b.path))
   return (
     <div className="screen">
       <header className="screen-head">
         <h1 className="screen-title">
           <DotText text="Assistant" />
         </h1>
-        <p className="screen-sub">What the agents remember. Read only.</p>
+        <p className="screen-sub">What the agents remember, folder by folder.</p>
       </header>
       <Ask onOpen={onOpen} />
-      <ul className="rows glass card" aria-label="Assistant files">
-        {list.map((d) => (
-          <li key={d.path} className="with-lead">
-            <button type="button" className="row" onClick={() => setOpen(d.path)}>
-              <span className="row-lead">
-                <FileText size={19} strokeWidth={1.75} aria-hidden="true" />
-              </span>
-              <span className="row-main row-title">{d.path.replace(/^Assistant\//, '').replace(/\.md$/i, '')}</span>
-              <ChevronRight size={18} className="row-end" aria-hidden="true" />
-            </button>
-          </li>
-        ))}
-        {!list.length && <li className="empty">Nothing here yet.</li>}
-      </ul>
+      <Memory docs={docs} onOpen={(path) => (isAssistant(path) ? setOpen(path) : onOpen(path))} />
       <Notifications />
       <About />
     </div>
