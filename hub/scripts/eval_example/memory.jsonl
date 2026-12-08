@@ -1,0 +1,5 @@
+{"q": "What tea does Alex like?", "want": "oolong", "set": "tune"}
+{"q": "Where does Sam work?", "want": "bakery", "set": "tune"}
+{"q": "Which city did I move to?", "want": "Lisbon", "set": "hold"}
+{"q": "What is my dog's name?", "none": true, "set": "tune"}
+{"q": "What car do I drive?", "none": true, "set": "hold"}
