@@ -49,5 +49,9 @@ def test_recall_lines_parse():
 
 
 def test_example_file_is_valid():
-    rows = bm.read_questions(Path(__file__).parents[1] / "scripts" / "eval_example" / "memory.jsonl")
-    assert rows and all(("want" in r) != bool(r.get("none")) and r["set"] in ("tune", "hold") for r in rows)
+    rows = bm.read_questions(
+        Path(__file__).parents[1] / "scripts" / "eval_example" / "memory.jsonl"
+    )
+    assert rows and all(
+        ("want" in r) != bool(r.get("none")) and r["set"] in ("tune", "hold") for r in rows
+    )

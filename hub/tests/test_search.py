@@ -3,7 +3,7 @@ from va_contracts.hub import SearchRequest, SearchResponse
 
 from v4ult_hub.embed import HashEmbedder
 from v4ult_hub.notes import parse_note
-from v4ult_hub.search import related_notes, rrf, search, search_core
+from v4ult_hub.search import RERANK_CHARS, folder_weight, related_notes, rrf, search, search_core
 from v4ult_hub.store import Store
 
 EMB = HashEmbedder()
@@ -41,7 +41,7 @@ def test_keyword_exact_name_hit(store):
     hit = core(store, "ramen")[0]
     assert (hit.note_path, hit.heading, hit.via_link) == (RECIPE, "", False)
     assert hit.text == "ramen broth recipe with pork bones" and hit.frontmatter == {}
-    assert hit.score == pytest.approx(2 / 61)
+    assert hit.score == pytest.approx(2 / 61 * 0.8)  # Notes/ carries folder weight 0.8
 
 
 def test_type_filter_person_only(store):
@@ -207,3 +207,91 @@ def test_related_notes_of_an_empty_note(store):
 def test_related_notes_refuses_unknown_and_unsafe_paths(store, path, error):
     with pytest.raises(error):
         related_notes(store, path)
+
+
+class FakeReranker:
+    """Scores by a table of text fragments; anything else scores ``default``."""
+
+    def __init__(self, table, threshold=0.0, default=-5.0):
+        self.table, self._threshold, self.default, self.seen = table, threshold, default, []
+
+    def score(self, query, texts):
+        self.seen.extend(texts)
+        return [next((v for k, v in self.table.items() if k in t), self.default) for t in texts]
+
+    def threshold(self):
+        return self._threshold
+
+
+class OffReranker:
+    def score(self, query, texts):
+        return None
+
+    def threshold(self):
+        return 0.0
+
+
+def test_folder_weight():
+    assert folder_weight("me/me.md") == 1.0
+    assert folder_weight("people/A.md") == 1.0
+    assert folder_weight("Notes/x.md") == 0.8
+    assert folder_weight("inbox/x.md") == 0.5
+    assert folder_weight("top.md") == 0.8
+
+
+def test_inbox_loses_tie(tmp_path):
+    s = Store(tmp_path / "i.sqlite", EMB.dim, EMB.name)
+    add(s, "inbox/a.md", "kiwi jam")
+    add(s, "preferences/b.md", "kiwi jam")
+    assert [h.note_path for h in search_core(s, EMB, "kiwi jam", 2, None, None, False)] == [
+        "preferences/b.md",
+        "inbox/a.md",
+    ]
+
+
+def test_rerank_reorders(store):
+    fake = FakeReranker({"ramen": 3.0, "Mom": 1.0})
+    hits = search_core(store, EMB, "mom japan ramen", 3, None, None, False, reranker=fake)
+    assert hits[0].note_path == RECIPE
+    assert all(0 < h.score < 1 for h in hits)
+    assert [h.score for h in hits] == sorted((h.score for h in hits), reverse=True)
+
+
+def test_cut_drops_weak_hits(store):
+    fake = FakeReranker({"Mom": 2.0, "Nine": -1.0, "ramen": -3.0}, threshold=0.0)
+    q = "mom japan nine ramen"
+    assert [
+        h.note_path
+        for h in search_core(store, EMB, q, 5, None, None, False, reranker=fake, cut=True)
+    ] == [MOM]
+    assert len(search_core(store, EMB, q, 5, None, None, False, reranker=fake)) >= 3
+
+
+def test_cut_can_return_nothing(store):
+    fake = FakeReranker({}, threshold=0.0)
+    assert search_core(store, EMB, "mom ramen", 5, None, None, False, reranker=fake, cut=True) == []
+
+
+def test_reranker_failure_falls_back(store):
+    plain = search_core(store, EMB, "mom ramen", 5, None, None, False)
+    off = search_core(
+        store, EMB, "mom ramen", 5, None, None, False, reranker=OffReranker(), cut=True
+    )
+    assert [(h.note_path, h.score) for h in off] == [(h.note_path, h.score) for h in plain]
+
+
+def test_rerank_reads_capped_text(tmp_path):
+    s = Store(tmp_path / "i.sqlite", EMB.dim, EMB.name)
+    add(s, "Notes/long.md", "# Long\n" + "kiwi " * 110)
+    fake = FakeReranker({})
+    search_core(s, EMB, "kiwi", 5, None, None, False, reranker=fake)
+    assert fake.seen and all(len(t) <= RERANK_CHARS + len("Long: ") for t in fake.seen)
+    assert fake.seen[0].startswith("Long: kiwi")
+
+
+def test_links_appended_after_cut(store):
+    fake = FakeReranker({"Mom": 2.0}, threshold=0.0)
+    hits = search_core(store, EMB, "mom", 1, None, None, True, reranker=fake, cut=True)
+    assert hits[0].note_path == MOM and not hits[0].via_link
+    assert [h.note_path for h in hits[1:]] == [TRIP] and hits[1].via_link
+    assert len(hits) <= 2

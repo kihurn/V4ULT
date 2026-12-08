@@ -174,7 +174,9 @@ class Store:
             self._db.execute(
                 "INSERT OR REPLACE INTO meta VALUES ('embed_model', ?)", (self._embed_model,)
             )
-            self._db.execute("INSERT OR REPLACE INTO meta VALUES ('chunker', ?)", (CHUNKER_VERSION,))
+            self._db.execute(
+                "INSERT OR REPLACE INTO meta VALUES ('chunker', ?)", (CHUNKER_VERSION,)
+            )
 
     def delete_note(self, note_path: str) -> None:
         with self._lock, self._db:

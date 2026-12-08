@@ -72,16 +72,18 @@ async def _run(url: str, token: str, tool: str, questions: list[dict]) -> list[t
 
     client = httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=60)
     rows = []
-    async with streamable_http_client(url, http_client=client) as streams:
-        async with ClientSession(streams[0], streams[1]) as session:
-            await session.initialize()
-            for q in questions:
-                args = {"question": q["q"]} if tool == "recall" else {"query": q["q"]}
-                start = time.perf_counter()
-                result = await session.call_tool(tool, {**args, "k": 5})
-                took = (time.perf_counter() - start) * 1000
-                raw = " ".join(getattr(c, "text", "") for c in result.content)
-                rows.append((q, score(q, lines_of(tool, raw), took, len(raw))))
+    async with (
+        streamable_http_client(url, http_client=client) as streams,
+        ClientSession(streams[0], streams[1]) as session,
+    ):
+        await session.initialize()
+        for q in questions:
+            args = {"question": q["q"]} if tool == "recall" else {"query": q["q"]}
+            start = time.perf_counter()
+            result = await session.call_tool(tool, {**args, "k": 5})
+            took = (time.perf_counter() - start) * 1000
+            raw = " ".join(getattr(c, "text", "") for c in result.content)
+            rows.append((q, score(q, lines_of(tool, raw), took, len(raw))))
     return rows
 
 
@@ -98,9 +100,22 @@ def main(argv: list[str] | None = None) -> int:
     questions = [q for q in read_questions(args.questions) if args.set in ("all", q["set"])]
     rows = asyncio.run(_run(args.url, token, args.tool, questions))
     for q, r in rows:
-        mark = ("ok  " if r.empty else "MISS") if q.get("none") else ("ok  " if r.rank == 1 else "MISS" if not r.found else f"r={r.rank} ")
+        mark = (
+            ("ok  " if r.empty else "MISS")
+            if q.get("none")
+            else ("ok  " if r.rank == 1 else "MISS" if not r.found else f"r={r.rank} ")
+        )
         print(f"{mark} {r.ms:6.0f}ms {r.chars:6d}ch | {q['q']}")
-    print(json.dumps({"tool": args.tool, "set": args.set, **summary(rows), "rows": [asdict(r) | {"q": q["q"]} for q, r in rows]}))
+    print(
+        json.dumps(
+            {
+                "tool": args.tool,
+                "set": args.set,
+                **summary(rows),
+                "rows": [asdict(r) | {"q": q["q"]} for q, r in rows],
+            }
+        )
+    )
     return 0
 
 

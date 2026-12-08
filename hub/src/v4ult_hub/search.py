@@ -1,9 +1,12 @@
 """Hybrid search: keyword and vector candidates fused by reciprocal rank."""
 
 import logging
+import math
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass
+from pathlib import PurePosixPath
+from typing import Protocol
 
 from va_contracts.hub import (
     SearchHit,
@@ -14,6 +17,7 @@ from va_contracts.hub import (
 
 from v4ult_hub.embed import Embedder
 from v4ult_hub.store import Store, StoredChunk
+from v4ult_hub.vault_layout import INBOX, MEMORY_FOLDERS, PROFILE
 from v4ult_hub.vault_models import RelatedNote, RelatedResponse
 
 _log = logging.getLogger(__name__)
@@ -22,6 +26,22 @@ _warned: set[str] = set()
 _CANDIDATES = 30
 _LINK_WEIGHT = 0.5
 _SNIPPET = 200
+RERANK_POOL = 20  # 20 × 300 characters keeps re-ranking near 120 ms on the laptop CPU
+RERANK_CHARS = 300
+# Curated memory outranks the user's own notes, which outrank unfiled inbox text.
+_MEMORY_FOLDERS = frozenset({*MEMORY_FOLDERS.values(), PurePosixPath(PROFILE).parent.as_posix()})
+
+
+def folder_weight(note_path: str) -> float:
+    folder = note_path.split("/", 1)[0] if "/" in note_path else ""
+    if folder in _MEMORY_FOLDERS:
+        return 1.0
+    return 0.5 if folder == INBOX else 0.8
+
+
+class Scorer(Protocol):
+    def score(self, query: str, texts: list[str]) -> list[float] | None: ...
+    def threshold(self) -> float | None: ...
 
 
 @dataclass
@@ -80,11 +100,16 @@ def search_core(
     folder: str | None,
     expand_links: bool,
     max_distance: float | None = None,
+    *,
+    reranker: Scorer | None = None,
+    cut: bool = False,
 ) -> list[Hit]:
     """The top ``k`` hits, skipping notes whose path the contract rejects.
 
-    ``expand_links`` appends the first chunk of each note the hits link to, then of each
-    note linking to a hit's note, whatever its type or folder, up to ``2 * k`` hits.
+    Candidates are ranked by RRF times ``folder_weight``. A ``reranker`` that answers re-scores
+    the best ``RERANK_POOL``; with ``cut`` it also drops hits below its threshold, so 0 to k
+    come back. ``expand_links`` appends the first chunk of each note the hits link to, then of
+    each note linking to a hit's note, whatever its type or folder, up to ``2 * k`` hits.
     ``max_distance`` drops vector candidates farther than it; keyword candidates are kept.
     """
     [vector] = embedder.embed([query])
@@ -93,9 +118,14 @@ def search_core(
         for i, distance in store.vec_scored(vector, _CANDIDATES, types, folder)
         if max_distance is None or distance <= max_distance
     ]
-    scores = dict(rrf([store.fts_candidates(query, _CANDIDATES, types, folder), near]))
+    fused = dict(rrf([store.fts_candidates(query, _CANDIDATES, types, folder), near]))
     # Filter before cutting to k, so a rejected note takes no slot and expands no links.
-    parents = [c for c in store.get_chunks(list(scores)) if _safe_path(c.note_path)][:k]
+    ranked = [c for c in store.get_chunks(list(fused)) if _safe_path(c.note_path)]
+    scores = {c.id: fused[c.id] * folder_weight(c.note_path) for c in ranked}
+    ranked.sort(key=lambda c: scores[c.id], reverse=True)
+    if reranker is not None:
+        ranked, scores = _reranked(query, ranked, scores, reranker, cut)
+    parents = ranked[:k]
     hits = [_hit(chunk, scores[chunk.id]) for chunk in parents]
     if expand_links:
         seen = {chunk.id for chunk in parents}
@@ -113,6 +143,31 @@ def search_core(
                 shown.add(path)
                 hits.append(_hit(linked, scores[parent.id] * _LINK_WEIGHT, via_link=True))
     return hits
+
+
+def _reranked(
+    query: str,
+    ranked: list[StoredChunk],
+    scores: dict[int, float],
+    reranker: Scorer,
+    cut: bool,
+) -> tuple[list[StoredChunk], dict[int, float]]:
+    """The pool re-scored, best first, scores as 0 to 1; unchanged if the re-ranker is not ready."""
+    pool = ranked[:RERANK_POOL]
+    texts = [
+        f"{c.heading_path}: {c.text[:RERANK_CHARS]}" if c.heading_path else c.text[:RERANK_CHARS]
+        for c in pool
+    ]
+    got = reranker.score(query, texts) if pool else None
+    if got is None:
+        return ranked, scores
+    raw = {c.id: g for c, g in zip(pool, got, strict=True)}
+    final = {c.id: raw[c.id] + math.log(folder_weight(c.note_path)) for c in pool}
+    pool.sort(key=lambda c: final[c.id], reverse=True)
+    floor = reranker.threshold() if cut else None
+    if floor is not None:
+        pool = [c for c in pool if raw[c.id] >= floor]
+    return pool, {i: 1 / (1 + math.exp(-f)) for i, f in final.items()}
 
 
 def related_notes(store: Store, note_path: str) -> RelatedResponse:
@@ -149,10 +204,13 @@ def search(
     embedder: Embedder,
     req: SearchRequest,
     clock: Callable[[], float] = time.perf_counter,
+    reranker: Scorer | None = None,
 ) -> SearchResponse:
-    """``search_core`` behind Kira's contract."""
+    """``search_core`` behind Kira's contract: re-ranked when a re-ranker is given, never cut."""
     types = None if req.types is None else [t.value for t in req.types]
     start = clock()
-    hits = search_core(store, embedder, req.query, req.k, types, None, req.expand_links)
+    hits = search_core(
+        store, embedder, req.query, req.k, types, None, req.expand_links, reranker=reranker
+    )
     took_ms = (clock() - start) * 1000
     return SearchResponse(hits=[SearchHit(**asdict(hit)) for hit in hits], took_ms=took_ms)

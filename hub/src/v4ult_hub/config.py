@@ -12,6 +12,8 @@ class HubSettings(BaseSettings):
     data_dir: Path  # holds index.sqlite and transcripts/
     token: str
     embed_model: str = "BAAI/bge-small-en-v1.5"
+    # Re-scores search candidates for agents; empty turns re-ranking off.
+    rerank_model: str = "jinaai/jina-reranker-v1-tiny-en"
     host: str = "0.0.0.0"
     rest_port: int = 8765
     mcp_port: int = 8766

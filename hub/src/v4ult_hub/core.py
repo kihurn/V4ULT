@@ -28,6 +28,7 @@ from v4ult_hub.embed import Embedder, FastEmbedder
 from v4ult_hub.inbox import Inbox
 from v4ult_hub.indexer import Indexer
 from v4ult_hub.lexicon import LexiconWriter, read_lexicon
+from v4ult_hub.rerank import Reranker
 from v4ult_hub.search import search
 from v4ult_hub.sessions import ingest_session
 from v4ult_hub.store import Store
@@ -61,6 +62,8 @@ class HubCore:
         self.lexicon_writer = lexicon_writer
         self.inbox = inbox
         self._clock = clock
+        # Set by build() for a real hub; None (no re-ranking) in tests that wire a core by hand.
+        self.reranker: Reranker | None = None
         from v4ult_hub.ask import asker_for
         from v4ult_hub.dashboard_api import organiser_for  # it imports this module
         from v4ult_hub.format import make_labeller
@@ -87,6 +90,7 @@ class HubCore:
             # Raw transcripts live in data_dir, and everything in the vault is synced.
             raise ValueError(f"data_dir must be outside the vault: {settings.data_dir}")
         vaultio.seed_vault(vault)
+        real_models = embedder is None  # a test's stand-in embedder means no model downloads
         embedder = embedder or FastEmbedder(settings.embed_model)
         store = Store(settings.data_dir / "index.sqlite", embedder.dim, embedder.name)
 
@@ -98,10 +102,14 @@ class HubCore:
         inbox = Inbox(settings.data_dir / "inbox.json", memory, clock)
         documents = DocumentWriter(settings, store, indexer, clock, queue=memory.queue)
         lexicon = LexiconWriter(settings, indexer, clock)
-        return cls(settings, store, embedder, indexer, memory, documents, lexicon, inbox, clock)
+        core = cls(settings, store, embedder, indexer, memory, documents, lexicon, inbox, clock)
+        if real_models:
+            core.reranker = Reranker(settings.rerank_model)
+            core.reranker.start()
+        return core
 
     def search(self, req: SearchRequest) -> SearchResponse:
-        return search(self.store, self.embedder, req)
+        return search(self.store, self.embedder, req, reranker=self.reranker)
 
     def get_note(self, path: str) -> NoteResponse:
         """From disk. ``ValueError`` for an unsafe path, ``OSError`` if it cannot be shown."""
