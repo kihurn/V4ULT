@@ -3,6 +3,8 @@
 # The text of every memory file leaves the machine. Works on Windows PowerShell 5.1 and pwsh.
 param(
     [string[]]$Paste,   # extra files to import
+    [switch]$PasteOnly, # import only the -Paste files, not Claude Code or Codex memory
+    [string]$Vault = (Join-Path $env:USERPROFILE 'Vault'),   # synced vault: its memory notes are sent as already saved
     [switch]$DryRun,
     [string]$CodexDb    # test hook: alternate Codex sqlite file
 )
@@ -30,7 +32,7 @@ try {
     $counts = [ordered]@{ 'claude-code' = 0; 'codex' = 0; 'paste' = 0 }
 
     $projects = Join-Path $env:USERPROFILE '.claude\projects'
-    if (Test-Path $projects) {
+    if (-not $PasteOnly -and (Test-Path $projects)) {
         $files = Get-ChildItem $projects -Directory | ForEach-Object {
             $m = Join-Path $_.FullName 'memory'
             if (Test-Path $m) { Get-ChildItem $m -Filter '*.md' -File | Where-Object Name -ne 'MEMORY.md' }
@@ -42,7 +44,7 @@ try {
     }
 
     $db = if ($CodexDb) { $CodexDb } else { Join-Path $env:USERPROFILE '.codex\memories_1.sqlite' }
-    if (Test-Path $db) {
+    if (-not $PasteOnly -and (Test-Path $db)) {
         if (Get-Command python -ErrorAction SilentlyContinue) {
             $py = @'
 import sys, json, sqlite3, pathlib
@@ -72,7 +74,22 @@ sys.stdout.buffer.write(json.dumps(out).encode('utf-8'))
         $counts['paste']++
     }
 
-    $text = $sections -join "`n`n"
+    # What the vault already holds, so claude can skip facts it would only repeat. Read only.
+    $saved = New-Object System.Collections.Generic.List[string]
+    if (Test-Path -LiteralPath $Vault) {
+        $notes = @(Get-Item -LiteralPath (Join-Path $Vault 'me\me.md') -ErrorAction SilentlyContinue) +
+            @('people', 'places', 'preferences', 'events' | ForEach-Object {
+                $f = Join-Path $Vault $_
+                if (Test-Path -LiteralPath $f) { Get-ChildItem -LiteralPath $f -Filter '*.md' -File -Recurse }
+            })
+        foreach ($n in $notes) {
+            $rel = $n.FullName.Substring($Vault.TrimEnd('\').Length + 1) -replace '\\', '/'
+            $saved.Add("== saved: $rel ==`n" + (Add-Indent ([IO.File]::ReadAllText($n.FullName, $utf8))))
+        }
+    }
+    $counts['saved'] = $saved.Count
+
+    $text = (@($saved) + @($sections)) -join "`n`n"
     $bundle = Join-Path $env:TEMP ('v4ult-memory-import-{0}.txt' -f ([guid]::NewGuid().ToString('N')))
     [IO.File]::WriteAllText($bundle, $text, $utf8)
     $summary = ($counts.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' '

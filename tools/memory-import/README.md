@@ -4,7 +4,9 @@
 
 - Claude Code: every `%USERPROFILE%\.claude\projects\*\memory\*.md` except `MEMORY.md`.
 - Codex: the rows of `stage1_outputs` in `%USERPROFILE%\.codex\memories_1.sqlite`, read-only. Missing file means 0 rows; no `python` on PATH prints "codex skipped: python not found" and carries on.
-- `-Paste <path>[,<path>...]`: any other files. A missing path exits 1 before any work.
+- `-Paste <path>[,<path>...]`: any other files, such as a ChatGPT memory export. A missing path exits 1 before any work. Add `-PasteOnly` to skip the Claude Code and Codex memory, so a second run does not stage them again.
+
+The memory notes already in the vault (`-Vault`, default `%USERPROFILE%\Vault`: `me/me.md`, `people/`, `places/`, `preferences/`, `events/`) go along as "saved" sections. Claude skips facts they already state, and files only new or updated ones.
 
 Claude turns durable facts into `write_memory` ops (source `import-claude-code`, `import-codex` or `import-paste`) and files each project's context as one `Imported - <project>` inbox note via `add_to_inbox`. Rules that matter only inside one repo are skipped.
 

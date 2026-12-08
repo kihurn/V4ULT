@@ -18,13 +18,29 @@ it('lists every memory folder, its notes and facts, and opens a note', () => {
   const onOpen = vi.fn()
   const host = document.body.appendChild(document.createElement('div'))
   act(() => createRoot(host).render(createElement(Memory, { docs, onOpen })))
-  const heads = [...host.querySelectorAll('.fold-head')].map((b) => b.textContent)
-  expect(heads).toEqual(['me/1', 'people/1', 'places/0', 'preferences/0', 'events/0', 'inbox/0', 'Assistant/1'])
+  const folders = [...host.querySelectorAll<HTMLButtonElement>('.memory-folder')]
+  expect(folders.map((b) => b.textContent)).toEqual(['me/1', 'people/1', 'places/0', 'preferences/0', 'events/0', 'inbox/0', 'Assistant/1'])
+  expect(folders[2].disabled).toBe(true)
   expect(host.textContent).not.toContain('Shopping')
   const people = host.querySelector('ul[aria-label="people notes"]')!
-  expect(people.textContent).toContain('Yusri')
-  expect(people.textContent).toContain('1 fact')
-  expect(host.querySelector('ul[aria-label="me notes"]')!.textContent).toContain('2 facts')
+  expect(people.hasAttribute('inert')).toBe(true)
+  act(() => folders[1].click())
+  expect(folders[1].getAttribute('aria-expanded')).toBe('true')
+  expect(people.hasAttribute('inert')).toBe(false)
+  expect(people.textContent).toBe('Yusri1 fact')
+  expect(host.querySelector('ul[aria-label="me notes"]')!.textContent).toBe('me2 facts')
   act(() => people.querySelector('button')!.click())
   expect(onOpen).toHaveBeenCalledWith('people/Yusri.md')
+})
+
+it('expands and collapses every used folder at once', () => {
+  const docs = [doc('people/A.md'), doc('me/me.md')]
+  const host = document.body.appendChild(document.createElement('div'))
+  act(() => createRoot(host).render(createElement(Memory, { docs, onOpen: vi.fn() })))
+  const all = host.querySelector<HTMLButtonElement>('.memory-all')!
+  act(() => all.click())
+  expect(host.querySelectorAll('.memory-folder[aria-expanded=true]')).toHaveLength(2)
+  expect(all.textContent).toBe('Collapse all')
+  act(() => all.click())
+  expect(host.querySelectorAll('.memory-folder[aria-expanded=true]')).toHaveLength(0)
 })
