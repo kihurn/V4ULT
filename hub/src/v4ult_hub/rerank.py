@@ -11,10 +11,11 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
-# The score the best hit must reach when a caller asks for the cut, per model, set from the
-# memory benchmark's tuning questions (search.CUT_SPREAD sets how far below it others may be).
-# A model with no entry gets no cut.
-THRESHOLDS: dict[str, float] = {"jinaai/jina-reranker-v1-tiny-en": 0.1}
+# The score the best hit must reach when a caller asks for the cut, per model
+# (search.CUT_SPREAD sets how far below it others may be). A model with no entry gets no cut.
+# Set low on purpose: this model scores real answers as low as -0.7 and unanswerable questions
+# as high as 0.4, so the gate only drops clearly unrelated hits and agents judge the rest.
+THRESHOLDS: dict[str, float] = {"jinaai/jina-reranker-v1-tiny-en": -0.75}
 
 
 def _load_cross_encoder(model: str) -> Any:
