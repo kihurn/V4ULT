@@ -65,6 +65,7 @@ try {
     $tail = ((($res | Out-String) -replace '\s+', ' ').Trim())
     if ($tail.Length -gt 200) { $tail = $tail.Substring(0, 200) }
     if ($code -ne 0) { Write-Log "claude failed: exit $code $tail"; exit 1 }
+    New-Item -ItemType Directory -Force $dir | Out-Null   # first run: nothing has logged yet
     $started.ToString('s') | Set-Content $lastFile
     Write-Log "filed day summary from $($parts.Count) repo(s): $tail"
 } catch {
