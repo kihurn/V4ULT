@@ -22,6 +22,8 @@ log = logging.getLogger(__name__)
 MAX_VEC_DISTANCE = 0.80
 HITS = 6
 FALLBACK_HITS = 3
+PROFILE_FOLDER = PROFILE.split("/")[0]
+PROFILE_HITS = 3  # the best of me/ for a question about the user, not the whole file
 NOTE_CHARS = 1200
 FALLBACK_TEXT = "The model is not available; these notes match:"
 NO_MATCH_TEXT = "No notes match."
@@ -59,14 +61,15 @@ def answer(
     search: Callable[[str], list],
     labeller: Labeller | None,
     budget_s: float,
-    read_profile: Callable[[], str | None] = lambda: None,
+    profile: Callable[[str], list] = lambda q: [],
 ) -> Answer:
-    """``search`` gives hits with ``note_path`` and ``text``; ``read_profile`` gives me/me.md or None."""
+    """``search`` and ``profile`` give hits with ``note_path`` and ``text``: ``profile`` the best of me/."""
     hits = [(h.note_path, h.text) for h in search(question)[:HITS]]
-    if (_ME.search(question) or _I.search(question)) and PROFILE not in dict(hits):
-        profile = read_profile()
-        if profile is not None:
-            hits.append((PROFILE, profile))  # last, so the hits keep their numbers
+    if _ME.search(question) or _I.search(question):
+        # Last, so the hits keep their numbers.
+        hits += [
+            (h.note_path, h.text) for h in profile(question) if (h.note_path, h.text) not in hits
+        ]
     fallback = Answer(
         text=FALLBACK_TEXT if hits else NO_MATCH_TEXT,
         sources=_unique([p for p, _ in hits])[:FALLBACK_HITS],
@@ -108,14 +111,29 @@ def asker_for(settings: "HubSettings") -> Labeller | None:
 
 def ask_notes(core: "HubCore", question: str, max_distance: float | None = None) -> Answer:
     def search(q: str) -> list:
-        return search_core(core.store, core.embedder, q, HITS, None, None, False, max_distance)
+        return search_core(
+            core.store,
+            core.embedder,
+            q,
+            HITS,
+            None,
+            None,
+            False,
+            max_distance,
+            reranker=core.reranker,
+            cut=True,
+        )
 
-    vault = core.settings.vault_path.resolve()
+    def profile(q: str) -> list:
+        return search_core(
+            core.store,
+            core.embedder,
+            q,
+            PROFILE_HITS,
+            None,
+            PROFILE_FOLDER,
+            False,
+            reranker=core.reranker,
+        )
 
-    def read_profile() -> str | None:
-        path = (vault / PROFILE).resolve()  # a symlink out of the vault is not read
-        if not path.is_relative_to(vault) or not path.is_file():
-            return None
-        return path.read_text(encoding="utf-8", errors="replace")
-
-    return answer(question, search, core.asker, core.settings.ask_budget_s, read_profile)
+    return answer(question, search, core.asker, core.settings.ask_budget_s, profile)

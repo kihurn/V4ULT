@@ -3,7 +3,16 @@ from va_contracts.hub import SearchRequest, SearchResponse
 
 from v4ult_hub.embed import HashEmbedder
 from v4ult_hub.notes import parse_note
-from v4ult_hub.search import RERANK_CHARS, folder_weight, related_notes, rrf, search, search_core
+from v4ult_hub.search import (
+    EXCERPT_CHARS,
+    RERANK_CHARS,
+    excerpt,
+    folder_weight,
+    related_notes,
+    rrf,
+    search,
+    search_core,
+)
 from v4ult_hub.store import Store
 
 EMB = HashEmbedder()
@@ -295,3 +304,21 @@ def test_links_appended_after_cut(store):
     assert hits[0].note_path == MOM and not hits[0].via_link
     assert [h.note_path for h in hits[1:]] == [TRIP] and hits[1].via_link
     assert len(hits) <= 2
+
+
+def test_excerpt_short_text_unchanged():
+    assert excerpt("Likes ramen", "ramen") == "Likes ramen"
+
+
+def test_excerpt_centres_on_match():
+    text = " ".join(f"word{i}" for i in range(300)) + " Ideabase is my startup " + "tail " * 20
+    got = excerpt(text, "what is Ideabase")
+    assert len(got) <= EXCERPT_CHARS and "Ideabase" in got
+    words = set(text.split())
+    assert all(w.strip("…") in words for w in got.split())  # cut at word boundaries
+
+
+def test_excerpt_no_match_takes_the_start():
+    text = "alpha " * 200
+    got = excerpt(text, "zzz")
+    assert got.startswith("alpha") and len(got) <= EXCERPT_CHARS

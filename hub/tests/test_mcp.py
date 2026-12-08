@@ -41,6 +41,7 @@ TOOLS = {
     "calendar_events",
     "add_to_inbox",
     "ask_notes",
+    "recall",
 }
 FACT = {"op": "upsert", "type": "person", "entity": "Mom", "fact": "Likes ramen", "source": "t"}
 LIST = {"folder": "Lists", "title": "Groceries", "source": "t"}
@@ -621,3 +622,64 @@ def test_ask_notes_tool_searches_like_the_dashboard(tmp_path, monkeypatch):
     )
     Env(tmp_path, agent_inbox=False, ask_model="").ok("ask_notes", question="ramen")
     assert seen == [ask_module.MAX_VEC_DISTANCE]
+
+
+class TableReranker:
+    """Scores by text fragment; anything else scores -5, under the 0.0 threshold."""
+
+    def __init__(self, table):
+        self.table = table
+
+    def score(self, query, texts):
+        return [next((v for k, v in self.table.items() if k in t), -5.0) for t in texts]
+
+    def threshold(self):
+        return 0.0
+
+
+def _fact(entity, fact):
+    return {**FACT, "entity": entity, "fact": fact}
+
+
+def test_search_notes_returns_excerpts(tmp_path):
+    env = Env(tmp_path)
+    (env.vault / "Notes").mkdir(parents=True)
+    (env.vault / "Notes/Long.md").write_text("filler " * 300 + "the Ideabase plan " + "x " * 50)
+    env.core.indexer.sync()
+    hits = env.ok("search_notes", query="Ideabase")["hits"]
+    assert hits and all(len(hit["text"]) <= 300 for hit in hits)
+
+
+def test_recall_lines(tmp_path):
+    env = Env(tmp_path, agent_inbox=False)
+    env.ok("write_memory", ops=[_fact("Mom", "Likes sushi"), _fact("Mom", "Likes ramen")])
+    env.core.reranker = TableReranker({"ramen": 3.0, "sushi": 1.0})
+    got = env.call("recall", question="what food does Mom like").content[0].text
+    assert got.splitlines() == ["- Likes ramen (people/Mom.md)", "- Likes sushi (people/Mom.md)"]
+
+
+def test_recall_nothing(tmp_path):
+    env = Env(tmp_path, agent_inbox=False)
+    env.ok("write_memory", ops=[FACT])
+    env.core.reranker = TableReranker({})
+    got = env.call("recall", question="what car do I drive").content[0].text
+    assert got == "Nothing in the notes about that."
+
+
+def test_recall_drops_repeats(tmp_path):
+    env = Env(tmp_path)
+    (env.vault / "me/me.md").write_text("# Me\n\n- I study at Taylor's\n", encoding="utf-8")
+    (env.vault / "inbox").mkdir(exist_ok=True)
+    (env.vault / "inbox/Import.md").write_text("- I study at  Taylor's.\n", encoding="utf-8")
+    env.core.indexer.sync()
+    env.core.reranker = TableReranker({"Taylor": 2.0})
+    got = env.call("recall", question="where do I study").content[0].text
+    assert got.splitlines() == ["- I study at Taylor's (me/me.md)"]
+
+
+def test_recall_keeps_same_fact_about_two_people(tmp_path):
+    env = Env(tmp_path, agent_inbox=False)
+    env.ok("write_memory", ops=[_fact("Mom", "Likes ramen"), _fact("Dad", "Likes ramen")])
+    env.core.reranker = TableReranker({"ramen": 2.0})
+    lines = env.call("recall", question="who likes ramen").content[0].text.splitlines()
+    assert sorted(lines) == ["- Likes ramen (people/Dad.md)", "- Likes ramen (people/Mom.md)"]

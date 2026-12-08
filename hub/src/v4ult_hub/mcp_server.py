@@ -23,8 +23,8 @@ from v4ult_hub.access import AccessMiddleware
 from v4ult_hub.ask import MAX_VEC_DISTANCE
 from v4ult_hub.ask import ask_notes as ask
 from v4ult_hub.core import HubCore
+from v4ult_hub.search import excerpt, search_core
 from v4ult_hub.search import related_notes as find_related
-from v4ult_hub.search import search_core
 from v4ult_hub.vault_layout import INBOX
 from v4ult_hub.vault_models import (
     DocumentAppend,
@@ -126,6 +126,25 @@ class _HubServer(MCPServer):
             raise ToolError(f"{name}: {_explain(name, error.__cause__)}") from None
 
 
+NOTHING = "Nothing in the notes about that."
+_ENTITY_FOLDERS = ("people/", "places/")  # where the note, not the line, names who a fact is about
+
+
+def recall_lines(hits: list, query: str) -> str:
+    """``- <excerpt> (<path>)`` per hit, best first; a fact said twice is listed once."""
+    lines, seen = [], set()
+    for hit in hits:
+        text = excerpt(hit.text, query).removeprefix("- ").removeprefix("* ")
+        key = re.sub(r"[^\w ]", "", text.lower())
+        key = " ".join(key.split())
+        if hit.note_path.startswith(_ENTITY_FOLDERS):
+            key = f"{hit.note_path}|{key}"
+        if key not in seen:
+            seen.add(key)
+            lines.append(f"- {text} ({hit.note_path})")
+    return "\n".join(lines) or NOTHING
+
+
 def build_mcp(core: HubCore) -> MCPServer:
     mcp = _HubServer("v4ult-hub")
     documents = core.documents
@@ -141,10 +160,48 @@ def build_mcp(core: HubCore) -> MCPServer:
         """
         req = VaultSearchRequest(query=query, k=k, types=types, expand_links=expand_links)
         hits = search_core(
-            core.store, core.embedder, req.query, req.k, req.types, req.folder, req.expand_links
+            core.store,
+            core.embedder,
+            req.query,
+            req.k,
+            req.types,
+            req.folder,
+            req.expand_links,
+            reranker=core.reranker,
+            cut=True,
         )
-        fields = ("note_path", "heading", "text", "score", "via_link")  # no frontmatter: tokens
-        return {"hits": [{field: getattr(hit, field) for field in fields} for hit in hits]}
+        return {  # no frontmatter, and an excerpt in place of the whole chunk: tokens
+            "hits": [
+                {
+                    "note_path": hit.note_path,
+                    "heading": hit.heading,
+                    "text": excerpt(hit.text, req.query),
+                    "score": hit.score,
+                    "via_link": hit.via_link,
+                }
+                for hit in hits
+            ]
+        }
+
+    @mcp.tool()
+    def recall(question: str, k: int = 5) -> str:
+        """What the notes say about the user, their people, places, plans and past: one fact a line.
+
+        Prefer this over search_notes and get_profile for questions about the user.
+        """
+        req = VaultSearchRequest(query=question, k=k)
+        hits = search_core(
+            core.store,
+            core.embedder,
+            req.query,
+            req.k,
+            None,
+            None,
+            False,
+            reranker=core.reranker,
+            cut=True,
+        )
+        return recall_lines(hits, req.query)
 
     @mcp.tool()
     def ask_notes(question: str) -> dict[str, Any]:
@@ -163,7 +220,7 @@ def build_mcp(core: HubCore) -> MCPServer:
 
     @mcp.tool()
     def get_profile() -> str:
-        """The user's profile as Markdown."""
+        """The user's whole profile as Markdown. For one question about the user, use recall."""
         return core.profile().markdown
 
     @mcp.tool()

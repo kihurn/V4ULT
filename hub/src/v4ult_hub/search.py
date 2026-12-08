@@ -2,6 +2,7 @@
 
 import logging
 import math
+import re
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass
@@ -37,6 +38,29 @@ def folder_weight(note_path: str) -> float:
     if folder in _MEMORY_FOLDERS:
         return 1.0
     return 0.5 if folder == INBOX else 0.8
+
+
+EXCERPT_CHARS = 300  # what an agent gets per hit: a fact whole, a long chunk around the match
+_WORD = re.compile(r"\w{3,}")
+
+
+def excerpt(text: str, query: str, limit: int = EXCERPT_CHARS) -> str:
+    """``text`` whole when short, else at most ``limit`` characters around the first query word."""
+    text = " ".join(text.split())
+    if len(text) <= limit:
+        return text
+    folded = text.lower()
+    found = [i for w in _WORD.findall(query.lower()) if (i := folded.find(w)) >= 0]
+    width = limit - 2  # room for the two marks
+    start = max(0, min(min(found, default=0) - width // 3, len(text) - width))
+    end = start + width
+    if start > 0:
+        start = text.find(" ", start) + 1 or start  # move past the cut word
+    if end < len(text) and (space := text.rfind(" ", start, end)) > start:
+        end = space  # stop before the cut word
+    head = "…" if start > 0 else ""
+    tail = "…" if end < len(text) else ""
+    return f"{head}{text[start:end].strip()}{tail}"
 
 
 class Scorer(Protocol):

@@ -18,7 +18,7 @@ from starlette.exceptions import HTTPException
 from va_contracts.hub import SearchHit, SearchResponse, validate_note_path
 
 from v4ult_hub.core import HubCore
-from v4ult_hub.search import related_notes, search_core
+from v4ult_hub.search import Scorer, related_notes, search_core
 from v4ult_hub.vault_models import (
     DocumentAppend,
     DocumentCheck,
@@ -98,8 +98,12 @@ class GuardedRoute(APIRoute):
 
 
 def run_search(
-    core: HubCore, req: VaultSearchRequest, max_distance: float | None = None
+    core: HubCore,
+    req: VaultSearchRequest,
+    max_distance: float | None = None,
+    reranker: Scorer | None = None,
 ) -> SearchResponse:
+    """Full chunk text; re-ranked when given a re-ranker, never cut."""
     start = time.perf_counter()
     hits = search_core(
         core.store,
@@ -110,6 +114,7 @@ def run_search(
         req.folder,
         req.expand_links,
         max_distance,
+        reranker=reranker,
     )
     took_ms = (time.perf_counter() - start) * 1000
     return SearchResponse(hits=[SearchHit(**asdict(hit)) for hit in hits], took_ms=took_ms)
@@ -121,7 +126,7 @@ def router(core: HubCore) -> APIRouter:
     # Plain "def": the core blocks, so FastAPI runs these in its thread pool.
     @api.post("/search")
     def search(req: VaultSearchRequest) -> SearchResponse:
-        return run_search(core, req)
+        return run_search(core, req, reranker=core.reranker)
 
     # A query parameter: a path in the URL would swallow any route added after it.
     @api.get("/related")

@@ -22,8 +22,13 @@ class Fake:
         return self.answer
 
 
+def me(text):
+    """A ``profile`` search that finds one me/me.md chunk, or none for None."""
+    return lambda q: [] if text is None else [SimpleNamespace(note_path="me/me.md", text=text)]
+
+
 def run(fake, question="what tea?", profile=None):
-    return ask.answer(question, lambda q: HITS, fake, 5, lambda: profile)
+    return ask.answer(question, lambda q: HITS, fake, 5, me(profile))
 
 
 def test_answer_cites_hits():
@@ -59,7 +64,7 @@ def test_profile_added_for_personal_question():
 def test_profile_not_added_twice():
     hits = [*HITS, SimpleNamespace(note_path="me/me.md", text="p")]
     fake = Fake({"answer": "x", "sources": []})
-    ask.answer("my tea", lambda q: hits, fake, 5, lambda: "p")
+    ask.answer("my tea", lambda q: hits, fake, 5, me("p"))
     assert fake.users[0].count("me/me.md") == 1
 
 
@@ -76,13 +81,13 @@ def test_ask_route(tmp_path):
 
 def test_profile_alone_is_asked_when_search_misses():
     fake = Fake({"answer": "Tea.", "sources": [0]})
-    got = ask.answer("what do I like", lambda q: [], fake, 5, lambda: "likes tea")
+    got = ask.answer("what do I like", lambda q: [], fake, 5, me("likes tea"))
     assert "[0] me/me.md\nlikes tea" in fake.users[0]
     assert (got.sources, got.used_model) == (["me/me.md"], True)
 
 
 def test_profile_not_read_for_other_questions():
-    def boom():
+    def boom(q):
         raise AssertionError("read")
 
     ask.answer("what tea?", lambda q: HITS, Fake({"answer": "x", "sources": []}), 5, boom)
@@ -143,3 +148,25 @@ def test_each_model_has_its_own_label_cache(tmp_path):
         for x in (ask.asker_for(settings), organiser_for(settings), make_labeller(settings))
     }
     assert len(stores) == 3
+
+
+def test_ask_profile_uses_best_three(tmp_path):
+    env = Env(tmp_path)
+    facts = "".join(f"- Fact number {i} about me\n" for i in range(12))
+    (env.vault / "me/me.md").write_text(f"# Me\n\n{facts}", encoding="utf-8")
+    env.core.indexer.sync()
+    fake = Fake({"answer": "x", "sources": []})
+    env.core.asker = fake
+    ask.ask_notes(env.core, "what do I like")
+    assert fake.users[0].count("Fact number") <= ask.HITS + ask.PROFILE_HITS
+    assert "me/me.md" in fake.users[0]
+
+
+def test_ask_no_hits_after_the_cut(tmp_path):
+    env = Env(tmp_path)
+    (env.vault / "Notes").mkdir(parents=True)
+    (env.vault / "Notes/Tea.md").write_text("oolong tea")
+    env.core.indexer.sync()
+    env.core.reranker = SimpleNamespace(score=lambda q, t: [-5.0] * len(t), threshold=lambda: 0.0)
+    got = ask.ask_notes(env.core, "oolong")
+    assert (got.text, got.sources) == (ask.NO_MATCH_TEXT, [])
