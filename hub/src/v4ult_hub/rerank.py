@@ -11,9 +11,10 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
-# Lowest re-ranker score a hit may have when a caller asks for the cut, per model, set from
-# the memory benchmark's tuning questions. A model with no entry gets no cut.
-THRESHOLDS: dict[str, float] = {"jinaai/jina-reranker-v1-tiny-en": 0.0}
+# The score the best hit must reach when a caller asks for the cut, per model, set from the
+# memory benchmark's tuning questions (search.CUT_SPREAD sets how far below it others may be).
+# A model with no entry gets no cut.
+THRESHOLDS: dict[str, float] = {"jinaai/jina-reranker-v1-tiny-en": 0.1}
 
 
 def _load_cross_encoder(model: str) -> Any:

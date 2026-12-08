@@ -29,6 +29,8 @@ _LINK_WEIGHT = 0.5
 _SNIPPET = 200
 RERANK_POOL = 20  # 20 × 300 characters keeps re-ranking near 120 ms on the laptop CPU
 RERANK_CHARS = 300
+# Below the gate, how far a hit may score and still be kept: tuned on the benchmark, in logits.
+CUT_SPREAD = 1.1
 # Curated memory outranks the user's own notes, which outrank unfiled inbox text.
 _MEMORY_FOLDERS = frozenset({*MEMORY_FOLDERS.values(), PurePosixPath(PROFILE).parent.as_posix()})
 
@@ -188,9 +190,11 @@ def _reranked(
     raw = {c.id: g for c, g in zip(pool, got, strict=True)}
     final = {c.id: raw[c.id] + math.log(folder_weight(c.note_path)) for c in pool}
     pool.sort(key=lambda c: final[c.id], reverse=True)
-    floor = reranker.threshold() if cut else None
-    if floor is not None:
-        pool = [c for c in pool if raw[c.id] >= floor]
+    gate = reranker.threshold() if cut else None
+    if gate is not None:
+        # The best hit must pass the gate; then a fact a little weaker still counts.
+        best_ok = bool(pool) and raw[pool[0].id] >= gate
+        pool = [c for c in pool if best_ok and raw[c.id] >= gate - CUT_SPREAD]
     return pool, {i: 1 / (1 + math.exp(-f)) for i, f in final.items()}
 
 

@@ -267,13 +267,22 @@ def test_rerank_reorders(store):
 
 
 def test_cut_drops_weak_hits(store):
-    fake = FakeReranker({"Mom": 2.0, "Nine": -1.0, "ramen": -3.0}, threshold=0.0)
+    fake = FakeReranker({"Mom": 2.0, "Nine": -1.5, "ramen": -3.0}, threshold=0.0)
     q = "mom japan nine ramen"
     assert [
         h.note_path
         for h in search_core(store, EMB, q, 5, None, None, False, reranker=fake, cut=True)
     ] == [MOM]
     assert len(search_core(store, EMB, q, 5, None, None, False, reranker=fake)) >= 3
+
+
+def test_cut_keeps_a_near_miss_once_the_best_passes(store):
+    q = "mom japan nine"
+    near = FakeReranker({"Mom": 2.0, "Nine": -1.0}, threshold=0.0)  # -1.0 is within CUT_SPREAD
+    got = search_core(store, EMB, q, 5, None, None, False, reranker=near, cut=True)
+    assert [h.note_path for h in got] == [MOM, TRIP]
+    weak = FakeReranker({"Mom": -0.5, "Nine": -1.0}, threshold=0.0)  # the best misses the gate
+    assert search_core(store, EMB, q, 5, None, None, False, reranker=weak, cut=True) == []
 
 
 def test_cut_can_return_nothing(store):
