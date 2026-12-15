@@ -76,9 +76,11 @@ def organiser_for(settings: HubSettings) -> Labeller | None:
     gpu = (
         settings.format_num_gpu if settings.organise_num_gpu is None else settings.organise_num_gpu
     )
-    if (url, model, gpu) == (settings.format_url, settings.format_model, settings.format_num_gpu):
+    key = settings.organise_key.get_secret_value() if settings.organise_key else None
+    shared = (settings.format_url, settings.format_model, settings.format_num_gpu)
+    if not key and (url, model, gpu) == shared:
         return None
-    return Labeller(url, model, gpu, settings.data_dir, cache="organise-labels.json")
+    return Labeller(url, model, gpu, settings.data_dir, cache="organise-labels.json", key=key)
 
 
 def _router(core: HubCore) -> APIRouter:

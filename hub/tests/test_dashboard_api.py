@@ -3,6 +3,7 @@ import signal
 import socket
 import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 import pytest
@@ -14,6 +15,7 @@ from v4ult_hub.core import HubCore
 from v4ult_hub.dashboard_access import OwnerMiddleware
 from v4ult_hub.dashboard_api import create_dashboard_app, organiser_for
 from v4ult_hub.embed import HashEmbedder
+from v4ult_hub.labels import _HEADING
 
 TOKEN = "test-token"
 OWNER = "owner@example.com"
@@ -369,3 +371,43 @@ def test_organiser_uses_its_own_url(tmp_path):
 def test_organiser_defaults_to_clean_up_labeller(tmp_path):
     s = HubSettings(vault_path=tmp_path, data_dir=tmp_path / "data", token=TOKEN)
     assert organiser_for(s) is None  # None: share the Clean up labeller
+
+
+@pytest.mark.parametrize("key", ["c0re_test", None])
+def test_organiser_sends_its_key(tmp_path, key):
+    seen = []
+
+    class Gateway(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            seen.append(self.headers.get("Authorization"))
+            answer = b'{"message": {"content": "{\\"answers\\": [\\"heading\\"]}"}}'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(answer)))
+            self.end_headers()
+            self.wfile.write(answer)
+
+        def log_message(self, *_):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Gateway)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        s = HubSettings(
+            vault_path=tmp_path,
+            data_dir=tmp_path / "data",
+            token=TOKEN,
+            organise_url=f"http://127.0.0.1:{server.server_port}",
+            organise_key=key,
+        )
+        labeller = organiser_for(s)
+        plan = labeller.ask_json(
+            "v", "s", "u", {}, num_ctx=4096, num_predict=9, deadline=labeller.deadline(10)
+        )
+        lines = labeller.answers([(_HEADING, ["LINE: x"])], labeller.deadline(10))
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert (plan, lines) == ({"answers": ["heading"]}, [["heading"]])
+    assert seen == [key and f"Bearer {key}"] * 2
+    assert "c0re_test" not in repr(s)

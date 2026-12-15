@@ -104,9 +104,11 @@ class Labeller:
         data_dir: Path,
         clock: Callable[[], float] = time.monotonic,
         cache: str = "labels.json",  # a Labeller with its own model needs its own file
+        key: str | None = None,  # for a gateway in front of the model
     ) -> None:
         self._url = url.rstrip("/") + "/api/chat"
         self._model, self._num_gpu, self._clock = model, num_gpu, clock
+        self._headers = {"Authorization": f"Bearer {key}"} if key else {}
         self._store = data_dir / "format" / cache
         self._lock = threading.Lock()  # one note at a time: the model has the cores to itself
         self.stats: list[dict] = []  # Ollama's counts and timings for each ask_json call
@@ -163,6 +165,7 @@ class Labeller:
             try:
                 with requests.Session() as session:
                     session.trust_env = False  # the model is local: no proxy
+                    session.headers.update(self._headers)
                     reply = session.post(self._url, json=body, timeout=(3, left))
                     reply.raise_for_status()
                     data = reply.json()
@@ -212,6 +215,7 @@ class Labeller:
         result = []
         with requests.Session() as session:
             session.trust_env = False  # the model is local: no proxy
+            session.headers.update(self._headers)
             for task, questions in asked:
                 keys = [self._key(task, question) for question in questions]
                 for key in keys:

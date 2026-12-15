@@ -216,7 +216,7 @@ running and `V4ULT_HUB_TOKEN` set as under [The token](#the-token):
 uv run python scripts/vault_chat.py --show-tools
 ```
 
-An empty line ends the chat. The default model is `gemma4-12b-otto:latest`; `--model NAME` picks
+An empty line ends the chat. The default model is `gemma4-12b-qat-bf16-mtp:latest`; `--model NAME` picks
 another tool-capable model and `--ask
 "question"` answers once. `--eval questions.jsonl` takes the question file of the retrieval check
 and reports, per question, which expected notes the tool calls fetched, which were opened and
@@ -488,7 +488,8 @@ the rules alone, with no error. The nightly `Assistant/` tidy never asks the mod
 | `V4ULT_HUB_FORMAT_MODEL` | `granite4.1:3b` | empty: rules only |
 | `V4ULT_HUB_FORMAT_URL` | `http://127.0.0.1:11434` | the hub machine's own Ollama |
 | `V4ULT_HUB_FORMAT_NUM_GPU` | `0` | `0`: CPU only |
-| `V4ULT_HUB_ORGANISE_URL` | empty | Ollama for Organise, e.g. `http://10.10.10.1:11434` (the desktop GPU); empty: `FORMAT_URL` |
+| `V4ULT_HUB_ORGANISE_URL` | empty | Ollama for Organise, e.g. `http://kihurn-desktop:7080` (the desktop GPU, through C0RE); empty: `FORMAT_URL` |
+| `V4ULT_HUB_ORGANISE_KEY` | unset | C0RE key for `ORGANISE_URL`; unset: no key is sent |
 | `V4ULT_HUB_ORGANISE_NUM_GPU` | unset | GPU layers for Organise; unset: `FORMAT_NUM_GPU` |
 | `V4ULT_HUB_ASK_MODEL` | `qwen3.5:4b` | model for Ask; empty: no model, the answer lists the matching notes |
 | `V4ULT_HUB_ASK_URL` | empty | Ollama for Ask; empty: `FORMAT_URL` |

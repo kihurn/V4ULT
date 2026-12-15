@@ -21,7 +21,7 @@ from eval_recall import read_questions
 
 from v4ult_hub.vault_layout import MEMORY_FOLDERS
 
-MODEL = "gemma4-12b-otto:latest"
+MODEL = "gemma4-12b-qat-bf16-mtp:latest"
 # num_predict bounds a model that never stops writing.
 OPTIONS = {"temperature": 0, "num_ctx": 32768, "num_predict": 2048}
 MAX_ROUNDS = 6
