@@ -47,6 +47,25 @@ class Conflict(BaseModel):
     current: DocBody | None
 
 
+class Uploaded(BaseModel):
+    path: str
+
+
+class TrashEntry(BaseModel):
+    id: str
+    path: str  # where the note was
+    title: str
+    deleted_at: str  # ISO 8601 with offset
+
+
+class RestoreBody(BaseModel):
+    id: str
+
+
+class Restored(BaseModel):
+    path: str
+
+
 class AskBody(BaseModel):
     question: str = Field(min_length=1)
 

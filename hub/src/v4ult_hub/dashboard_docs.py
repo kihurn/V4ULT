@@ -132,6 +132,21 @@ class DashboardDocs:
         self._log("tick" if body.done else "untick", rel, PurePosixPath(rel).stem)
         return self._body(rel, text)
 
+    def attachment_folder(self, folder: str) -> str:
+        """Where the images of the notes in ``folder`` go, if the user may write there."""
+        base = PurePosixPath(relative_path(folder))
+        name = entry_named(self._vault / base, "Attachments") or "Attachments"
+        rel = (base / name).as_posix()
+        # Judged as a note would be: only notes have rules.
+        self._check_new_name(self._writable(f"{rel}/_.md"))
+        return rel
+
+    def restored(self, rel: str, source: str) -> None:
+        """A note is back from the trash."""
+        self._reindex(rel)
+        self._written_by_user(rel)
+        self._log("restore", rel, f"from {source}")
+
     # -- where and what
 
     def _writable(self, path: str) -> str:

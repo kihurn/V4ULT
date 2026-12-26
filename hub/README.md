@@ -312,6 +312,31 @@ Install on the iPhone: open `https://kihurn-hp.tailec5cbe.ts.net` in Safari with
 then Share, Add to Home Screen. After an update, rebuild `web/` and reload the app: the service
 worker picks up the new files, and no hub restart is needed unless `hub/` changed.
 
+## Attachments
+
+Images in notes live in `<note folder>/Attachments/` and are written in Markdown as
+`![alt](Attachments/photo.png)`, spaces as `%20`.
+
+- `POST /app/v1/attachments?folder=Notes&name=photo.png` takes the raw bytes, at most 15 MB, and
+  answers 201 with `{"path": "Notes/Attachments/photo.png"}`. Only png, jpeg, gif and webp, told
+  by their bytes (415 otherwise). An existing name is never overwritten: `photo 2.png`. Folders the
+  user cannot write notes to are refused with 403.
+- `GET /app/v1/attachments/{path}` serves those four types from anywhere in the vault except hidden
+  folders.
+
+Moving a note to another folder does not move its images.
+
+## Trash
+
+- `GET /app/v1/trash` lists the notes under `.trash/`, newest first, as
+  `[{"id", "path", "title", "deleted_at"}]`. `path` is where the note was. A file Obsidian put
+  straight into `.trash/` restores to the vault root.
+- `POST /app/v1/trash/restore` with `{"id"}` moves the note back unchanged and answers
+  `{"path"}`. If the old name is taken it becomes `<title> (restored).md`, then `(restored 2)`.
+
+There is no permanent delete. A time stamp that the hub added to a trashed name is removed again.
+A note whose own name ends in a time stamp later than its last edit loses it too.
+
 ## Push reminders
 
 An open note in `Tasks/` (`status` not `done`) sends Web Push notifications to every
