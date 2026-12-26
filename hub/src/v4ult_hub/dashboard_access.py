@@ -12,17 +12,23 @@ _HEADER = b"tailscale-user-login"
 
 
 class BodyLimitMiddleware:
-    """413 for a body declared larger than ``limit``, before any of it is read."""
+    """413 for a body declared larger than ``limit``, before any of it is read.
 
-    def __init__(self, app, limit: int) -> None:
+    ``uploads`` gives the POST paths that may take more.
+    """
+
+    def __init__(self, app, limit: int, uploads: dict[str, int] | None = None) -> None:
         self._app = app
         self._limit = limit
+        self._uploads = uploads or {}
 
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] == "http":
             declared = dict(scope["headers"]).get(b"content-length", b"")
-            if declared.isdigit() and int(declared) > self._limit:
-                await JSONResponse({"detail": "note too large"}, 413)(scope, receive, send)
+            upload = self._uploads.get(scope["path"]) if scope["method"] == "POST" else None
+            if declared.isdigit() and int(declared) > (upload or self._limit):
+                detail = "file too large" if upload else "note too large"
+                await JSONResponse({"detail": detail}, 413)(scope, receive, send)
                 return
         await self._app(scope, receive, send)
 

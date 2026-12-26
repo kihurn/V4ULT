@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from va_contracts.hub import SearchResponse
 
-from v4ult_hub import calendar_api
+from v4ult_hub import attachments, calendar_api, trash
 from v4ult_hub import push as web_push
 from v4ult_hub.api import invalid_request
 from v4ult_hub.ask import MAX_VEC_DISTANCE, Answer, ask_notes
@@ -146,6 +146,9 @@ def _router(core: HubCore) -> APIRouter:
 
     api.include_router(cleanup_router(core.cleanup, _Route))
     api.include_router(inbox_router(core.inbox, _Route))
+    vault = settings.vault_path
+    api.include_router(attachments.router(_Route, vault, docs))
+    api.include_router(trash.router(_Route, vault, docs, core.documents.check_writable))
 
     return api
 
@@ -156,7 +159,8 @@ def create_dashboard_app(
     # Starlette builds middleware on the first request: fail on a bad setting now.
     OwnerMiddleware(None, owner)
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-    app.add_middleware(BodyLimitMiddleware, limit=_MAX_NOTE_BYTES)
+    uploads = {"/app/v1/attachments": attachments.MAX_BYTES}
+    app.add_middleware(BodyLimitMiddleware, limit=_MAX_NOTE_BYTES, uploads=uploads)
     app.add_middleware(OwnerMiddleware, owner=owner)  # added last, so it runs first
     app.add_exception_handler(RequestValidationError, invalid_request)
 

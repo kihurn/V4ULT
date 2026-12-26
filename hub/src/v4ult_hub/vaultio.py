@@ -280,6 +280,35 @@ def _rename_new(source: Path, target: Path) -> bool:
     return True
 
 
+def create_bytes(path: Path, data: bytes) -> bool:
+    """A new file at ``path``, whole or not at all. False if something is there."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=".v4ult-", suffix=".tmp")
+    ours = os.fstat(fd).st_ino
+    try:
+        with os.fdopen(fd, "wb") as file:
+            file.write(data)
+            file.flush()
+            os.chmod(temp, 0o644)
+            os.fsync(file.fileno())
+        return move_new(Path(temp), path)
+    finally:
+        _discard(temp, ours)
+
+
+def move_new(source: Path, target: Path) -> bool:
+    """Move ``source`` to ``target``, making its folders. False if something is there."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if not _rename_new(source, target):
+        return False
+    try:
+        sync_dir(target.parent)
+        sync_dir(source.parent)
+    except OSError:
+        log.exception("moved %s but could not sync the folders", target)
+    return True
+
+
 def file_hash(path: Path) -> str | None:
     return _content_hash(path)
 
