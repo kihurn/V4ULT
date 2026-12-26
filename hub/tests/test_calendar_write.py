@@ -256,6 +256,19 @@ def test_an_event_most_of_a_year_ahead_stays_after_a_sync(hub, cloud):
     assert hub.sync() == [made]
 
 
+def test_an_event_the_user_adds_is_an_event_whatever_its_title(hub, cloud):
+    hub.sync()
+    made = hub.client.post(EVENTS, json=body(title="Final exam!")).json()
+    assert (made["category"], made["nag"]) == ("event", False)
+    renamed = body(title="Project report", start="2026-12-05T10:00", end=None)
+    edited = hub.client.put(f"{EVENTS}/{made['key']}", json=renamed).json()
+    assert edited["category"] == "event"
+    assert hub.sync() == [edited]
+    # The user can still make it a deadline, or hand it back to the rules.
+    url = f"/app/v1/calendar/{edited['key']}"
+    assert hub.client.patch(url, json={"category": "auto"}).json()["category"] == "deadline"
+
+
 def test_create_all_day(hub, cloud):
     hub.sync()
     event = hub.client.post(EVENTS, json=body(start="2026-12-04", all_day=True)).json()

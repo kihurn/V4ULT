@@ -55,7 +55,9 @@ def router(calendar: ICloudCalendar) -> APIRouter:
 
     @api.post("/events", status_code=201, dependencies=[Depends(configured)])
     def create(body: EventBody) -> dict:
-        return calendar.create(draft(body))
+        event = calendar.create(draft(body))
+        # The user picked "Event" in the app, so a word like "exam" must not make it a deadline.
+        return calendar.change(event["key"], category="event") or event
 
     @api.put("/events/{key}", dependencies=[Depends(configured)])
     def update(key: str, body: EventBody) -> dict:
