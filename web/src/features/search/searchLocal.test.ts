@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest'
+import { highlight } from './SearchBox'
 import { groupHits, queryWords, searchLocal } from './searchLocal'
 
 it('groups keyword hits first and the rest of the hub hits as related', () => {
@@ -48,4 +49,26 @@ it('skips filler words and ranks notes with every word first', () => {
   expect(queryWords('and')).toEqual(['and'])
   expect(searchLocal(notes, 'ppis and asd').map((h) => h.path)).toEqual(['Notes/PPIS Midterm Notes.md', 'Notes/Other ppis.md'])
   expect(searchLocal(notes, 'asdasdasd')).toEqual([])
+})
+
+it('matches only where a word starts, whole words first', () => {
+  const notes = [
+    { path: 'Notes/a.md', text: 'HMAC signing' },
+    { path: 'Notes/macOS.md', text: 'setup' },
+    { path: 'Notes/b.md', text: 'my mac, again' },
+  ]
+  expect(searchLocal(notes, 'mac').map((h) => h.path)).toEqual(['Notes/b.md', 'Notes/macOS.md'])
+  const marked = highlight('HMAC on a Mac (machine)', ['mac']).filter((p) => typeof p !== 'string')
+  expect(marked.map((p) => (p as { props: { children: string } }).props.children)).toEqual(['Mac', 'mac'])
+})
+it('keeps a note with every word ahead of a whole-word hit with fewer', () => {
+  const notes = [
+    { path: 'Notes/one.md', text: 'mac' },
+    { path: 'Notes/both.md', text: 'machine learning' },
+  ]
+  expect(searchLocal(notes, 'mac learn').map((h) => h.path)).toEqual(['Notes/both.md', 'Notes/one.md'])
+})
+it('finds text written without spaces between words', () => {
+  const notes = [{ path: 'Notes/中文.md', text: '今天学习机器学习，用mac写。ภาษาไทยง่าย' }]
+  for (const q of ['学习', '机器', 'mac', 'ไทย']) expect(searchLocal(notes, q)).toHaveLength(1)
 })
