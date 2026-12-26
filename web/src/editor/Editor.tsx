@@ -3,10 +3,14 @@ import { markdown } from '@codemirror/lang-markdown'
 import { Annotation, Compartment, EditorState, Transaction } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
 import { useEffect, useRef, useState } from 'react'
+import '../styles/editor-tools.css'
 import type { Store } from '../sync/db'
 import { depthOf, NO_DEPTH, type Depth } from './history'
+import { bold, italic, link } from './format'
+import { imageUploads, noteFacet } from './images'
 import { markdownEditingKeys } from './keyboard'
 import { livePreview } from './livePreview'
+import { tableActions, tableKeys } from './tables'
 import { createAutosave, joinText, lineBreaks, splitText } from './text'
 import { Toolbar } from './toolbar'
 
@@ -35,6 +39,18 @@ const adopted = Annotation.define<boolean>()
 
 /** Holds the undo history, so that it can be emptied. */
 const past = new Compartment()
+
+// Escape is left to whoever is outside the editor.
+const baseKeys = defaultKeymap.filter((k) => k.key !== 'Escape')
+
+const editingKeys = [
+  { key: 'Mod-b', run: (v: EditorView) => (bold(v), true) },
+  { key: 'Mod-i', run: (v: EditorView) => (italic(v), true) },
+  { key: 'Mod-k', run: (v: EditorView) => (link(v), true) },
+  ...tableKeys,
+  ...markdownEditingKeys,
+  indentWithTab,
+]
 
 type Session = {
   view: EditorView
@@ -80,13 +96,16 @@ export function Editor({ path, text, version, readOnly = false, autoFocus = fals
           EditorView.editable.of(!readOnly),
           EditorView.lineWrapping,
           past.of(history()),
-          keymap.of([...(readOnly ? [] : [...markdownEditingKeys, indentWithTab]), ...defaultKeymap, ...historyKeymap]),
+          keymap.of([...(readOnly ? [] : editingKeys), ...baseKeys, ...historyKeymap]),
           EditorView.updateListener.of((u) => setDepth((d) => depthOf(u.state, d))),
           markdown({ addKeymap: false }),
-          livePreview((t) => latest.current.onOpenLink(t)),
+          livePreview((t) => latest.current.onOpenLink(t), path),
+          noteFacet.of({ path, onError: (e) => latest.current.onError?.(e) }),
           ...(readOnly
             ? []
             : [
+                imageUploads,
+                tableActions,
                 EditorView.updateListener.of((u) => {
                   if (u.docChanged && !u.transactions.some((t) => t.annotation(adopted))) {
                     s.autosave!.change(joinText(u.state.doc.sliceString(0, undefined, sep), bom))
@@ -150,8 +169,8 @@ export function Editor({ path, text, version, readOnly = false, autoFocus = fals
 
   return (
     <>
-      <div ref={host} />
       {!readOnly && <Toolbar view={view} depth={depth} host={toolbarHost} />}
+      <div ref={host} />
     </>
   )
 }
