@@ -155,14 +155,14 @@ const field = (label: string) =>
 const submit = () => act(async () => host.querySelector('form')!.requestSubmit())
 const dialog = () => host.querySelector('dialog')!
 const alertText = () => [...host.querySelectorAll('[role=alert]')].map((a) => a.textContent).join()
-const titleInput = () => host.querySelector<HTMLInputElement>('[aria-label="New reminder"]')!
+const titleInput = () => host.querySelector<HTMLInputElement>('.quick-text')!
 
 it('adds an event over several days to Apple Calendar, with a place and a chosen calendar', async () => {
   await mount('reminders')
   expect(host.textContent).toContain('Saved to Apple Calendar: Uni.')
   await fill(titleInput(), 'Camp')
   await fill(host.querySelector('input[min]')!, '2026-12-03')
-  await fill(host.querySelector('.location input')!, 'Hill')
+  await fill(host.querySelector('[placeholder="Location"]')!, 'Hill')
   await act(async () => {
     const select = host.querySelector('select')!
     select.value = 'Home'

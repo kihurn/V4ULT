@@ -120,7 +120,7 @@ export function useScreens({
         stack.current = stack.current.map((e) => {
           if (e.open !== from || e.gone) return e
           if (to === null) return { ...e, gone: true as const }
-          return { ...e, open: to, folder: e.folder === folderOf(from) ? folderOf(to) : e.folder }
+          return { ...e, open: to, folder: shownFolder(e.folder) === folderOf(from) ? folderOf(to) : e.folder }
         })
         save()
         // A rename of the note on screen shows at once; a delete leaves the leaving to whoever deleted.

@@ -70,7 +70,7 @@ test('opens a calendar event from Reminders', async ({ page }) => {
 test('keeps a reminder draft across tabs and search, then clears it once added', async ({ page }) => {
   await withEvent(page, 'Calendar event', 2)
   await nav(page, 'Reminders').click()
-  const title = page.getByRole('textbox', { name: 'New reminder' })
+  const title = page.locator('.quick-text')
   const date = page.getByLabel('Date', { exact: true })
   const time = page.getByLabel('Time', { exact: true })
   const allDay = page.getByRole('switch', { name: 'All-day' })

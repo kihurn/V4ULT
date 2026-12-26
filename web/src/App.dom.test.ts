@@ -253,6 +253,8 @@ it('moves a note to a new folder offline, and keeps showing it', async () => {
   await press(named('Move'))
   expect(await store.get('Work/Alpha.md')).toBeDefined()
   expect(openTitle()).toBe('Alpha')
+  // The list follows the note, though no folder had been picked.
+  expect(document.querySelector('.col-list')!.textContent).toContain('Alpha')
 })
 
 it('lists deleted notes, restores one and opens it once it has synced', async () => {

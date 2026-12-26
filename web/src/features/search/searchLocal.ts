@@ -4,6 +4,7 @@ import { matches } from './match'
 /** `text` without its Markdown marks, for showing as a snippet. */
 export const plain = (text: string) =>
   text
+    .replace(/!\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\)/g, '') // a picture has no words
     .replace(/\[\[([^\]|]*)[^\]]*\]\]/g, '$1')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/^\s*(#{1,6}\s+|(?:[-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?|>\s?)/gm, '')

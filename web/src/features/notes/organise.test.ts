@@ -3,7 +3,7 @@ import { IDBFactory } from 'fake-indexeddb'
 import { beforeEach, expect, it } from 'vitest'
 import { openStore, type Store } from '../../sync/db'
 import { syncOnce, type SyncApi } from '../../sync/sync'
-import { applyPinned, isPinned, moveNote, newFolderName } from './notes'
+import { applyPinned, isPinned, moveNote, newFolderName, preview } from './notes'
 
 let store: Store
 beforeEach(async () => {
@@ -58,4 +58,9 @@ it('accepts a new folder name the hub would take, or an existing one in any case
   expect(newFolderName('ideas', ['Ideas'])).toBe('Ideas')
   for (const bad of ['a/b', '.hidden', 'trail.', 'CON', 'Me', 'Attachments', 'tasks'])
     expect(() => newFolderName(bad, [])).toThrow()
+})
+
+it('previews the first words of a note, not a picture', () => {
+  const text = '# Trip\n![image](Attachments/image.png)\n![[map.png]]\nA picture:'
+  expect(preview({ path: 'Notes/Trip.md', text })).toBe('A picture:')
 })

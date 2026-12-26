@@ -3,6 +3,7 @@ import { FRONTMATTER, type LocalDoc, type Store } from '../../sync/db'
 import { lines, nameFromFirstLine } from '../../sync/names'
 import { getStore } from '../../sync/useSync'
 import { frontmatter, stem } from '../reminders/reminders'
+import { plain } from '../search/searchLocal'
 
 export { finalizeNote } from '../../sync/db'
 
@@ -148,7 +149,7 @@ export function displayTitle(doc: { path: string; text: string; draft?: boolean 
 
 export function preview(doc: { path: string; text: string; draft?: boolean }): string {
   const title = displayTitle(doc).toLowerCase()
-  return lines(doc.text).find((l) => l.toLowerCase() !== title) ?? ''
+  return lines(doc.text).find((l) => l.toLowerCase() !== title && plain(l)) ?? ''
 }
 
 /**

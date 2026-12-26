@@ -250,8 +250,8 @@ export function Reminders({
         className="quick-text"
         value={text}
         onChange={(e) => setDraft({ ...draft, text: e.target.value })}
-        placeholder="New reminder"
-        aria-label="New reminder"
+        placeholder={isEvent ? 'New event' : 'New reminder'}
+        aria-label={isEvent ? 'New event' : 'New reminder'}
         enterKeyHint="done"
         disabled={saving}
       />
@@ -304,7 +304,7 @@ export function Reminders({
       )}
       {isEvent && (
         <div className="quick-times">
-          <label className="when">
+          <label className="when whole">
             <span className="when-label">End date</span>
             <input
               type="date"
@@ -314,7 +314,7 @@ export function Reminders({
               onChange={(e) => setDraft({ ...draft, endDate: e.target.value })}
             />
           </label>
-          <label className="when location">
+          <label className="when whole">
             <span className="sr-only">Location</span>
             <input
               value={draft.location}

@@ -476,7 +476,7 @@ it('quick adds a deadline as a reminder file, with exactly these bytes', async (
   expect(host.querySelector<HTMLInputElement>('input[type=date]')!.value).toBe('2026-12-01')
   expect(allDay().getAttribute('aria-checked')).toBe('true')
   expect(button('Add reminder').disabled).toBe(true)
-  await type('[aria-label="New reminder"]', 'Call home')
+  await type('.quick-text', 'Call home')
   await click('Add reminder')
   expect(create).toHaveBeenLastCalledWith(
     'Tasks/Call home.md',
