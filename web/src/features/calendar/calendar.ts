@@ -1,5 +1,5 @@
 // The hub's read-only copy of the iCloud calendar: which events show where, and the copy kept for offline reading.
-import { ApiError, type CalendarChange, type CalendarData, type CalendarEvent } from '../../lib/api'
+import { ApiError, ConflictError, type CalendarChange, type CalendarData, type CalendarEvent } from '../../lib/api'
 import { categoryOf, localDay } from '../reminders/reminders'
 
 /** A date alone is a local day: `new Date('2026-12-01')` would be UTC midnight. */
@@ -18,7 +18,7 @@ export const normalize = (event: CalendarEvent): CalendarEvent => ({
 })
 
 /** The local days an event covers. `end` is exclusive, so an event ending at midnight stops the day before. */
-export function span(event: CalendarEvent): Span {
+export function span(event: Pick<CalendarEvent, 'start' | 'end' | 'all_day'>): Span {
   // All-day dates are taken as written, whatever time or offset comes with them.
   const read = (iso: string) => parse(event.all_day ? iso.slice(0, 10) : iso)
   const start = read(event.start)
@@ -81,7 +81,7 @@ export const dayName = (day: string) =>
   new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })
 
 /** The full date and time, for the event sheet. */
-export function fullWhen(event: CalendarEvent): string {
+export function fullWhen(event: Pick<CalendarEvent, 'start' | 'end' | 'all_day'>): string {
   const { first, last, start, end } = span(event)
   if (event.all_day) return `${dayName(first)}${first === last ? '' : ` to ${dayName(last)}`} · All day`
   if (first !== last) return `${dayName(first)} ${clock(start)} to ${dayName(localDay(end))} ${clock(end)}`
@@ -136,6 +136,25 @@ export function failure(error: unknown, otherwise: string): string {
   if (error.status === 401 || error.status === 403)
     return 'The hub refused this device. Sign in to Tailscale and reload.'
   return otherwise
+}
+
+/** No answer to a write: it may or may not have reached iCloud. */
+export const UNANSWERED = 'No answer from the hub. Check the calendar before trying again.'
+
+/** Why a write to Apple Calendar did not happen, in words for the user. */
+export function writeFailure(error: unknown): string {
+  if (navigator.onLine === false) return 'You are offline. Nothing was sent to Apple Calendar.'
+  if (error instanceof ConflictError)
+    return error.detail === 'repeating event'
+      ? 'Repeating events can be changed in Apple Calendar.'
+      : 'This was changed in Apple Calendar. The calendar is reloaded: check it, then try again.'
+  if (networkLost(error) || (error as Error)?.name === 'SyntaxError') return UNANSWERED
+  const status = error instanceof ApiError ? error.status : 0
+  if (status === 404) return 'The hub could not find that. It is gone, or this hub is too old to save it.'
+  if (status === 422) return 'Apple Calendar would not take those details. Check the title, dates and times.'
+  if (status === 502) return 'Apple Calendar refused or could not be reached. Nothing was saved.'
+  if (status === 503) return 'Apple Calendar is not connected on the hub. Nothing was saved.'
+  return failure(error, 'Not saved. Try again.')
 }
 
 const CACHE = 'v4ult.calendar'
