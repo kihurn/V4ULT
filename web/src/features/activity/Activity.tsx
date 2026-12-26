@@ -5,6 +5,9 @@ import { Fold } from '../../components/Fold'
 import { dayName, deadlines, isOverdue, needsDone } from '../calendar/calendar'
 import { CalendarNotice, DeadlineRow, EventRow } from '../calendar/CalendarParts'
 import { useEventSheet } from '../calendar/EventSheet'
+import { ProposalList } from '../calendar/ProposalList'
+import { useProposals } from '../calendar/useProposals'
+import { Dialog } from '../../components/Dialog'
 import type { Calendar } from '../calendar/useCalendar'
 import type { LocalDoc } from '../../sync/db'
 import type { SyncStatus } from '../../sync/useSync'
@@ -57,6 +60,24 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
   const small = usePhone()
   const [wholeWeek, setWholeWeek] = useState(false)
   const { show, sheet } = useEventSheet(calendar)
+  const proposals = useProposals()
+  const [reviewing, setReviewing] = useState(false)
+  const waiting = proposals.items.length
+  // Closed with the last one, so a later arrival does not open it by itself.
+  if (reviewing && !waiting) setReviewing(false)
+  const banner = waiting > 0 && (
+    <button type="button" className="glass card banner proposal-line" onClick={() => setReviewing(true)}>
+      {waiting === 1 ? '1 event' : `${waiting} events`} waiting for your OK
+      <ChevronRight size={18} aria-hidden="true" />
+    </button>
+  )
+  const review = reviewing && waiting > 0 && (
+    <Dialog title="From your assistants" onClose={() => setReviewing(false)}>
+      <div className="proposal-sheet">
+        <ProposalList proposals={proposals} />
+      </div>
+    </Dialog>
+  )
   // Counted from the current week, so midnight on Sunday moves "this week" along.
   const [offset, setOffset] = useState(0)
   const [dir, setDir] = useState<'next' | 'prev'>()
@@ -148,6 +169,7 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
             <ChevronRight size={18} aria-hidden="true" />
           </button>
         )}
+        {banner}
         {lateCount > 0 && (
           <section className="group" aria-label="Overdue">
             <h2 className="group-label danger">
@@ -197,6 +219,7 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
           Device sync: <span role="status">{syncSummary || 'idle'}</span> · {lastSync(sync.lastSynced)}
         </p>
         {sheet}
+        {review}
       </div>
     )
   }
@@ -208,6 +231,7 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
         </h1>
       </header>
       <div className="split-main">
+      {banner}
       {sync.conflicts.length > 0 && (
         <section className="conflicts glass card banner" aria-label="Conflicts">
           <div className="notice">
@@ -336,6 +360,7 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
       </Fold>
       </aside>
       {sheet}
+      {review}
     </div>
   )
 }

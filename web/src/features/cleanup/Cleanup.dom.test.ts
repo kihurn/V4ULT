@@ -51,6 +51,7 @@ beforeEach(() => {
   route = () => report()
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     if (url === '/app/v1/inbox') return reply({ items: inbox })
+    if (url.startsWith('/app/v1/calendar/')) return reply([])
     calls.push({ url, body: init.body && JSON.parse(init.body as string) })
     return route(url)
   })
