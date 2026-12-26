@@ -217,7 +217,7 @@ it('says when a week is outside what the calendar syncs', async () => {
 })
 
 it('judges the synced range by when the list was synced, not by today', async () => {
-  syncedAt = '2026-09-01T08:00:00+08:00' // an old copy: it reaches to 30 November
+  syncedAt = '2025-11-30T08:00:00+08:00' // an old copy: it reaches to 30 November
   events = []
   await mount('activity')
   expect(week().textContent).toContain('syncs 30 days back')
@@ -465,12 +465,14 @@ it('shows the notification switch as on when the hub leaves it out', async () =>
   expect(dialog().querySelector('[role=switch]')!.getAttribute('aria-checked')).toBe('true')
 })
 
-it('quick adds an all-day deadline today by default, a timed event when chosen, with exactly these bytes', async () => {
+it('quick adds a deadline as a reminder file, with exactly these bytes', async () => {
   await mount('reminders')
   const form = () => host.querySelector('.quick-add')!
   const allDay = () => form().querySelector<HTMLButtonElement>('.all-day')!
   const times = () => [...form().querySelectorAll<HTMLInputElement>('input[type=time]')].map((t) => t.value)
-  expect(pressed(form())).toBe('deadline')
+  expect(pressed(form())).toBe('event')
+  await click('deadline', form())
+  expect(form().textContent).toContain('Saved in V4ULT as a reminder.')
   expect(host.querySelector<HTMLInputElement>('input[type=date]')!.value).toBe('2026-12-01')
   expect(allDay().getAttribute('aria-checked')).toBe('true')
   expect(button('Add reminder').disabled).toBe(true)
@@ -481,7 +483,7 @@ it('quick adds an all-day deadline today by default, a timed event when chosen, 
     '---\ntype: task\nstatus: todo\ncategory: deadline\ndue: 2026-12-01\n---\n- [ ] Call home\n',
   )
   // A timed deadline has one time; an event starts and ends, an hour apart until the end is set by hand.
-  await type('[aria-label="New reminder"]', 'Lunch')
+  await click('deadline', form())
   await act(async () => allDay().click())
   expect(times()).toEqual(['13:00'])
   await click('event', form())
@@ -491,15 +493,6 @@ it('quick adds an all-day deadline today by default, a timed event when chosen, 
   await type('.quick-times label:last-child input', '11:00')
   await type('.quick-times label:first-child input', '10:00')
   expect(times()).toEqual(['10:00', '11:00'])
-  await type('input[type=date]', '2026-12-04')
-  await click('Add reminder')
-  expect(create).toHaveBeenLastCalledWith(
-    'Tasks/Lunch.md',
-    '---\ntype: task\nstatus: todo\ncategory: event\ndue: 2026-12-04\nremind: 2026-12-04T10:00\nends: 2026-12-04T11:00\n---\n- [ ] Lunch\n',
-  )
-  expect(pressed(form())).toBe('deadline')
-  expect(host.querySelector<HTMLInputElement>('input[type=date]')!.value).toBe('2026-12-01')
-  expect(host.querySelector('input[type=time]')).toBeNull()
 })
 
 it('keeps done tasks and completed deadlines in one Done group, newest first', async () => {

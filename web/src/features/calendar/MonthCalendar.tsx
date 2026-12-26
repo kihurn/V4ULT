@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react'
 import { addDays, dayItems, mondayOf, type DayItem } from '../activity/week'
 import type { Category, Groups, Reminder } from '../reminders/reminders'
 import { reducedMotion } from '../../lib/presence'
-import { clock, span } from './calendar'
+import { AHEAD_DAYS, PAST_DAYS, clock, span } from './calendar'
 import type { Calendar } from './useCalendar'
 
 const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su']
@@ -77,7 +77,7 @@ export function MonthCalendar({ today, calendar, groups, onTick, onOpen, onShow,
   const synced = typeof calendar.syncedAt === 'string' ? calendar.syncedAt.slice(0, 10) : today
   const lastShown = shown[shown.length - 1]
   // Days outside what the hub syncs are empty of iCloud events, not free.
-  const partly = calendar.loaded && (shown[0] < addDays(synced, -30) || lastShown > addDays(synced, 90))
+  const partly = calendar.loaded && (shown[0] < addDays(synced, -PAST_DAYS) || lastShown > addDays(synced, AHEAD_DAYS))
 
   function pick(day: string, reveal = false) {
     setSelected(day)
@@ -173,7 +173,7 @@ export function MonthCalendar({ today, calendar, groups, onTick, onOpen, onShow,
             </div>
           ))}
         </div>
-        {partly && <p className="calendar-note">The calendar syncs 30 days back and 90 ahead. iCloud events outside that are not shown.</p>}
+        {partly && <p className="calendar-note">The calendar syncs {PAST_DAYS} days back and a year ahead. iCloud events outside that are not shown.</p>}
       </section>
 
       <section className="group day-list" aria-label={`Items, ${longDay(selected)}`}>

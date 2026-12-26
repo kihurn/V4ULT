@@ -2,10 +2,12 @@ import { Check, Plus } from 'lucide-react'
 import { useMemo, useRef, useState, type FormEvent } from 'react'
 import { DotText } from '../../components/DotText'
 import { Fold } from '../../components/Fold'
-import { clock, deadlines, isOverdue, span } from '../calendar/calendar'
+import { clock, dayName, deadlines, isOverdue, span } from '../calendar/calendar'
 import { CalendarNotice, CategoryChip, CategoryPicker, DeadlineRow } from '../calendar/CalendarParts'
 import { useEventSheet } from '../calendar/EventSheet'
 import { MonthCalendar } from '../calendar/MonthCalendar'
+import { draftProblem, toBody, useCalendarNames } from '../calendar/draft'
+import { CalendarPicker } from '../calendar/EventFields'
 import type { Calendar } from '../calendar/useCalendar'
 import { whenLabel } from '../../lib/when'
 import { applyCategory, type LocalDoc, type Store } from '../../sync/db'
@@ -84,8 +86,13 @@ type ReminderDraft = {
   end: string
   /** The end was set by hand: it no longer follows the start. */
   endSet: boolean
-  category: Category
+  /** Unset until picked: what it starts on depends on whether there is an Apple Calendar. */
+  category: Category | null
   saving: boolean
+  /** An event's alone. The end date is the last day, included; blank is the same day. */
+  endDate: string
+  location: string
+  calendar: string
 }
 export const EMPTY_REMINDER_DRAFT: ReminderDraft = {
   text: '',
@@ -94,8 +101,11 @@ export const EMPTY_REMINDER_DRAFT: ReminderDraft = {
   start: '',
   end: '',
   endSet: false,
-  category: 'deadline',
+  category: null,
   saving: false,
+  endDate: '',
+  location: '',
+  calendar: '',
 }
 
 /** Done tasks and completed deadlines as one list, newest first by their own date; undated tasks last. */
@@ -132,10 +142,17 @@ export function Reminders({
   const live = useLive()
   const today = useToday()
   const groups = useMemo(() => groupReminders(docs, today), [docs, today])
-  const { text, allDay, start, end, category, saving } = draft
+  const { text, allDay, start, end, saving } = draft
+  const category: Category = draft.category ?? (calendar.unconfigured ? 'deadline' : 'event')
+  const isEvent = category === 'event'
   const date = draft.date || today
+  const endDate = draft.endDate > date ? draft.endDate : ''
   const timed = !allDay
-  const ranged = timed && category === 'event'
+  const ranged = timed && isEvent
+  const calendars = useCalendarNames(isEvent && !calendar.unconfigured)
+  const calendarName = draft.calendar || (calendars.find((c) => c.default)?.name ?? '')
+  const [added, setAdded] = useState('')
+  const sending = useRef(false)
   const [error, setError] = useState('')
   const [view, setView] = useState(savedView)
   const textField = useRef<HTMLInputElement>(null)
@@ -161,19 +178,55 @@ export function Reminders({
     setDraft(on ? { ...draft, allDay: true } : { ...draft, allDay: false, start: from, end: draft.endSet && end ? end : hourAfter(from) })
   }
 
-  async function add(event: FormEvent) {
-    event.preventDefault()
-    if (saving || !ready) return
+  /** Apple Calendar only: a failure keeps the draft, and nothing is written to the vault instead. */
+  async function addEvent() {
+    if (calendar.unconfigured) return setError('Apple Calendar is not connected, so this event was not saved.')
+    const event = {
+      title: text,
+      date,
+      endDate,
+      allDay,
+      start,
+      end,
+      location: draft.location,
+      calendar: draft.calendar,
+    }
+    const problem = draftProblem(event)
+    if (problem) return setError(problem)
     setDraft({ ...draft, saving: true })
-    setError('')
+    const failed = await calendar.create(toBody(event))
+    if (failed) {
+      setDraft(draft)
+      return setError(failed)
+    }
+    setDraft(EMPTY_REMINDER_DRAFT)
+    // The Deadlines view does not list events: without this a save would look like nothing happened.
+    setAdded(`Added to Apple Calendar: ${event.title.trim()}, ${dayName(date)}.`)
+  }
+
+  async function addReminder() {
+    setDraft({ ...draft, saving: true })
     try {
       const name = nameFromFirstLine(text.trim(), 'Tasks', await store.paths())
-      await store.create(`Tasks/${name}`, reminderText(text.trim(), date, timed ? start : '', category, ranged ? end : ''))
+      await store.create(`Tasks/${name}`, reminderText(text.trim(), date, timed ? start : '', category))
       setDraft(EMPTY_REMINDER_DRAFT)
       onChanged()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'could not add the reminder')
       setDraft(draft)
+    }
+  }
+
+  async function add(event: FormEvent) {
+    event.preventDefault()
+    if (saving || sending.current || !ready) return
+    sending.current = true
+    setError('')
+    setAdded('')
+    try {
+      await (isEvent ? addEvent() : addReminder())
+    } finally {
+      sending.current = false
     }
   }
 
@@ -185,7 +238,7 @@ export function Reminders({
   }
 
   function newOn(day: string) {
-    setDraft({ ...draft, date: day === today ? '' : day })
+    setDraft({ ...draft, date: day === today ? '' : day, endDate: '' })
     choose('deadlines')
     requestAnimationFrame(() => textField.current?.focus())
   }
@@ -226,7 +279,7 @@ export function Reminders({
           All-day
           <span className="switch" aria-hidden="true" />
         </button>
-        <button type="submit" className="add" aria-label="Add reminder" disabled={saving || !ready}>
+        <button type="submit" className="add" aria-label={isEvent ? 'Add event' : 'Add reminder'} disabled={saving || !ready}>
           <Plus size={20} strokeWidth={2.25} aria-hidden="true" />
         </button>
       </div>
@@ -249,6 +302,44 @@ export function Reminders({
           )}
         </div>
       )}
+      {isEvent && (
+        <div className="quick-times">
+          <label className="when">
+            <span className="when-label">End date</span>
+            <input
+              type="date"
+              min={date}
+              value={endDate || date}
+              disabled={saving}
+              onChange={(e) => setDraft({ ...draft, endDate: e.target.value })}
+            />
+          </label>
+          <label className="when location">
+            <span className="sr-only">Location</span>
+            <input
+              value={draft.location}
+              placeholder="Location"
+              disabled={saving}
+              onChange={(e) => setDraft({ ...draft, location: e.target.value })}
+            />
+          </label>
+          <CalendarPicker
+            names={calendars}
+            value={draft.calendar}
+            disabled={saving}
+            onPick={(name) => setDraft({ ...draft, calendar: name })}
+          />
+        </div>
+      )}
+      <p className="saved-where">
+        {!isEvent
+          ? 'Saved in V4ULT as a reminder.'
+          : calendar.unconfigured
+            ? 'Apple Calendar is not connected. Events cannot be saved.'
+            : calendar.offline
+              ? 'Offline. Events need the hub to reach Apple Calendar.'
+              : `Saved to Apple Calendar${calendarName && `: ${calendarName}`}.`}
+      </p>
     </form>
   )
 
@@ -276,7 +367,16 @@ export function Reminders({
         <>
           <aside className="split-side">
             {composer}
-            {error && <p className="error-line">{error}</p>}
+            {error && (
+              <p className="error-line" role="alert">
+                {error}
+              </p>
+            )}
+            {added && (
+              <p className="calendar-note" role="status">
+                {added}
+              </p>
+            )}
             {calendar.loaded && <CalendarNotice calendar={calendar} sheetOpen={sheet !== null} />}
           </aside>
           <div className="split-main">

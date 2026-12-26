@@ -90,13 +90,13 @@ it('moves a task to its due day once its reminder day has passed', () => {
 })
 
 it('knows how much of a week the calendar sync covers', () => {
-  const of = (monday: string) => coverage(monday, '2026-12-01') // 1 Nov to 1 Mar
+  const of = (monday: string) => coverage(monday, '2026-12-01') // 1 Nov to 1 Dec 2027
   expect(of('2026-11-02')).toBe('all')
   expect(of('2026-10-26')).toBe('part') // ends on the first synced day
   expect(of('2026-10-19')).toBe('none')
-  expect(of('2027-02-22')).toBe('all')
-  expect(of('2027-03-01')).toBe('part') // begins on the last synced day
-  expect(of('2027-03-08')).toBe('none')
+  expect(of('2027-11-22')).toBe('all')
+  expect(of('2027-11-29')).toBe('part') // holds the last synced day
+  expect(of('2027-12-06')).toBe('none')
 })
 
 it('reads only a clearly sideways swipe as a week step', () => {

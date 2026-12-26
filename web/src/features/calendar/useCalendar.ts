@@ -11,6 +11,7 @@ import {
   savedCalendar,
   saveCalendar,
   windowOf,
+  writeFailure,
 } from './calendar'
 
 const RETRY_MS = 15_000
@@ -19,6 +20,8 @@ const SYNC_GAP_MS = 45_000
 // Then the list is read again after each of these waits, until the hub says it synced.
 const WATCH_MS = [1_500, 3_000, 5_000, 10_000]
 let askedAt = -Infinity
+/** Sent on `window` by a screen without this hook that added an event. */
+export const CALENDAR_CHANGED = 'v4ult:calendar-changed'
 
 /** One copy of the calendar for Activity and Reminders. Changes need the hub: nothing is queued for later. */
 export function useCalendar() {
@@ -83,11 +86,13 @@ export function useCalendar() {
     const front = () => void (document.visibilityState === 'visible' && fresh())
     void fresh()
     window.addEventListener('online', load)
+    window.addEventListener(CALENDAR_CHANGED, load)
     window.addEventListener('offline', disconnected)
     document.addEventListener('visibilitychange', front)
     return () => {
       gone = true
       window.removeEventListener('online', load)
+      window.removeEventListener(CALENDAR_CHANGED, load)
       window.removeEventListener('offline', disconnected)
       document.removeEventListener('visibilitychange', front)
     }
@@ -101,16 +106,64 @@ export function useCalendar() {
 
   const clearSaveError = useCallback(() => setSaveError(''), [])
 
+  const hold = (uid: string, on: boolean) =>
+    setPending((prev) => {
+      const next = new Set(prev)
+      if (on) next.add(uid)
+      else next.delete(uid)
+      return next
+    })
+
+  /**
+   * One write to Apple Calendar, shown only once the hub confirms it. Returns why it failed, or ''; the
+   * caller says it, beside the form that still holds what was typed.
+   */
+  async function write(uid: string, work: () => Promise<(events: api.CalendarEvent[]) => api.CalendarEvent[]>) {
+    hold(uid, true)
+    epoch.current++
+    try {
+      const apply = await work()
+      epoch.current++
+      setData((d) => d && { ...d, events: apply(d.events) })
+      const saved = savedCalendar()
+      if (saved) saveCalendar({ ...saved, events: apply(saved.events) })
+      void load()
+      void api.syncCalendar().catch(() => {})
+      return ''
+    } catch (e) {
+      const why = writeFailure(e)
+      if (networkLost(e)) setOffline(true)
+      await load() // after a conflict or a lost answer, only the list can say what is there now
+      return why
+    } finally {
+      hold(uid, false)
+    }
+  }
+
+  /** `event` in place of the one under `was`: a new start is a new key. */
+  const put = (event: api.CalendarEvent, was: string) => (events: api.CalendarEvent[]) => [
+    ...events.filter((e) => e.key !== was && e.key !== event.key),
+    normalize(event),
+  ]
+  const create = (body: api.EventBody) =>
+    write('', async () => {
+      const made = await api.createEvent(body)
+      return put(made, made.key)
+    })
+  const update = (target: api.CalendarEvent, body: api.EventBody) =>
+    write(target.uid, async () => put(await api.updateEvent(target.key, body), target.key))
+  const remove = (target: api.CalendarEvent) =>
+    write(target.uid, async () => {
+      // Already gone is what was asked for.
+      await api.deleteEvent(target.key).catch((e) => {
+        if (!(e instanceof api.ApiError && e.status === 404)) throw e
+      })
+      return (events) => events.filter((e) => e.key !== target.key)
+    })
+
   async function change(target: api.CalendarEvent, patch: api.CalendarChange) {
     if (offline || pending.has(target.uid)) return
-    const hold = (on: boolean) =>
-      setPending((prev) => {
-        const next = new Set(prev)
-        if (on) next.add(target.uid)
-        else next.delete(target.uid)
-        return next
-      })
-    hold(true)
+    hold(target.uid, true)
     setSaveError('')
     epoch.current++
     // Read from the latest list, which may be newer than the one this render saw.
@@ -139,7 +192,7 @@ export function useCalendar() {
       if (networkLost(e)) setOffline(true)
       setSaveError(failure(e, 'Not saved. Try again.'))
     } finally {
-      hold(false)
+      hold(target.uid, false)
     }
     await load() // the hub's list is the truth: it may know more than its one answer said
     void api.syncCalendar().catch(() => {}) // and iCloud may have moved on meanwhile
@@ -156,6 +209,11 @@ export function useCalendar() {
     clearSaveError,
     pending,
     change,
+    create,
+    update,
+    remove,
+    /** Apple Calendar is not set up on the hub, or the hub has no calendar at all. */
+    unconfigured: data?.error === 'not configured' || loadError === 'Calendar not connected',
   }
 }
 

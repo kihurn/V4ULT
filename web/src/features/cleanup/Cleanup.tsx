@@ -5,6 +5,8 @@ import { DotText } from '../../components/DotText'
 import * as api from '../../lib/api'
 import { useLive } from '../../lib/presence'
 import type { LocalDoc } from '../../sync/db'
+import { ProposalList } from '../calendar/ProposalList'
+import { useProposals } from '../calendar/useProposals'
 import { stem } from '../reminders/reminders'
 import {
   applyResults,
@@ -45,6 +47,7 @@ export function Cleanup({
   onChanged: () => void
 }) {
   const live = useLive()
+  const proposals = useProposals()
   const [report, setReport] = useState<Report | null>(savedReport)
   const [offline, setOffline] = useState(() => navigator.onLine === false)
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
@@ -205,7 +208,11 @@ export function Cleanup({
     const target = [item.path, original].find((path) => have.has(path))
     const other = target === item.path && have.has(original) ? original : ''
     const on = chosen.includes(item.id)
-    const name = item.title || stem(item.path)
+    // The hub sends this one as the folder's name and a bare count.
+    const inbox = item.kind === 'inbox_waiting'
+    const name = inbox
+      ? `${item.detail} inbox ${item.detail === '1' ? 'note is' : 'notes are'} over a week old`
+      : item.title || stem(item.path)
     return (
       <li key={item.id} className="reminder suggestion">
         {item.fixable ? (
@@ -228,9 +235,9 @@ export function Cleanup({
         <div className="suggestion-main">
           <button type="button" className="reminder-open" disabled={!target} onClick={() => target && onOpen(target)}>
             <span className="row-title">{name}</span>
-            {item.detail && <span className="suggestion-detail">{item.detail}</span>}
+            {item.detail && !inbox && <span className="suggestion-detail">{item.detail}</span>}
             {item.problem && <span className="suggestion-problem">{item.problem}</span>}
-            {!target && <span className="suggestion-detail">Not on this phone</span>}
+            {!target && item.path.endsWith('.md') && <span className="suggestion-detail">Not on this device</span>}
             {target && target !== item.path && <span className="suggestion-detail">Opens the original note</span>}
           </button>
           {other && (
@@ -323,6 +330,7 @@ export function Cleanup({
         </p>
       )}
       {assistants}
+      <ProposalList proposals={proposals} locked={offline} />
       {groupItems(items).map((group) => (
         <section key={group.label} className="group" aria-label={group.label}>
           <h2 className="group-label">
@@ -337,7 +345,7 @@ export function Cleanup({
       {report && !items.length && !running && (
         report.generated_at === null ? (
           <p className="empty">Run a check to see suggestions.</p>
-        ) : staged.length > 0 ? null : (
+        ) : staged.length > 0 || proposals.items.length > 0 ? null : (
           <div className="glass card all-clear" role="status">
             <CircleCheck size={22} aria-hidden="true" />
             <div>

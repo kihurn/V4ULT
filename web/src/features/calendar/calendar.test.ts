@@ -57,6 +57,15 @@ it('lists deadlines, oldest first, completed apart', () => {
   expect(titles(list.done)).toEqual(['Sent'])
 })
 
+it('lists a repeating deadline for 90 days, but a single one however far ahead', () => {
+  const due = (title: string, start: string) => event(title, start, null, { category: 'deadline' })
+  const list = deadlines(
+    [due('Weekly', '2026-12-08'), due('Weekly', '2027-02-20'), due('Weekly', '2027-06-01'), due('Yearly', '2027-08-01'), due('Thesis', '2027-10-01')],
+    new Date(2026, 11, 1),
+  )
+  expect(list.open.map((e) => e.start)).toEqual(['2026-12-08', '2027-02-20', '2027-08-01', '2027-10-01'])
+})
+
 it('is overdue after the time for a timed deadline, after the day for an all-day one', () => {
   const now = new Date(2026, 11, 1, 12, 0)
   const due = { category: 'deadline' as const }
@@ -96,10 +105,10 @@ it('reads an older hub: urgent as deadline, holiday as event, a missing notify a
   expect(old('event', false).notify).toBe(false)
 })
 
-it('asks for 30 days back to 90 days ahead', () => {
+it('asks for 30 days back to a year ahead', () => {
   const [start, end] = windowOf('2026-12-01')
   expect(new Date(start)).toEqual(new Date(2026, 10, 1))
-  expect(new Date(end)).toEqual(new Date(2027, 2, 2))
+  expect(new Date(end)).toEqual(new Date(2027, 11, 2))
 })
 
 it('reads a copy cached from an older hub the same way', () => {

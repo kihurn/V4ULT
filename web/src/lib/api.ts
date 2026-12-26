@@ -44,7 +44,8 @@ export class ApiError extends Error {
   }
 }
 export class ConflictError extends Error {
-  constructor(readonly current: DocBody | null) {
+  /** `detail`: the hub's own words, where the path has more than one reason for a 409. */
+  constructor(readonly current: DocBody | null, readonly detail = '') {
     super('changed')
   }
 }
@@ -75,7 +76,10 @@ async function request(path: string, method = 'GET', body?: unknown, timeout = T
     headers: json === undefined ? undefined : { 'Content-Type': 'application/json' },
     body: json,
   })
-  if (response.status === 409) throw new ConflictError((await response.json()).current ?? null)
+  if (response.status === 409) {
+    const conflict = await response.json()
+    throw new ConflictError(conflict.current ?? null, conflict.detail)
+  }
   if (response.status === 413) throw new TooLargeError()
   if (!response.ok) throw new ApiError(response.status)
   return response
@@ -163,6 +167,8 @@ export type CalendarEvent = {
   notify: boolean
   nag: boolean
   completed: boolean
+  /** False for a repeating event or a read-only calendar; absent from an older hub. */
+  editable?: boolean
 }
 export type CalendarData = { synced_at: string | number | null; error: string | null; events: CalendarEvent[] }
 export type CalendarChange = Partial<Pick<CalendarEvent, 'category' | 'notify' | 'completed'>>
@@ -175,3 +181,45 @@ export async function syncCalendar(): Promise<void> {
 }
 export const patchEvent = (key: string, change: CalendarChange) =>
   json<CalendarEvent>(request(`calendar/${encodeURIComponent(key)}`, 'PATCH', change))
+
+/** `end` is exclusive; what is left out takes the hub's default, on a `PUT` too. */
+export type EventBody = {
+  title: string
+  start: string
+  end?: string
+  all_day: boolean
+  location?: string
+  calendar?: string
+}
+export type CalendarName = { name: string; default: boolean }
+export type Proposal = {
+  id: string
+  title: string
+  start: string
+  end: string | null
+  all_day: boolean
+  location: string | null
+  calendar: string | null
+  source: string
+  received_at: string
+  duplicate: boolean
+}
+
+// The hub waits for iCloud: giving up early would leave the user not knowing whether it was saved.
+const CALENDAR_WRITE_MS = 60_000
+const write = (path: string, method: string, body?: unknown) => request(path, method, body, CALENDAR_WRITE_MS)
+const eventUrl = (key: string) => `calendar/events/${encodeURIComponent(key)}`
+const proposalUrl = (id: string) => `calendar/proposals/${encodeURIComponent(id)}`
+
+export const getCalendars = () => json<CalendarName[]>(request('calendar/calendars'))
+export const createEvent = (event: EventBody) => json<CalendarEvent>(write('calendar/events', 'POST', event))
+export const updateEvent = (key: string, event: EventBody) => json<CalendarEvent>(write(eventUrl(key), 'PUT', event))
+export async function deleteEvent(key: string): Promise<void> {
+  await write(eventUrl(key), 'DELETE')
+}
+export const getProposals = () => json<Proposal[]>(request('calendar/proposals'))
+export const acceptProposal = (id: string, event?: EventBody) =>
+  json<CalendarEvent>(write(`${proposalUrl(id)}/accept`, 'POST', event))
+export async function dismissProposal(id: string): Promise<void> {
+  await write(proposalUrl(id), 'DELETE')
+}

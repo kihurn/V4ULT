@@ -77,7 +77,7 @@ test('keeps a reminder draft across tabs and search, then clears it once added',
   const category = page.getByRole('group', { name: 'Category' })
   // A reminder always has a day: today until another is picked.
   await expect(date).toHaveValue(localToday())
-  await expect(category.getByRole('button', { name: 'deadline' })).toHaveAttribute('aria-pressed', 'true')
+  await category.getByRole('button', { name: 'deadline' }).click()
   await title.fill('Finish draft flow')
   await date.fill('2026-12-20')
   await allDay.click()
