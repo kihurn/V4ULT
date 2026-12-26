@@ -1,6 +1,6 @@
 // The Activity tab's week: Monday to Sunday in the device's local days, as `YYYY-MM-DD` strings.
 import type { CalendarEvent } from '../../lib/api'
-import { clock, eventsOn, span } from '../calendar/calendar'
+import { AHEAD_DAYS, PAST_DAYS, clock, eventsOn, span } from '../calendar/calendar'
 import type { Groups, Reminder } from '../reminders/reminders'
 
 /** Date maths in UTC, where every day is 24 hours: only the written date goes in and comes out. */
@@ -33,9 +33,9 @@ export function relativeWeek(offset: number): string {
   return offset > 0 ? `In ${offset} weeks` : `${-offset} weeks ago`
 }
 
-/** How much of the week lies in what the hub had synced on `synced`: 30 days back to 90 ahead. */
+/** How much of the week lies in what the hub had synced on `synced`. */
 export function coverage(monday: string, synced: string): 'all' | 'part' | 'none' {
-  const [from, to, sunday] = [addDays(synced, -30), addDays(synced, 90), addDays(monday, 6)]
+  const [from, to, sunday] = [addDays(synced, -PAST_DAYS), addDays(synced, AHEAD_DAYS), addDays(monday, 6)]
   if (monday >= from && sunday <= to) return 'all'
   return sunday < from || monday > to ? 'none' : 'part'
 }

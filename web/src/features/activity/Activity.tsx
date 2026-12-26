@@ -2,7 +2,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type TouchEvent } from 'react'
 import { DotText } from '../../components/DotText'
 import { Fold } from '../../components/Fold'
-import { dayName, deadlines, isOverdue, needsDone } from '../calendar/calendar'
+import { PAST_DAYS, dayName, deadlines, isOverdue, needsDone } from '../calendar/calendar'
 import { CalendarNotice, DeadlineRow, EventRow } from '../calendar/CalendarParts'
 import { useEventSheet } from '../calendar/EventSheet'
 import { ProposalList } from '../calendar/ProposalList'
@@ -318,7 +318,7 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
         </div>
         <CalendarNotice calendar={calendar} sheetOpen={sheet !== null} />
         {calendar.loaded && covered !== 'all' && (
-          <p className="calendar-note">The calendar syncs 30 days back and 90 ahead. Events outside that are not shown.</p>
+          <p className="calendar-note">The calendar syncs {PAST_DAYS} days back and a year ahead. Events outside that are not shown.</p>
         )}
       </section>
       </div>

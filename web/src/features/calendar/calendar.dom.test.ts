@@ -217,7 +217,7 @@ it('says when a week is outside what the calendar syncs', async () => {
 })
 
 it('judges the synced range by when the list was synced, not by today', async () => {
-  syncedAt = '2026-09-01T08:00:00+08:00' // an old copy: it reaches to 30 November
+  syncedAt = '2025-11-30T08:00:00+08:00' // an old copy: it reaches to 30 November
   events = []
   await mount('activity')
   expect(week().textContent).toContain('syncs 30 days back')

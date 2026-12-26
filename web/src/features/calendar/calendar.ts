@@ -60,9 +60,23 @@ export function isOverdue(event: CalendarEvent, now = new Date()): boolean {
   return event.all_day ? last < localDay(now) : start.getTime() < now.getTime()
 }
 
-/** Deadlines, oldest first, so what is overdue leads. */
-export function deadlines(events: CalendarEvent[]): { open: CalendarEvent[]; done: CalendarEvent[] } {
-  const due = events.filter(needsDone).sort(byStart)
+/** How far ahead a repeating deadline lists every time it falls due: a weekly one would fill the list for a year. */
+const REPEATS_DAYS = 90
+
+/** Deadlines, oldest first, so what is overdue leads. Past `REPEATS_DAYS`, a repeating one shows its next time only. */
+export function deadlines(events: CalendarEvent[], now = new Date()): { open: CalendarEvent[]; done: CalendarEvent[] } {
+  const limit = new Date(now)
+  limit.setDate(limit.getDate() + REPEATS_DAYS)
+  const listed = new Set<string>()
+  const due = events
+    .filter(needsDone)
+    .sort(byStart)
+    .filter((e) => {
+      if (e.completed) return true
+      const again = listed.has(e.uid)
+      listed.add(e.uid)
+      return !again || span(e).start <= limit
+    })
   return { open: due.filter((e) => !e.completed), done: due.filter((e) => e.completed) }
 }
 
@@ -106,14 +120,17 @@ export function mergeEvent(events: CalendarEvent[], updated: CalendarEvent): Cal
   )
 }
 
-/** The window the hub syncs: 30 days back to 90 days ahead. */
+/** The window the hub syncs, in days back and ahead of today. */
+export const PAST_DAYS = 30
+export const AHEAD_DAYS = 365
+
 export function windowOf(today: string): [string, string] {
   const at = (days: number) => {
     const d = new Date(`${today}T00:00:00`)
     d.setDate(d.getDate() + days)
     return d.toISOString()
   }
-  return [at(-30), at(91)]
+  return [at(-PAST_DAYS), at(AHEAD_DAYS + 1)]
 }
 
 /** No answer at all: the device is offline, or the request itself failed or timed out. */
