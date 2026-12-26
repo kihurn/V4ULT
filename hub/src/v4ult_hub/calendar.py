@@ -682,8 +682,10 @@ class ICloudCalendar:
         rows = self._rows("SELECT title FROM events WHERE start = ?", (start,))
         return any(row["title"].casefold() == title.casefold() for row in rows)
 
-    def create(self, draft: Draft, uid: str | None = None) -> dict:
-        """The new event. With the ``uid`` of an earlier try that did arrive, that one."""
+    def create(self, draft: Draft, uid: str | None = None, edited: bool = False) -> dict:
+        """The new event. With the ``uid`` of an earlier try that did arrive, that one,
+        changed to ``draft`` if the user has ``edited`` it since.
+        """
         self._check_on()
         with self._writing:
             name = self.writable_name(draft.calendar)
@@ -702,6 +704,8 @@ class ICloudCalendar:
             reply = self._request("PUT", href, {"If-None-Match": "*"}, body)
             if reply.status_code == 412:  # it is there: the answer to an earlier try was lost
                 body, etag = self._read(href)
+                if edited and etag:
+                    body, etag = self._replace(href, body, etag, uid, draft)
             else:
                 self._accepted(reply)
                 body, etag = self._written(href, body, reply)
@@ -714,25 +718,31 @@ class ICloudCalendar:
             if draft.calendar and draft.calendar.casefold() != row["calendar"].casefold():
                 raise CalendarError(422, "an event cannot move to another calendar")
             data, _ = self._read(row["href"])
-            try:
-                if is_repeating(icalendar.Calendar.from_ical(data)):
-                    raise repeating()
-                (old,) = occurrences(data, *_EVER)
-                if old.uid != row["uid"]:
-                    raise changed_elsewhere()
-                body = edit_event(data, old, draft)
-            except CalendarError:
-                self.wake(force=True)
-                raise
-            except Exception as error:  # noqa: BLE001 - nothing was sent
-                log.warning("calendar event not edited: %s", type(error).__name__)
-                raise CalendarError(502, "the event could not be read") from None
-            reply = self._request("PUT", row["href"], {"If-Match": row["etag"]}, body)
-            self._accepted(reply)
-            body, etag = self._written(row["href"], body, reply)
+            body, etag = self._replace(row["href"], data, row["etag"], row["uid"], draft)
             return self._store(
                 row["uid"], row["source"], row["calendar"], row["href"], body, etag, key
             )
+
+    def _replace(
+        self, href: str, data: bytes, etag: str, uid: str, draft: Draft
+    ) -> tuple[bytes, str | None]:
+        """Make the object ``data``, last seen at ``etag``, say what ``draft`` does."""
+        try:
+            if is_repeating(icalendar.Calendar.from_ical(data)):
+                raise repeating()
+            (old,) = occurrences(data, *_EVER)
+            if old.uid != uid:
+                raise changed_elsewhere()
+            body = edit_event(data, old, draft)
+        except CalendarError:
+            self.wake(force=True)
+            raise
+        except Exception as error:  # noqa: BLE001 - nothing was sent
+            log.warning("calendar event not edited: %s", type(error).__name__)
+            raise CalendarError(502, "the event could not be read") from None
+        reply = self._request("PUT", href, {"If-Match": etag}, body)
+        self._accepted(reply)
+        return self._written(href, body, reply)
 
     def delete(self, key: str) -> None:
         self._check_on()

@@ -191,9 +191,9 @@ def edit_event(data: bytes, old, new: Draft) -> bytes:
     was_all_day = not isinstance(old.start, datetime)
     start_changed = all_day != was_all_day or new.start != old.start
     end_changed = all_day != was_all_day or new.end != old.end
-    if start_changed:
+    # Both or neither: an end that is only implied would move with the start.
+    if start_changed or end_changed:
         replaced["DTSTART"] = _time_line("DTSTART", new.start, part.get("DTSTART"))
-    if end_changed or (start_changed and "DURATION" in part):
         zone_of = part.get("DTEND") or part.get("DTSTART")
         line = b"" if new.end == new.start else _time_line("DTEND", new.end, zone_of)
         replaced["DTEND"], replaced["DURATION"] = line, b""

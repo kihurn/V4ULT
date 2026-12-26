@@ -92,7 +92,8 @@ class Proposals:
             have = {p.id for p in items}
             ids, duplicates = [], []
             for event in fresh:
-                key = json.dumps(event.model_dump(), sort_keys=True).encode()
+                # Without the calendar: naming the default does not make it another event.
+                key = json.dumps(event.model_dump(exclude={"calendar"}), sort_keys=True).encode()
                 found = hashlib.sha256(key).hexdigest()[:16]
                 ids.append(found)
                 if self.calendar.exists(event.title, event.start):
@@ -142,7 +143,7 @@ class Proposals:
             if found is None:
                 raise CalendarError(404, "no such proposal")
             item = draft(edited or found.event)
-            event = self.calendar.create(item, uid=found.uid)
+            event = self.calendar.create(item, uid=found.uid, edited=edited is not None)
             self._save([p for p in items if p.id != proposal])
         return event
 

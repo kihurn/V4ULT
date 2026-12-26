@@ -376,6 +376,29 @@ def test_without_an_etag_in_the_reply_the_object_is_read_back(hub, cloud):
     assert cloud.writes[1][2]["If-Match"] == cloud.objects[path][0].replace('"3"', '"2"')
 
 
+@pytest.mark.parametrize(
+    ("lines", "changes", "expected"),
+    [
+        (
+            "DTSTART;VALUE=DATE:20261203",
+            {"start": "2026-12-02", "end": "2026-12-04"},
+            ("2026-12-02", "2026-12-04"),
+        ),
+        (
+            "DTSTART:20261203T060000Z",
+            {"start": "2026-12-03T13:00", "end": "2026-12-03T14:00"},
+            ("2026-12-03T13:00:00+08:00", "2026-12-03T14:00:00+08:00"),
+        ),
+    ],
+)
+def test_an_implied_end_does_not_move_with_the_start(hub, cloud, lines, changes, expected):
+    cloud.add(ics(f"BEGIN:VEVENT\r\nUID:a\r\nSUMMARY:x\r\n{lines}\r\nEND:VEVENT"))
+    event = hub.sync()[0]
+    changed = hub.client.put(f"{EVENTS}/{event['key']}", json=same(event, **changes)).json()
+    assert (changed["start"], changed["end"]) == expected
+    assert hub.sync() == [changed]
+
+
 # -- refusals
 
 
@@ -573,7 +596,8 @@ def test_a_proposal_waits_and_is_one_however_often_sent(hub, cloud):
     cloud.add(ics(vevent(summary="Essay")))
     hub.sync()
     first = propose(hub.core, body(), body(title="essay", start="2026-12-03T14:00")).json()
-    again = propose(hub.core, body(start="2026-12-04T10:00:00+08:00"), source="other").json()
+    same_one = body(start="2026-12-04T10:00:00+08:00", calendar="events")
+    again = propose(hub.core, same_one, source="other").json()
     assert first["duplicates"] == ["essay"] and "approve" in first["message"]
     assert again["staged"] == first["staged"][:1]
     listed = hub.new().proposals.pending()  # kept across a restart
@@ -606,6 +630,18 @@ def test_accept_and_dismiss(hub, cloud):
     assert hub.client.get(PROPOSALS).json() == []
     refused(hub.client.post(f"{PROPOSALS}/{one}/accept"), 404, "no such proposal")
     refused(hub.client.delete(f"{PROPOSALS}/{two}"), 404, "no such proposal")
+
+
+def test_an_edit_survives_a_lost_answer(hub, cloud):
+    hub.sync()
+    (proposal,) = propose(hub.core, body()).json()["staged"]
+    url = f"{PROPOSALS}/{proposal}/accept"
+    cloud.lose = True
+    assert hub.client.post(url).status_code == 502
+    response = hub.client.post(url, json=body(title="Dentist, later", start="2026-12-04T11:00"))
+    assert response.status_code == 201 and response.json()["title"] == "Dentist, later"
+    ((_, text),) = cloud.objects.values()
+    assert "SUMMARY:Dentist\\, later" in text and "DTSTART:20261204T030000Z" in text
 
 
 @pytest.mark.parametrize("lost", [False, True])
