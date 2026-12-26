@@ -629,6 +629,8 @@ def test_changelog_failure_keeps_the_write(env):
 def test_list_filters_by_folder_and_since(env):
     put(env, "Lists/old.md", "---\ntype: list\nupdated: 2020-01-01\n---\n# Old\n")
     put(env, "Notes/n.md", "---\ntype: note\nupdated: 2026-01-02\n---\n# N\n")
+    for rel in ("Lists/old.md", "Notes/n.md"):  # written long ago, so ``updated`` is the later
+        os.utime(env.vault / rel, (0, 0))
     env.indexer.sync()
     create(env)
     paths = lambda result: [d.path for d in result.documents]

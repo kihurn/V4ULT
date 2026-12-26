@@ -193,7 +193,7 @@ def test_ingest_writes_note_transcript_and_facts(env):
     assert note.type == "session" and note.frontmatter["source"] == "voice-session/s-1"
     assert str(note.frontmatter["date"]) == "2026-06-15"
     assert [(c.heading_path, c.text) for c in note.chunks] == [
-        ("Session 2026-06-15", "Talked about Mom.")
+        ("s-1 > Session 2026-06-15", "Talked about Mom.")
     ]
     raw = (env.settings.data_dir / "transcripts/s-1.json").read_text(encoding="utf-8")
     assert SessionIngest.model_validate_json(raw) == req

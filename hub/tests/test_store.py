@@ -15,6 +15,9 @@ def store(tmp_path):
     return Store(tmp_path / "data" / "index.sqlite", EMB.dim, EMB.name)
 
 
+NOON_JUNE_2 = datetime(2026, 6, 2, 12).timestamp()  # local: the same day in any zone
+
+
 def add(store, path, md, mtime=1.0):
     note = parse_note(path, md)
     store.upsert_note(note, mtime, EMB.embed([c.text for c in note.chunks]))
@@ -31,7 +34,7 @@ def paths(store, ids):
 def test_upsert_then_fts_finds(store):
     add(store, "Inbox/home.md", "We live on Jalan Jasmin", mtime=5.0)
     [chunk] = store.get_chunks(store.fts_candidates("Jalan Jasmin", 5, None))
-    assert (chunk.note_path, chunk.heading_path, chunk.type) == ("Inbox/home.md", "", None)
+    assert (chunk.note_path, chunk.heading_path, chunk.type) == ("Inbox/home.md", "home", None)
     assert chunk.text == "We live on Jalan Jasmin" and chunk.frontmatter == {}
     assert paths(store, store.vec_candidates(vec("Jalan Jasmin"), 5, None)) == ["Inbox/home.md"]
     assert store.note_mtimes() == {"Inbox/home.md": 5.0}
@@ -216,19 +219,29 @@ def test_list_notes_since_with_time_component(store):
 
 
 def test_list_notes_without_updated_uses_mtime(store):
-    noon_june_2 = datetime(2026, 6, 2, 12).timestamp()  # local: the same day in any zone
-    add(store, "b.md", "x", mtime=noon_june_2)
+    add(store, "b.md", "x", mtime=NOON_JUNE_2)
     add(store, "c.md", "---\nupdated: 2026-06-03\n---\nx")
     add(store, "d.md", "---\nupdated: 2026-06-01T23:00:00\n---\nx")
-    # Same effective date as b.md: the path decides, whatever the time of day says.
+    # Same effective date as b.md, but an older mtime: b.md comes first.
     add(store, "a.md", "---\nupdated: 2026-06-02T01:00:00\n---\nx")
 
     def listed(since=None, until=None):
         return [n.path for n in store.list_notes(None, None, since, until, 10)]
 
-    assert listed() == ["c.md", "a.md", "b.md", "d.md"]
-    assert listed(since="2026-06-02", until="2026-06-02") == ["a.md", "b.md"]
-    assert store.list_notes(None, None, None, None, 10)[2].updated is None
+    assert listed() == ["c.md", "b.md", "a.md", "d.md"]
+    assert listed(since="2026-06-02", until="2026-06-02") == ["b.md", "a.md"]
+    assert store.list_notes(None, None, None, None, 10)[1].updated == "2026-06-02"
+
+
+def test_list_notes_sees_an_edit_that_left_updated_alone(store):
+    add(store, "Notes/Ideas.md", "---\nupdated: 2026-01-01\n---\nx", mtime=NOON_JUNE_2)
+    add(store, "Notes/Other.md", "---\nupdated: 2026-05-01T08:00:00\n---\nx")
+    listed = store.list_notes(None, None, None, None, 10)
+    assert [(n.path, n.updated) for n in listed] == [
+        ("Notes/Ideas.md", "2026-06-02"),
+        ("Notes/Other.md", "2026-05-01T08:00:00"),
+    ]
+    assert store.list_notes(None, None, "2026-06-01", None, 10) == listed[:1]
 
 
 def test_list_notes_mtime_date_is_local(store):

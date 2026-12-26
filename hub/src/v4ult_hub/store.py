@@ -326,11 +326,16 @@ class Store:
         until: str | None,
         limit: int,
     ) -> list[NoteMeta]:
-        """Newest effective date first: ``updated``, else the mtime's local date.
+        """Newest effective date first: the later of ``updated`` and the mtime's local date.
 
+        An edit by hand or in the dashboard leaves ``updated`` as it was, so it alone would hide
+        one. ``updated`` in the result is the effective date.
         ``since``/``until`` are inclusive; only their date part counts.
         """
-        effective = "COALESCE(substr(updated, 1, 10), date(mtime, 'unixepoch', 'localtime'))"
+        # The two-argument max() is NULL if either is.
+        effective = (
+            "max(COALESCE(substr(updated, 1, 10), ''), date(mtime, 'unixepoch', 'localtime'))"
+        )
         where: list[str] = []
         params: list = []
         if folder:
@@ -345,10 +350,11 @@ class Store:
             if value is not None:
                 where.append(clause)
                 params.append(value)
-        sql = "SELECT path, title, type, created, updated FROM notes"
+        shown = f"CASE substr(updated, 1, 10) WHEN {effective} THEN updated ELSE {effective} END"
+        sql = f"SELECT path, title, type, created, {shown} FROM notes"
         if where:
             sql += " WHERE " + " AND ".join(where)
-        sql += f" ORDER BY {effective} DESC, path LIMIT ?"
+        sql += f" ORDER BY {effective} DESC, mtime DESC, path LIMIT ?"
         return [NoteMeta(*row) for row in self._query(sql, [*params, limit])]
 
     def note_mtimes(self) -> dict[str, float]:

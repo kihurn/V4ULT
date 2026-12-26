@@ -49,7 +49,7 @@ def test_rrf_prefers_items_in_both_lists():
 
 def test_keyword_exact_name_hit(store):
     hit = core(store, "ramen")[0]
-    assert (hit.note_path, hit.heading, hit.via_link) == (RECIPE, "", False)
+    assert (hit.note_path, hit.heading, hit.via_link) == (RECIPE, "Ramen", False)
     assert hit.text == "ramen broth recipe with pork bones" and hit.frontmatter == {}
     assert hit.score == pytest.approx(2 / 61 * 0.8)  # Notes/ carries folder weight 0.8
 

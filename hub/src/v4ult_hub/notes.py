@@ -19,7 +19,7 @@ _FENCE = re.compile(r"\s*(`{3,}|~{3,})")
 
 
 CHUNK_CHARS = 600  # a chunk this long still fits the embedder's 512-token window
-CHUNKER_VERSION = "2"  # bump when chunks change, so the index is rebuilt
+CHUNKER_VERSION = "3"  # bump when chunks change, so the index is rebuilt
 _BULLET = re.compile(r"[-*] \S")
 
 
@@ -165,7 +165,8 @@ def _split_chunks(body: str, note_path: str = "") -> tuple[list[Chunk], str | No
     """Chunks by heading, each at most ``CHUNK_CHARS`` (a fenced block is never split).
 
     In a memory note each top-level bullet, with its continuation lines, is its own chunk,
-    headed by the note's title and embedded as ``<title>: <bullet>``.
+    headed by the note's title and embedded as ``<title>: <bullet>``. In other notes a chunk's
+    heading path starts with the filename and is embedded too, so a note is found by its name.
     """
     memory = is_memory_path(note_path)
     stem = note_path.rsplit("/", 1)[-1].removesuffix(".md")
@@ -179,8 +180,13 @@ def _split_chunks(body: str, note_path: str = "") -> tuple[list[Chunk], str | No
     in_bullet = False
 
     def chunk(text: str) -> Chunk:
-        path = " > ".join(name for _, name in headings)
-        return Chunk(path, text, extract_links(text))
+        names = [name for _, name in headings]
+        if memory or not stem:
+            return Chunk(" > ".join(names), text, extract_links(text))
+        if not names or fold_name(names[0]) != fold_name(stem):
+            names = [stem, *names]
+        path = " > ".join(names)
+        return Chunk(path, text, extract_links(text), f"{path}: {text}")
 
     def fact(text: str) -> Chunk:
         names = [name for _, name in headings]

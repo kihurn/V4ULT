@@ -12,7 +12,7 @@ def test_links_forms():
 
 def test_plain_note_single_chunk():
     n = parse_note("Inbox/idea.md", "just a thought about Cheras")
-    assert n.type is None and len(n.chunks) == 1 and n.chunks[0].heading_path == ""
+    assert n.type is None and len(n.chunks) == 1 and n.chunks[0].heading_path == "idea"
 
 
 def test_frontmatter_and_headings():
@@ -35,7 +35,10 @@ def test_aliases_parsed():
 
 def test_empty_sections_dropped_and_sibling_headings():
     n = parse_note("a.md", "# A\n## B\n\n## C\ntext\n# D\n#tag line\n")
-    assert [(c.heading_path, c.text) for c in n.chunks] == [("A > C", "text"), ("D", "#tag line")]
+    assert [(c.heading_path, c.text) for c in n.chunks] == [
+        ("A > C", "text"),
+        ("a > D", "#tag line"),
+    ]
 
 
 def test_hash_inside_code_fence_is_not_a_heading():
@@ -155,7 +158,15 @@ def test_memory_prose_follows_general_rule():
 def test_other_notes_keep_bullets_together():
     n = parse_note("Notes/list.md", "# List\n- a\n- b\n")
     assert _texts(n) == ["- a\n- b"]
-    assert n.chunks[0].embed_text == "- a\n- b"
+    assert n.chunks[0].embed_text == "List: - a\n- b"
+
+
+def test_sections_carry_the_filename():
+    n = parse_note("Notes/Project Ideas.md", "x\n# Mac Studio\n## Hardware\n128 GB\n")
+    assert [(c.heading_path, c.embed_text) for c in n.chunks] == [
+        ("Project Ideas", "Project Ideas: x"),
+        ("Project Ideas > Mac Studio > Hardware", "Project Ideas > Mac Studio > Hardware: 128 GB"),
+    ]
 
 
 def test_long_section_split_at_lines():
@@ -164,7 +175,7 @@ def test_long_section_split_at_lines():
     n = parse_note("Notes/x.md", "# Long\n" + section)
     assert len(n.chunks) > 1
     assert all(len(c.text) <= CHUNK_CHARS for c in n.chunks)
-    assert {c.heading_path for c in n.chunks} == {"Long"}
+    assert {c.heading_path for c in n.chunks} == {"x > Long"}
     assert "\n".join(_texts(n)) == section
 
 
