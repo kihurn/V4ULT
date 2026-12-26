@@ -1,0 +1,7 @@
+/* Folders, moving, pins and the trash. */
+.folders-heading{margin:18px 14px 6px;font-size:12px;font-weight:500;color:var(--text-faint)}
+.folders-trash{margin-top:14px}
+.move-list{margin-top:4px}
+.trash li{display:flex;align-items:center;gap:12px;min-height:52px;padding:8px 0 8px 14px}
+.trash .ghost{flex-shrink:0;font-weight:600}
+.notes.stack[data-elsewhere] .col-list{visibility:hidden}

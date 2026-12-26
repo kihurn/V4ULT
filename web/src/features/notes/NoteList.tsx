@@ -2,7 +2,7 @@ import { Plus, SquarePen, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { LocalDoc, Store } from '../../sync/db'
 import { plain } from '../search/searchLocal'
-import { blankDraft, displayTitle, folderOf, groupByDate, preview } from './notes'
+import { blankDraft, displayTitle, folderOf, groupByDate, isPinned, preview } from './notes'
 import { usePendingDelete } from './pendingDelete'
 import { useLive, usePresence } from '../../lib/presence'
 
@@ -37,7 +37,11 @@ export function NoteList({
         .sort((a, b) => b.modified - a.modified),
     [docs, folder, open, deleting.pending],
   )
-  const groups = useMemo(() => groupByDate(list), [list])
+  const groups = useMemo(() => {
+    const pinned = list.filter((d) => isPinned(d.text))
+    const rest = groupByDate(list.filter((d) => !isPinned(d.text)))
+    return pinned.length ? [{ label: 'Pinned', docs: pinned }, ...rest] : rest
+  }, [list])
   const [swiped, setSwiped] = useState<string | null>(null)
   const live = useLive()
   // A deleted row folds away before it goes; the toast stays for its own way out.

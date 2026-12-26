@@ -1,4 +1,5 @@
 import { stem } from '../reminders/reminders'
+import { matches } from './match'
 
 /** `text` without its Markdown marks, for showing as a snippet. */
 export const plain = (text: string) =>
@@ -25,27 +26,38 @@ export function queryWords(query: string): string[] {
 }
 
 /**
- * Keyword search over the local copy. Notes with every word come first, then notes with fewer of them; within
- * each, title hits first. A note with none of the words is not a hit.
+ * Keyword search over the local copy; a word matches only where a word starts. Notes with every word come
+ * first, then notes with fewer; within each, more whole words, then title hits. A note with none is not a hit.
  */
 export function searchLocal(docs: { path: string; text: string }[], query: string): LocalHit[] {
   const words = queryWords(query)
   if (!words.length) return []
-  const hits: (LocalHit & { found: number; inTitle: boolean })[] = []
+  const hits: (LocalHit & { found: number; whole: number; inTitle: boolean })[] = []
   for (const { path, text } of docs) {
     const title = stem(path)
-    const lowTitle = title.toLowerCase()
-    const low = text.toLowerCase()
-    const matched = words.filter((w) => lowTitle.includes(w) || low.includes(w))
-    if (!matched.length) continue
-    const at = low.indexOf(matched.find((w) => low.includes(w)) ?? '')
-    const raw = at < 0 ? text : text.slice(Math.max(0, at - 40), at + 80)
-    hits.push({ path, title, snippet: plain(raw), found: matched.length, inTitle: matched.every((w) => lowTitle.includes(w)) })
+    let found = 0
+    let whole = 0
+    let inTitle = true
+    let at = -1
+    for (const word of words) {
+      const named = matches(title, [word])
+      const written = matches(text, [word])
+      inTitle &&= named.length > 0
+      if (!named.length && !written.length) continue
+      found++
+      if (named.some((m) => m.whole) || written.some((m) => m.whole)) whole++
+      if (at < 0 && written.length) at = written[0].at
+    }
+    if (!found) continue
+    let raw = at < 0 ? text : text.slice(Math.max(0, at - 40), at + 80)
+    // A snippet starting inside a word must not make its tail look like a word's start.
+    if (at > 40 && /[A-Za-z0-9]/.test(text[at - 41])) raw = raw.replace(/^[A-Za-z0-9]+/, '')
+    hits.push({ path, title, snippet: plain(raw), found, whole, inTitle })
   }
   // Array.sort is stable: equal ranks keep the order given.
   return hits
-    .sort((a, b) => b.found - a.found || Number(b.inTitle) - Number(a.inTitle))
-    .map(({ found: _, inTitle: __, ...hit }) => hit)
+    .sort((a, b) => b.found - a.found || b.whole - a.whole || Number(b.inTitle) - Number(a.inTitle))
+    .map(({ found: _, whole: __, inTitle: ___, ...hit }) => hit)
 }
 
 /** Keyword hits first (hub snippet preferred), then hub hits that are not keyword hits. */

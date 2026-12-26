@@ -6,6 +6,7 @@ import { folderLabel, folderOf } from '../notes/notes'
 import { frontmatter, stem } from '../reminders/reminders'
 import { groupHits, plain, queryWords, searchLocal } from './searchLocal'
 import { useLive } from '../../lib/presence'
+import { matches } from './match'
 
 const isUnreachable = (error: unknown) =>
   error instanceof TypeError ||
@@ -16,9 +17,14 @@ type Result = { path: string; title: string; snippet: string }
 
 /** `text` with each query word wrapped in <mark>. */
 export function highlight(text: string, words: string[]): ReactNode[] {
-  if (!words.length) return [text]
-  const escaped = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-  return text.split(new RegExp(`(${escaped.join('|')})`, 'gi')).map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part))
+  const out: ReactNode[] = []
+  let from = 0
+  for (const { at, end } of matches(text, words)) {
+    out.push(text.slice(from, at), <mark key={at}>{text.slice(at, end)}</mark>)
+    from = end
+  }
+  out.push(text.slice(from))
+  return out
 }
 
 /** The result rows' buttons, in order: arrow keys move between them. */
@@ -62,7 +68,7 @@ export function SearchBox({ value, onChange }: { value: string; onChange: (value
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Escape') onChange('')
+          if (e.key === 'Escape' && value) (e.preventDefault(), onChange(''))
           else if (e.key === 'Enter') resultButtons()[0]?.click()
           else moveFocus(e, -1)
         }}

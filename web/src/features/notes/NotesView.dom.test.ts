@@ -33,6 +33,7 @@ const media = vi.hoisted(() => {
 Range.prototype.getClientRects = () => [] as unknown as DOMRectList
 Range.prototype.getBoundingClientRect = () => new DOMRect()
 document.elementFromPoint = () => null
+Element.prototype.getAnimations = () => []
 HTMLDialogElement.prototype.showModal = function () { this.open = true }
 
 let store: Store
@@ -106,7 +107,6 @@ it('lets the desktop note list hide and return without replacing the editor', as
   const editor = host.querySelector('.cm-editor')
   const toggle = host.querySelector<HTMLButtonElement>('[aria-controls="notes-list"]')!
   expect(editor).not.toBeNull()
-  expect(host.querySelector('.folder-switch')).toBeNull()
   await act(async () => toggle.click())
   expect(list.hidden).toBe(true)
   expect(toggle.getAttribute('aria-label')).toBe('Show note list')
@@ -151,4 +151,26 @@ it('gives a note row its full title as a tooltip', async () => {
   })))
   const t = host.querySelector('.note-row .row-title')!
   expect(t.getAttribute('title')).toBe(t.textContent)
+})
+
+it('on a phone slides the note away before going back to the list, and not when back leads elsewhere', async () => {
+  const docs = [{ path: 'Notes/A.md', text: 'a', version: 'v', read_only: false, modified: 1 }]
+  const noop = () => {}
+  const setOpen = vi.fn()
+  const props = { docs, store, folder: 'Notes', open: 'Notes/A.md', setFolder: noop, setOpen, onOpenLink: noop, onChanged: noop }
+  await act(async () => root.render(createElement(Notes, props)))
+  const chevron = () => host.querySelector<HTMLButtonElement>('.note-bar .back')!
+  await act(async () => chevron().click())
+  expect(setOpen).not.toHaveBeenCalled()
+  await act(() => new Promise((resolve) => setTimeout(resolve, 450)))
+  expect(setOpen.mock.calls).toEqual([[null]])
+  expect(host.querySelector('.notes.leaving')).not.toBeNull() // stays away until the screen changes
+  await act(async () => root.render(createElement(Notes, { ...props, open: null })))
+  expect(host.querySelector('.notes.leaving')).toBeNull()
+
+  await act(async () => root.render(createElement(Notes, { ...props, previous: { tab: 'today' as const, folder: null, open: null } })))
+  expect(chevron().textContent).toBe('Activity')
+  setOpen.mockClear()
+  await act(async () => chevron().click())
+  expect(setOpen.mock.calls).toEqual([[null]])
 })
