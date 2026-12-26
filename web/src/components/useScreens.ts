@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useRef, useState } from 'react'
 import { folderOf, isAssistant, shownFolder } from '../features/notes/notes'
-import type { Store } from '../sync/db'
+import { getStore } from '../sync/useSync'
 import type { Tab } from './Navigation'
 
 export type Screen = { tab: Tab; folder: string | null; open: string | null }
@@ -35,11 +35,9 @@ function load(): Entry[] {
  * holds only a position: the screens live here, where a rename or delete can rewrite them, and never in the URL.
  */
 export function useScreens({
-  store,
   docs,
   onTraverse,
 }: {
-  store: Pick<Store, 'onPath'> | null
   docs: { path: string }[]
   /** Back or Forward moved to another screen. */
   onTraverse: () => void
@@ -112,9 +110,13 @@ export function useScreens({
     return () => removeEventListener('popstate', pop)
   }, [])
 
-  useEffect(
-    () =>
-      store?.onPath((from, to) => {
+  // Listening before the app shows anything: drafts left by a killed app are renamed at launch.
+  useEffect(() => {
+    let leave = () => {}
+    let unmounted = false
+    void getStore().then((store) => {
+      if (unmounted) return
+      leave = store.onPath((from, to) => {
         stack.current = stack.current.map((e) => {
           if (e.open !== from || e.gone) return e
           if (to === null) return { ...e, gone: true as const }
@@ -123,9 +125,19 @@ export function useScreens({
         save()
         // A rename of the note on screen shows at once; a delete leaves the leaving to whoever deleted.
         if (to !== null) render()
-      }),
-    [store],
-  )
+      })
+    }, console.error)
+    return () => {
+      unmounted = true
+      leave()
+    }
+  }, [])
 
-  return { screen, previous: stack.current[at.current - 1] as Screen | undefined, go, back, replace }
+  // What back shows: deleted notes are passed over.
+  const previous: Screen | undefined = stack.current
+    .slice(0, at.current)
+    .reverse()
+    .find((e) => !e.open || (!e.gone && (!docs.length || docs.some((d) => d.path === e.open))))
+
+  return { screen, previous, go, back, replace }
 }

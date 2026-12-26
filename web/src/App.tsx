@@ -32,7 +32,6 @@ export default function App() {
   const [reminderDraft, setReminderDraft] = useState(EMPTY_REMINDER_DRAFT);
   const [missing, setMissing] = useState<string | null>(null);
   const { screen, previous, go, back, replace } = useScreens({
-    store,
     docs,
     onTraverse: () => (setQuery(""), setMissing(null)),
   });

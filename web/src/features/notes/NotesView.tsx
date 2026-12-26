@@ -60,7 +60,7 @@ function holdKeyboard() {
   setTimeout(() => el.remove(), 5000)
 }
 
-const TAB_NAMES = { today: 'Activity', reminders: 'Reminders', cleanup: 'Cleanup' }
+const TAB_NAMES = { today: 'Activity', notes: 'Notes', reminders: 'Reminders', assistant: 'Assistant', cleanup: 'Cleanup' }
 
 const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 
@@ -93,10 +93,11 @@ export function Notes({ docs, store, folder, open, previous, setFolder, setOpen,
   }
 
   const toList = !previous || (previous.tab === 'notes' && !previous.open)
+  const before = previous?.tab === 'notes' ? docs.find((d) => d.path === previous.open) : undefined
   const backLabel = toList
     ? folderLabel(previous ? shownFolder(previous.folder) : shown)
-    : previous.tab === 'notes' || previous.tab === 'assistant'
-      ? 'Back'
+    : before
+      ? displayTitle(before)
       : TAB_NAMES[previous.tab]
 
   // Phone back slides the note away first; it closes (and a draft is named or dropped) once it is gone.
@@ -209,6 +210,8 @@ export function Notes({ docs, store, folder, open, previous, setFolder, setOpen,
     <div
       className={`notes ${wide ? 'wide' : ''} ${stack ? 'stack' : ''} ${leaving ? 'leaving' : ''}`}
       data-dir={dir}
+      // Back leads elsewhere than the list: a swipe must not show the list on the way.
+      data-elsewhere={!toList || undefined}
       style={stack ? ({ '--under-top': `${under.current.top}px` } as CSSProperties) : undefined}
     >
       <div id="notes-list" ref={listCol} className="col col-list" hidden={wide && listHidden} inert={stack} aria-hidden={stack || undefined}>

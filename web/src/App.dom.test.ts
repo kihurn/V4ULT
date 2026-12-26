@@ -298,3 +298,22 @@ it('keeps a memory note in the trash and says why it cannot be restored here', a
   expect(document.querySelector('dialog')!.textContent).toContain('can’t be restored here')
   expect(named('Restore')).toBeDefined()
 })
+
+it('follows a draft named at launch, rather than keeping its Untitled name', async () => {
+  await store.change((c) => c.docs.put({ path: 'Notes/Untitled.md', text: 'Left open', version: '', read_only: false, modified: 1, draft: true }))
+  history.replaceState({ nav: 0 }, '')
+  sessionStorage.setItem('v4ult.screens', JSON.stringify([{ tab: 'notes', folder: 'Notes', open: 'Notes/Untitled.md' }]))
+  await mount()
+  expect(openTitle()).toBe('Left open')
+  expect(sessionStorage.getItem('v4ult.screens')).not.toContain('Untitled')
+})
+
+it('names the previous screen on the back button, and goes there', async () => {
+  await seed('Alpha', 'Beta')
+  await mount()
+  await press(named('Notes'))
+  await press(row('Alpha'))
+  await press(row('Beta'))
+  await press(named('Back to Alpha'))
+  expect(openTitle()).toBe('Alpha')
+})
