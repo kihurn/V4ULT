@@ -108,6 +108,7 @@ test('on a phone the pill never covers the formatting actions', async ({ browser
   // Editing: the pill is out of the way, and every action gets its own tap.
   await expect(pill).toBeHidden()
   for (const button of await page.locator('.note-tools button').all()) {
+    await button.scrollIntoViewIfNeeded() // the bar scrolls sideways
     const box = (await button.boundingBox())!
     const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('button')?.textContent ?? '', [box.x + box.width / 2, box.y + box.height / 2])
     expect(hit).toBe(await button.textContent())

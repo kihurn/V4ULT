@@ -211,7 +211,7 @@ export function Cleanup({
     // The hub sends this one as the folder's name and a bare count.
     const inbox = item.kind === 'inbox_waiting'
     const name = inbox
-      ? `${item.detail} inbox ${item.detail === '1' ? 'note is' : 'notes are'} over a week old`
+      ? `${item.detail} ${item.detail === '1' ? 'item has' : 'items have'} waited in the inbox for over a week`
       : item.title || stem(item.path)
     return (
       <li key={item.id} className="reminder suggestion">

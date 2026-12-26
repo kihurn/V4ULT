@@ -5,13 +5,16 @@ import { categoryOf, localDay } from '../reminders/reminders'
 /** A date alone is a local day: `new Date('2026-12-01')` would be UTC midnight. */
 const parse = (iso: string) => new Date(iso.length === 10 ? `${iso}T00:00:00` : iso)
 
+/** Shown for an event with no title; never saved as one. */
+export const UNTITLED = 'Untitled event'
+
 export type Span = { first: string; last: string; start: Date; end: Date }
 
 /** An event as this app knows it: an older hub also says `urgent` and `holiday`, and may leave `notify` out. */
 export const normalize = (event: CalendarEvent): CalendarEvent => ({
   ...event,
   // iCloud allows an event with no title; a blank row would read as a glitch.
-  title: event.title?.trim() || 'Untitled event',
+  title: event.title?.trim() || UNTITLED,
   // `urgent` was a kind of deadline.
   category: (event.category as string) === 'urgent' ? 'deadline' : categoryOf(event.category),
   notify: event.notify ?? true,

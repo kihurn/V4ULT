@@ -355,10 +355,10 @@ it.each([404, 405])('shows nothing on a hub without proposals (%i)', async (stat
   expect(alertText()).toBe('')
 })
 
-it('says plainly that inbox notes are old', async () => {
+it('says plainly that inbox items are old', async () => {
   items = [{ id: 'i', kind: 'inbox_waiting', path: 'inbox', title: 'inbox', detail: '2', fixable: false }]
   await cleanup()
-  expect(host.querySelector('.reminder-open')!.textContent).toBe('2 inbox notes are over a week old')
+  expect(host.querySelector('.reminder-open')!.textContent).toBe('2 items have waited in the inbox for over a week')
 })
 
 it('says a missing note is not on this device', async () => {

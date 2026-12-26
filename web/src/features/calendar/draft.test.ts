@@ -91,3 +91,8 @@ it.each([
 ])('explains %o plainly', (error, said) => {
   expect(writeFailure(error)).toContain(said)
 })
+
+it('leaves the title blank for an event that has none, so the stand-in is never saved', () => {
+  const untitled = { ...event('2026-12-30', '2026-12-31', true), title: 'Untitled event' }
+  expect(toDraft(untitled).title).toBe('')
+})

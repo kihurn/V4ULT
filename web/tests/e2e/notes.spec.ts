@@ -87,11 +87,8 @@ test('Tab indents Notes list markers and Enter continues them one line at a time
   await page.keyboard.press('Enter')
   await page.keyboard.press('Enter')
   await page.keyboard.type('Done')
-  await page.keyboard.press('Escape')
-  await page.keyboard.press('Tab')
-  await expect(editor).not.toBeFocused()
-
-  await page.getByRole('button', { name: 'Back' }).click()
+  await page.keyboard.press('Escape') // back to the list
+  await expect(editor).toHaveCount(0)
   await expect.poll(() => vaultText(request, path), { timeout: 30_000 }).toBe(initial + '\n- Next\nDone')
 })
 

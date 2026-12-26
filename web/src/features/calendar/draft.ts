@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import * as api from '../../lib/api'
 import { localDay } from '../reminders/reminders'
-import { clock, span } from './calendar'
+import { clock, span, UNTITLED } from './calendar'
 
 export type EventDraft = {
   title: string
@@ -61,7 +61,7 @@ export function toDraft(e: {
   // A timed one may end at midnight: the form says the day of that 00:00, not the day before.
   const lastDay = e.all_day ? last : timedEnd ? localDay(end) : first
   return {
-    title: e.title,
+    title: e.title === UNTITLED ? '' : e.title,
     date: first,
     endDate: lastDay > first ? lastDay : '',
     allDay: e.all_day,
