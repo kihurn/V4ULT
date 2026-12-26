@@ -390,8 +390,8 @@ the dashboard listener only.
 ## iCloud Calendar
 
 The hub reads iCloud Calendar over CalDAV, and writes to it only what the user asks for in
-the dashboard. Every calendar the account can read is checked every 5 minutes, 30 days back to 90 days ahead. A calendar whose ctag
-has not changed is not fetched again, except once an hour. `POST /app/v1/calendar/sync`
+the dashboard. Every calendar the account can read is checked every 5 minutes, 30 days back
+to 365 days ahead. A calendar whose ctag has not changed is not fetched again, except once an hour. `POST /app/v1/calendar/sync`
 asks for a check now; the dashboard sends it when it opens or comes back to the front. A
 request within a minute of the last check is ignored.
 
@@ -413,7 +413,7 @@ request within a minute of the last check is ignored.
   move to another calendar. Changing or deleting an event with attendees may make iCloud
   notify them.
 - New events go to `V4ULT_HUB_CALENDAR_DEFAULT` (`Events`), else the first writable calendar.
-  An event outside the window of 30 days back to 90 ahead is written, but leaves the list at
+  An event outside the window of 30 days back to 365 ahead is written, but leaves the list at
   the next sync.
 - Agents can only propose events: the MCP tool `propose_calendar_events` or
   `POST /vault/v1/calendar/proposals`. Nothing reaches iCloud until the user accepts it

@@ -13,7 +13,7 @@ def kl(day, hour=0, minute=0):
 
 
 NOW = kl(1, 9)
-WINDOW = (NOW - timedelta(days=30), NOW + timedelta(days=90))
+WINDOW = (NOW - timedelta(days=30), NOW + timedelta(days=365))
 
 
 def vevent(uid="a", summary="Lunch", start="20261203T140000", end=None, extra=""):
@@ -115,7 +115,7 @@ def test_an_endless_rule_stays_inside_the_window():
     found = starts(ics(vevent(start="20200101T100000", extra="RRULE:FREQ=DAILY")))
     assert found[0] == datetime(2026, 11, 1, 10, tzinfo=KL)
     assert WINDOW[0] <= found[0] and found[-1] < WINDOW[1]
-    assert len(found) == 120
+    assert len(found) == 395
 
 
 @pytest.mark.parametrize("frequency", ["SECONDLY", "MINUTELY", "HOURLY"])
@@ -129,7 +129,7 @@ def test_many_occurrences_a_day_are_kept_up_to_a_limit():
         hours = ",".join(str(hour) for hour in range(per_day))
         return ics(vevent(start="20261101T000000", extra=f"RRULE:FREQ=DAILY;BYHOUR={hours}"))
 
-    assert len(starts(daily(20))) > 2000
+    assert len(starts(daily(8))) > 3000
     with pytest.raises(ValueError):
         occurrences(daily(24).replace("BYHOUR", "BYMINUTE=0,30;BYHOUR"), *WINDOW)
 

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import sqlite3
+from datetime import timedelta
 from urllib.parse import urlparse
 from xml.sax.saxutils import escape
 
@@ -246,6 +247,13 @@ def test_create_is_conditional_shown_at_once_and_survives_a_sync(hub, cloud):
     assert b"DTSTART:20261204T020000Z" in sent
     assert hub.events() == [event]
     assert hub.sync() == [event]
+
+
+def test_an_event_most_of_a_year_ahead_stays_after_a_sync(hub, cloud):
+    hub.sync()
+    start = (NOW + timedelta(days=360)).isoformat()
+    made = hub.client.post(EVENTS, json=body(start=start, end=None)).json()
+    assert hub.sync() == [made]
 
 
 def test_create_all_day(hub, cloud):

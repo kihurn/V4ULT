@@ -66,8 +66,8 @@ _SLOWEST_S = 6 * 3600.0
 _AGAIN_S = 60.0  # a sync asked for sooner after the last try is ignored
 
 _PAST = timedelta(days=30)
-_AHEAD = timedelta(days=90)
-_MOST = 3000  # occurrences of one calendar object in the window; past that it is nonsense
+_AHEAD = timedelta(days=365)
+_MOST = 4000  # occurrences of one calendar object in the window; expanding more is too slow
 # Wide enough to hold any one event: for reading a single object that does not repeat.
 _EVER = (datetime(1900, 1, 1, tzinfo=_ZONE), datetime(2200, 1, 1, tzinfo=_ZONE))
 

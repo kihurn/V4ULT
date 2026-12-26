@@ -323,8 +323,8 @@ def build_mcp(core: HubCore) -> MCPServer:
     def calendar_events(start: str, end: str, category: str | None = None) -> dict[str, Any]:
         """The user's calendar between two ISO dates or times (a date as ``end`` is included).
 
-        ``category``: event or deadline. Only about 30 days back to 90 ahead
-        is known. ``error`` set means the events may be old or incomplete.
+        ``category``: event or deadline. Only about 30 days back to a year
+        ahead is known. ``error`` set means the events may be old or incomplete.
         """
         found = core.calendar.listing(start, end, category)
         events = [{name: event[name] for name in _EVENT_FIELDS} for event in found["events"]]
