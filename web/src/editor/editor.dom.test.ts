@@ -297,8 +297,9 @@ describe('formatting in the note header', () => {
       (q: string) => ({ matches: q === '(pointer: coarse)', media: q, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList,
     )
   const press = (el: Element) => {
-    const down = new Event('pointerdown', { bubbles: true, cancelable: true })
+    const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
     act(() => void el.dispatchEvent(down))
+    act(() => (el as HTMLElement).click())
     return down
   }
   it('shows only while editing; its buttons keep the focus, Done lets it go', async () => {

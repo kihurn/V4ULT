@@ -1,0 +1,26 @@
+/* The editor's formatting bar, images and table actions. */
+.note-format{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:2px;margin:0 0 6px;padding:4px;border-radius:12px;background:var(--card);box-shadow:inset 0 1px 0 #ffffff12,inset 0 0 0 1px var(--edge)}
+.note-format button{width:30px;height:30px;border-radius:8px;background:none;display:inline-flex;align-items:center;justify-content:center;color:var(--text-unit);transition:transform 120ms var(--ease-out),background-color 120ms ease}
+.note-format button:active{transform:scale(.92);background:#ffffff14}
+@media(hover:hover) and (pointer:fine){.note-format button:hover,.cm-table-actions button:enabled:hover{background:#ffffff12;color:var(--text)}}
+
+.note-tools-scroll{display:flex;gap:2px;min-width:0;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain}
+.note-tools-scroll::-webkit-scrollbar{display:none}
+.note-tools .note-tools-scroll button,.note-tools .done{flex:none}
+.note-tools-scroll button{width:40px}
+
+.cm-image{display:inline-block;max-width:100%;vertical-align:top}
+.cm-image img{display:block;max-width:100%;height:auto;margin:4px 0;border-radius:12px}
+.cm-image-missing{display:inline-block;padding:6px 12px;border-radius:10px;box-shadow:inset 0 0 0 1px var(--edge);color:var(--text-faint);font-size:14px}
+.cm-image-remote{color:var(--text);text-decoration:underline;text-decoration-color:var(--text-dim);text-underline-offset:3px;overflow-wrap:anywhere}
+.cm-uploading{display:inline-block;margin:0 4px;padding:0 10px;border-radius:999px;background:#ffffff0f;color:var(--text-dim);font-size:13px;animation:editor-in 160ms var(--ease-out)}
+.cm-strike{text-decoration:line-through;color:var(--text-dim)}
+
+.cm-table-actions{display:flex;flex-wrap:wrap;gap:6px;padding:6px 0 10px;animation:editor-in 140ms var(--ease-out)}
+.cm-table-actions button{min-height:30px;padding:0 10px;border-radius:999px;background:#ffffff0d;box-shadow:inset 0 0 0 1px var(--hairline);color:var(--text-dim);font-size:13px;font-weight:600;transition:transform 120ms var(--ease-out),background-color 120ms ease}
+.cm-table-actions button:active{transform:scale(.96)}
+.cm-table-actions button:disabled{opacity:.35;cursor:default}
+@media(pointer:coarse){.cm-table-actions button{min-height:36px}}
+
+@keyframes editor-in{from{opacity:0;transform:translateY(2px)}}
+@media(prefers-reduced-motion:reduce){.cm-uploading,.cm-table-actions{animation:none}}

@@ -2,11 +2,14 @@ import { syntaxTree } from '@codemirror/language'
 import type { SyntaxNode } from '@lezer/common'
 import { type EditorState, type Extension, type Range, StateEffect, StateField } from '@codemirror/state'
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from '@codemirror/view'
+import { embedSource, imageSource } from '../lib/attachments'
 import { CHECKBOX } from './checkbox'
+import { ImageWidget } from './images'
 import { keyboard } from './keyboard'
 
 const hide = Decoration.replace({})
 const dim = Decoration.mark({ class: 'cm-mark-dim' })
+const STRIKE = /~~(?=\S)(.+?)~~/g
 const WIKI = /\[\[([^\]\n]+?)\]\]/g
 
 /** Lines (1-based) that hold a cursor or part of a selection. */
@@ -290,13 +293,22 @@ class CheckboxWidget extends WidgetType {
 
 /** A GFM separator row: `| --- | :---: |`. */
 const SEPARATOR = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/
+/** Where each cell of a row lies. A pipe after an odd number of backslashes is part of its cell. */
+export function splitRow(line: string) {
+  const end = line.trimEnd().length
+  const start = line.length - line.trimStart().length
+  const edges: number[] = []
+  for (let i = 0, escaped = false; i < end; i++) {
+    if (line[i] === '|' && !escaped) edges.push(i)
+    escaped = line[i] === '\\' && !escaped
+  }
+  const closed = edges.length > 0 && edges[edges.length - 1] === end - 1
+  if (edges[0] !== start) edges.unshift(start - 1)
+  if (!closed || edges.length === 1) edges.push(end)
+  return edges.slice(1).map((to, i) => ({ from: edges[i] + 1, to }))
+}
 const cells = (line: string) =>
-  line
-    .trim()
-    .replace(/^\|/, '')
-    .replace(/\|$/, '')
-    .split('|')
-    .map((c) => c.trim().replace(/[*_`]/g, ''))
+  splitRow(line).map((c) => line.slice(c.from, c.to).trim().replace(/\\\|/g, '|').replace(/[*_`]/g, ''))
 
 /** A Markdown table drawn as a table. Display only: the note keeps its pipes, and a tap edits them. */
 class TableWidget extends WidgetType {
@@ -350,21 +362,28 @@ class TableWidget extends WidgetType {
   }
 }
 
-function tableDeco(state: EditorState): DecorationSet {
-  const { doc, selection } = state
+/** The Markdown tables below the properties, as whole lines. */
+export function tableBlocks(state: EditorState) {
+  const { doc } = state
   const fm = frontmatterEnd(state)
-  const out: Range<Decoration>[] = []
+  const out: { from: number; to: number }[] = []
   for (let n = fm === null ? 1 : doc.lineAt(fm).number + 1; n < doc.lines; n++) {
     const head = doc.line(n)
     if (!head.text.includes('|') || !SEPARATOR.test(doc.line(n + 1).text) || inCode(state, head.from)) continue
     let last = n + 1
     while (last < doc.lines && doc.line(last + 1).text.includes('|') && doc.line(last + 1).text.trim()) last++
-    const from = head.from
-    const to = doc.line(last).to
-    // Where the cursor is, the pipes show, as with every other mark.
-    const editing = !state.readOnly && selection.ranges.some((r) => r.from <= to && r.to >= from)
-    if (!editing) out.push(Decoration.replace({ widget: new TableWidget(doc.sliceString(from, to)), block: true }).range(from, to))
+    out.push({ from: head.from, to: doc.line(last).to })
     n = last
+  }
+  return out
+}
+
+function tableDeco(state: EditorState): DecorationSet {
+  const out: Range<Decoration>[] = []
+  for (const { from, to } of tableBlocks(state)) {
+    // Where the cursor is, the pipes show, as with every other mark.
+    const editing = !state.readOnly && state.selection.ranges.some((r) => r.from <= to && r.to >= from)
+    if (!editing) out.push(Decoration.replace({ widget: new TableWidget(state.doc.sliceString(from, to)), block: true }).range(from, to))
   }
   return Decoration.set(out)
 }
@@ -399,7 +418,7 @@ function inCode(state: EditorState, pos: number) {
   return false
 }
 
-function decorate(view: EditorView, fmEnd: number | null): DecorationSet {
+function decorate(view: EditorView, fmEnd: number | null, path: string): DecorationSet {
   const { state } = view
   const active = activeLines(state)
   const out: Range<Decoration>[] = []
@@ -409,6 +428,8 @@ function decorate(view: EditorView, fmEnd: number | null): DecorationSet {
     out.push((active.has(lineOf(from)) ? dim : hide).range(from, to))
   }
   const skip = fmEnd ?? -1
+  // A picture shows its Markdown only while it is being edited.
+  const shown = (pos: number) => state.readOnly || !active.has(lineOf(pos))
 
   for (const { from, to } of view.visibleRanges) {
     syntaxTree(state).iterate({
@@ -418,7 +439,14 @@ function decorate(view: EditorView, fmEnd: number | null): DecorationSet {
         if (n.to <= skip) return false
         const name = n.name
         // `[x]` and `[[x]]` parse as Links without a URL; they are checkboxes and wiki links, handled below.
-        if (name === 'Link' && !n.node.getChild('URL')) return false
+        if ((name === 'Link' || name === 'Image') && !n.node.getChild('URL')) return false
+        if (name === 'Image' && shown(n.from) && lineOf(n.from) === lineOf(n.to)) {
+          const url = n.node.getChild('URL')!
+          const [open, close] = n.node.getChildren('LinkMark')
+          const { url: src, remote } = imageSource(path, state.sliceDoc(url.from, url.to).replace(/^<|>$/g, ''))
+          out.push(Decoration.replace({ widget: new ImageWidget(state.sliceDoc(open.to, close.from), src, remote) }).range(n.from, n.to))
+          return false
+        }
         if (/^ATXHeading[1-6]$/.test(name)) {
           out.push(Decoration.line({ class: `cm-h cm-h${name.slice(-1)}` }).range(state.doc.lineAt(n.from).from))
         } else if (name === 'HeaderMark') {
@@ -461,10 +489,26 @@ function decorate(view: EditorView, fmEnd: number | null): DecorationSet {
         const marker = /^(\s*)((?:[-*+]|\d+[.)])\s+)\[/.exec(line.text)!
         mark(line.from + marker[1].length, line.from + marker[1].length + marker[2].length)
       }
+      for (const m of line.text.matchAll(STRIKE)) {
+        const start = line.from + m.index!
+        if (inCode(state, start)) continue
+        const end = start + m[0].length
+        out.push(Decoration.mark({ class: 'cm-strike' }).range(start + 2, end - 2))
+        mark(start, start + 2)
+        mark(end - 2, end)
+      }
       for (const m of line.text.matchAll(WIKI)) {
         const start = line.from + m.index!
         if (inCode(state, start)) continue
         const [target, label] = m[1].split('|')
+        if (line.text[m.index! - 1] === '!' && /\.(png|jpe?g|gif|webp)$/i.test(target.trim())) {
+          if (shown(start)) {
+            const { url } = embedSource(path, target.trim())
+            const alt = label && !/^\d+(x\d+)?$/.test(label) ? label : target.trim()
+            out.push(Decoration.replace({ widget: new ImageWidget(alt, url) }).range(start - 1, start + m[0].length))
+          }
+          continue
+        }
         const open = 2 + (label === undefined ? 0 : target.length + 1)
         const inner = start + open
         const end = start + m[0].length
@@ -477,15 +521,15 @@ function decorate(view: EditorView, fmEnd: number | null): DecorationSet {
   return Decoration.set(out, true)
 }
 
-const marks = ViewPlugin.fromClass(
+const marks = (path: string) => ViewPlugin.fromClass(
   class {
     decorations: DecorationSet
     constructor(view: EditorView) {
-      this.decorations = decorate(view, frontmatterEnd(view.state))
+      this.decorations = decorate(view, frontmatterEnd(view.state), path)
     }
     update(u: ViewUpdate) {
       if (u.docChanged || u.selectionSet || u.viewportChanged || syntaxTree(u.startState) !== syntaxTree(u.state) || u.transactions.some((t) => t.effects.length)) {
-        this.decorations = decorate(u.view, frontmatterEnd(u.state))
+        this.decorations = decorate(u.view, frontmatterEnd(u.state), path)
       }
     }
   },
@@ -556,13 +600,13 @@ const theme = EditorView.baseTheme({
 })
 
 /** Obsidian-style live preview. `onOpenLink` gets the target of a tapped `[[wiki link]]`. */
-export function livePreview(onOpenLink: (target: string) => void): Extension {
+export function livePreview(onOpenLink: (target: string) => void, path = ''): Extension {
   return [
     frontmatter,
     tables,
     title,
     hints,
-    marks,
+    marks(path),
     theme,
     // The note scrolls under its pinned bar, so a little room at the top; while editing, room for iOS's form bar.
     EditorView.scrollMargins.of(() => ({ top: 16, bottom: keyboard.inset + 24 })),
