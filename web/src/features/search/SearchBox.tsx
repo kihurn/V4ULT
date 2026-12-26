@@ -62,7 +62,7 @@ export function SearchBox({ value, onChange }: { value: string; onChange: (value
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Escape') onChange('')
+          if (e.key === 'Escape' && value) (e.preventDefault(), onChange(''))
           else if (e.key === 'Enter') resultButtons()[0]?.click()
           else moveFocus(e, -1)
         }}

@@ -109,7 +109,20 @@ export class Changes {
 export class Store {
   private readonly listeners = new Set<() => void>()
 
+  private readonly pathListeners = new Set<(from: string, to: string | null) => void>()
+
   constructor(private readonly db: IDBPDatabase<Schema>) {}
+
+  /** `listener` hears a note renamed (`to`) or gone (null) through this instance. Returns how to leave. */
+  onPath = (listener: (from: string, to: string | null) => void) => {
+    this.pathListeners.add(listener)
+    return () => void this.pathListeners.delete(listener)
+  }
+
+  private async relocate(work: (changes: Changes) => Promise<[string, string | null] | void>) {
+    const moved = await this.change(work)
+    if (moved) this.pathListeners.forEach((listener) => listener(...moved))
+  }
 
   get = (path: string) => this.db.get('docs', path)
   docs = () => this.db.getAll('docs')
@@ -164,18 +177,22 @@ export class Store {
 
   /** The draft is closed: drop it when `to` is null, else name it `to` and let it sync. */
   finishDraft(path: string, to: string | null): Promise<void> {
-    return this.change(async (c) => {
+    return this.relocate(async (c) => {
       const doc = await c.docs.get(path)
       if (!doc?.draft) return
       const entry = await c.outbox.get(path)
       if (to !== null && to !== path && ((await c.docs.get(to)) || (await c.pending(to)))) throw new Error(`${to} is taken`)
       await c.docs.delete(path)
-      if (to === null) return void (entry && (await c.outbox.delete(path)))
+      if (to === null) {
+        if (entry) await c.outbox.delete(path)
+        return [path, null]
+      }
       const { draft: _, ...rest } = doc
       await c.docs.put({ ...rest, path: to })
       if (to === path) return
       if (entry) await c.rekey(entry, to)
       await c.renamed(path, to)
+      return [path, to]
     })
   }
 
@@ -212,7 +229,7 @@ export class Store {
   }
 
   queueDelete(path: string): Promise<void> {
-    return this.change(async (c) => {
+    return this.relocate(async (c) => {
       path = await c.resolve(path)
       const entry = await c.outbox.get(path)
       if (entry?.op === 'move') return // nothing is at this name any more
@@ -229,12 +246,13 @@ export class Store {
       } else {
         await c.queue(path, entry, { op: 'delete', base: entry ? entry.base : doc!.version })
       }
+      return [path, null]
     })
   }
 
   /** Rejects if `to` is in use. */
   queueMove(path: string, to: string): Promise<void> {
-    return this.change(async (c) => {
+    return this.relocate(async (c) => {
       path = await c.resolve(path)
       const doc = await c.docs.get(path)
       if (!doc || path === to) return
@@ -257,6 +275,7 @@ export class Store {
         // Unsent changes follow the rename.
         if (entry) await c.queue(to, { tried: entry.tried }, { op: 'put', text: doc.text, base })
       }
+      return [path, to]
     })
   }
 }

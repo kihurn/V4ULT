@@ -13,11 +13,14 @@ import { Navigation, type Tab } from "./components/Navigation";
 import { PixelBackground } from "./components/PixelBackground";
 import { useAppUpdate } from "./lib/appUpdate";
 import { useOpenRequest } from "./lib/openRequest";
+import { useEscape } from "./components/useEscape";
+import { useScreens } from "./components/useScreens";
 
 const TAB_ORDER: Tab[] = ["today", "notes", "reminders", "assistant", "cleanup"];
 import type { Store } from "./sync/db";
 import { getStore, useSync } from "./sync/useSync";
 import "./styles/screens.css";
+import "./styles/organise.css";
 
 export default function App() {
   const sync = useSync();
@@ -25,14 +28,21 @@ export default function App() {
   const calendar = useCalendar();
   const wide = useWide();
   const [store, setStore] = useState<Store | null>(null);
-  const [tab, setTab] = useState<Tab>("today");
-  // Screens slide in from the side of the tab they come from.
-  const [tabDir, setTabDir] = useState<"next" | "prev" | undefined>();
-  const [folder, setFolder] = useState<string | null>(null);
-  const [open, setOpen] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [reminderDraft, setReminderDraft] = useState(EMPTY_REMINDER_DRAFT);
   const [missing, setMissing] = useState<string | null>(null);
+  const { screen, previous, go, back, replace } = useScreens({
+    store,
+    docs,
+    onTraverse: () => (setQuery(""), setMissing(null)),
+  });
+  const { tab, folder, open } = screen;
+  useEscape({ query, clearSearch: () => (setQuery(""), (document.activeElement as HTMLElement | null)?.blur()), back });
+  const setOpen = (path: string | null) => (path === null ? back() : go({ open: path }));
+  // Screens slide in from the side of the tab they come from.
+  const [moved, setMoved] = useState<{ tab: Tab; dir?: "next" | "prev" }>({ tab });
+  if (moved.tab !== tab)
+    setMoved({ tab, dir: TAB_ORDER.indexOf(tab) > TAB_ORDER.indexOf(moved.tab) ? "next" : "prev" });
   // A note shows in an editor: a new build waits for it to close.
   const editorOpen =
     !query.trim() &&
@@ -88,9 +98,7 @@ export default function App() {
   function openNote(path: string) {
     if (sync.conflicts.includes(path)) sync.dismissConflict(path);
     setQuery("");
-    if (isAssistant(path)) setTab("assistant");
-    else (setTab("notes"), setFolder(folderOf(path)));
-    setOpen(path);
+    go(isAssistant(path) ? { tab: "assistant", open: path } : { tab: "notes", folder: folderOf(path), open: path });
   }
 
   function openLink(target: string) {
@@ -116,7 +124,7 @@ export default function App() {
         <header className="app-top">
           {(tab === "today" || tab === "notes" || tab === "reminders") && <SearchBox value={query} onChange={setQuery} />}
         </header>
-        <main className="app-main" data-dir={tabDir}>
+        <main className="app-main" data-dir={moved.dir}>
           {query.trim() ? (
             <SearchResults query={query} docs={docs} onOpen={openNote} />
           ) : tab === "today" ? (
@@ -127,7 +135,8 @@ export default function App() {
               store={store}
               folder={folder}
               open={open && !isAssistant(open) ? open : null}
-              setFolder={setFolder}
+              previous={previous}
+              setFolder={(f) => go({ folder: f, open: null })}
               setOpen={setOpen}
               onOpenLink={openLink}
               onChanged={sync.syncNow}
@@ -153,14 +162,13 @@ export default function App() {
           tab={tab}
           onChange={(next) => {
             setQuery("");
-            if (next !== tab) setTabDir(TAB_ORDER.indexOf(next) > TAB_ORDER.indexOf(tab) ? "next" : "prev");
-            setTab(next);
+            go({ tab: next });
           }}
         />
       </div>
       {updateReady && editorOpen && (
         // Closing the note is enough: with no editor open, the new build loads.
-        <button type="button" className="update-pill chrome" onClick={() => setOpen(null)}>
+        <button type="button" className="update-pill chrome" onClick={() => replace({ open: null })}>
           Update ready
         </button>
       )}

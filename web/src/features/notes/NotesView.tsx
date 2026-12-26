@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { ChevronDown, PanelLeftClose, PanelLeftOpen, Plus } from 'lucide-react'
 import { Dialog } from '../../components/Dialog'
+import type { Screen } from '../../components/useScreens'
 import { DotText } from '../../components/DotText'
 import type { LocalDoc, Store } from '../../sync/db'
 import { nameFromFirstLine } from '../../sync/names'
@@ -31,6 +32,8 @@ type Props = {
   store: Store
   folder: string | null
   open: string | null
+  /** Where back goes, for the back button's label; absent means the list. */
+  previous?: Screen
   setFolder: (folder: string | null) => void
   setOpen: (path: string | null) => void
   onOpenLink: (target: string) => void
@@ -54,9 +57,11 @@ function holdKeyboard() {
   setTimeout(() => el.remove(), 5000)
 }
 
+const TAB_NAMES = { today: 'Activity', reminders: 'Reminders', cleanup: 'Cleanup' }
+
 const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 
-export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLink, onChanged }: Props) {
+export function Notes({ docs, store, folder, open, previous, setFolder, setOpen, onOpenLink, onChanged }: Props) {
   const wide = useWide()
   const shown = shownFolder(folder)
   const listed = useMemo(() => docs.filter((d) => !isTask(d.path)), [docs])
@@ -70,7 +75,10 @@ export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLin
   // A note made with the pen opens ready to type.
   const fresh = useRef<string | null>(null)
   const doc = open ? docs.find((d) => d.path === open) : undefined
-  const [leaving, setLeaving] = useState(false)
+  // Tied to the note it started on: it stays slid away until another screen arrives.
+  const [leavingPath, setLeaving] = useState<string | null>(null)
+  if (leavingPath !== null && leavingPath !== open) setLeaving(null)
+  const leaving = leavingPath !== null && leavingPath === open
   const listCol = useRef<HTMLDivElement>(null)
   const noteCol = useRef<HTMLDivElement>(null)
   const scrim = useRef<HTMLDivElement>(null)
@@ -81,29 +89,39 @@ export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLin
     if (!wide && listCol.current) under.current = { scroll: scrollY, top: listCol.current.getBoundingClientRect().top }
   }
 
+  const toList = !previous || (previous.tab === 'notes' && !previous.open)
+  const backLabel = toList
+    ? folderLabel(previous ? shownFolder(previous.folder) : shown)
+    : previous.tab === 'notes' || previous.tab === 'assistant'
+      ? 'Back'
+      : TAB_NAMES[previous.tab]
+
   // Phone back slides the note away first; it closes (and a draft is named or dropped) once it is gone.
   const back = () => {
-    if (wide || reduced() || !noteCol.current) return setOpen(null)
+    if (wide || reduced() || !toList || !noteCol.current) return setOpen(null)
     settle([noteCol.current, listCol.current, scrim.current]) // a push still running leaves from where it is
-    setLeaving(true)
+    setLeaving(open)
   }
   useEffect(() => {
     if (!leaving) return
     const el = noteCol.current
-    const done = () => (setLeaving(false), setOpen(null))
+    const done = () => setOpen(null)
     const end = (e: AnimationEvent) => e.target === el && done()
     const timer = setTimeout(done, 400) // in case no animation ends
     el?.addEventListener('animationend', end)
     return () => (clearTimeout(timer), el?.removeEventListener('animationend', end))
-  }, [leaving, setOpen])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `setOpen` is new on every render
+  }, [leaving])
 
   const wasStack = useRef(stack)
   useLayoutEffect(() => {
     const was = wasStack.current
     wasStack.current = stack
-    if (wide || was === stack) return
-    // Columns start clean: a gesture or an interrupted push leaves inline styles behind.
+    if (wide) return
+    // Columns start clean: a gesture or an interrupted push leaves inline styles behind, also when back leads
+    // from one note to another.
     for (const el of [listCol.current, noteCol.current]) for (const k of ['transform', 'transition', 'opacity']) el?.style.removeProperty(k)
+    if (was === stack) return
     if (stack) {
       scrollTo(0, 0)
     } else {
@@ -111,7 +129,7 @@ export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLin
       scrollTo(0, under.current.scroll)
       under.current = { scroll: 0, top: 0 }
     }
-  }, [stack, wide])
+  }, [stack, wide, open])
 
   const edge = useSwipeBack(stack && !leaving, { note: noteCol, list: listCol, scrim }, () => setOpen(null))
 
@@ -138,7 +156,7 @@ export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLin
       key={doc.path}
       doc={doc}
       store={store}
-      backLabel={folderLabel(folderOf(doc.path))}
+      backLabel={backLabel}
       listControl={listControl}
       autoFocus={fresh.current === doc.path}
       onBack={back}
@@ -163,12 +181,14 @@ export function Notes({ docs, store, folder, open, setFolder, setOpen, onOpenLin
       store={store}
       compose={!wide}
       folderPicker={wide && multipleFolders ? folderSwitch : undefined}
-      onOpen={(path) => (remember(), setLeaving(false), (fresh.current = null), setOpen(path))}
+      onOpen={(path) => (remember(), setLeaving(null), (fresh.current = null), setOpen(path))}
       onNew={newNote}
       onChanged={onChanged}
     />
   )
-  const pick = (f: string) => (setPicking(false), setFolder(f), setOpen(null))
+  const pick = (f: string) => (setPicking(false), setFolder(f))
+  // Back and Forward change the screen under the picker.
+  useEffect(() => setPicking(false), [folder, open])
   const folders = <Folders docs={listed} current={shown} onPick={pick} />
 
   // Phone screens push forward and pop back; the first render and wide layouts do not move. A note opening

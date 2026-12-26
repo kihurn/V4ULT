@@ -81,7 +81,7 @@ export function NoteView({ doc, store, onBack, backLabel, listControl, autoFocus
               </button>
               {menu && <div className="menu-scrim" aria-hidden="true" onClick={() => setMenu(false)} />}
               {menuShown.mounted && (
-                <div className="menu chrome" role="menu" data-leaving={menuShown.leaving || undefined} inert={menuShown.leaving} onKeyDown={(e) => e.key === 'Escape' && setMenu(false)}>
+                <div className="menu chrome" role="menu" data-leaving={menuShown.leaving || undefined} inert={menuShown.leaving} onKeyDown={(e) => e.key === 'Escape' && (e.preventDefault(), setMenu(false))}>
                   {view && (
                     <button type="button" role="menuitem" autoFocus onClick={() => (setMenu(false), setDialog('clean'))}>
                       <Sparkles size={18} aria-hidden="true" />
