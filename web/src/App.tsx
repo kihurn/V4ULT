@@ -139,6 +139,7 @@ export default function App() {
               setFolder={(f) => go({ folder: f, open: null })}
               setOpen={setOpen}
               onOpenLink={openLink}
+              onOpen={openNote}
               onChanged={sync.syncNow}
             />
           ) : tab === "reminders" ? (

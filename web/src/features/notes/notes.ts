@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import type { LocalDoc, Store } from '../../sync/db'
+import { FRONTMATTER, type LocalDoc, type Store } from '../../sync/db'
 import { lines, nameFromFirstLine } from '../../sync/names'
 import { getStore } from '../../sync/useSync'
-import { stem } from '../reminders/reminders'
+import { frontmatter, stem } from '../reminders/reminders'
 
 export { finalizeNote } from '../../sync/db'
 
@@ -71,6 +71,72 @@ export const isTask = (path: string) => path.startsWith('Tasks/')
 export const shownFolder = (folder: string | null) => (folder !== null && !isTask(folder + '/') ? folder : 'Notes')
 export const isAssistant = (path: string) => path.startsWith('Assistant/')
 export const folderLabel = (folder: string) => folder || 'Unfiled'
+
+/** The folders the assistant writes its memory in: read here, never a place to put a note. */
+const MEMORY_FOLDERS = ['me', 'people', 'places', 'preferences', 'events', 'inbox']
+export const isMemory = (folder: string) => MEMORY_FOLDERS.includes(folder.split('/')[0].toLowerCase())
+
+const closed = (folder: string) => isMemory(folder) || /^(assistant|tasks|attachments)(\/|$)/i.test(folder)
+
+/** The folder a typed name means: an existing one whatever its case, else a name the hub and Windows accept. */
+export function newFolderName(typed: string, folders: string[]): string {
+  const name = typed.trim()
+  const folder = folders.find((f) => f.toLowerCase() === name.toLowerCase()) ?? name
+  if (closed(folder)) throw new Error('Notes cannot be moved there.')
+  if (folder === name && nameFromFirstLine(name, '', new Set()) !== `${name}.md`)
+    throw new Error('That name cannot be used for a folder.')
+  return folder
+}
+
+/** A link or embed that only works from the note's own folder. */
+const BESIDE = /\]\([ \t]*<?(\.\/)?Attachments\/|!\[\[[^\]|]*\.(png|jpe?g|gif|webp)/i
+
+/**
+ * Move a note to `folder`, offline too; the hub makes the folder with it. Refused, rather than its links
+ * rewritten, when it points into its `Attachments/`. `text` is what the editor shows. Returns the new path.
+ */
+export async function moveNote(store: Store, path: string, folder: string, text: string): Promise<string> {
+  if (folder === folderOf(path)) return path
+  if (closed(folder)) throw new Error('Notes cannot be moved there.')
+  if (BESIDE.test(text))
+    throw new Error('This note shows images or files kept beside it, so moving it would break them. It was not moved.')
+  const doc = await store.get(path)
+  if (!doc || doc.read_only) throw new Error('This note cannot be moved.')
+  const taken = await store.paths()
+  taken.delete(path)
+  const prefix = folder ? `${folder}/` : ''
+  if (doc.draft) {
+    if (!lines(text).length) throw new Error('Write something first.')
+    const to = prefix + nameFromFirstLine(text, folder, taken)
+    await store.finishDraft(path, to)
+    return to
+  }
+  const to = prefix + path.slice(path.lastIndexOf('/') + 1)
+  if ([...taken].some((p) => p.toLowerCase() === to.toLowerCase()))
+    throw new Error('That folder already has a note with this name.')
+  await store.queueMove(path, to)
+  return to
+}
+
+export const isPinned = (text: string) => /^true$/i.test(frontmatter(text).pinned ?? '')
+
+/** `text` with `pinned: true` in its frontmatter, or without it: no other byte changes. */
+export function applyPinned(text: string, pinned: boolean): string {
+  const newline = text.includes('\r\n') ? '\r\n' : '\n'
+  const bom = text.startsWith('\uFEFF') ? '\uFEFF' : ''
+  const match = FRONTMATTER.exec(text)
+  if (!match) return pinned ? `${bom}---${newline}pinned: true${newline}---${newline}${text.slice(bom.length)}` : text
+  const [all, open, head, close] = match
+  const line = /^pinned[ \t]*:.*/m
+  if (pinned) {
+    const next = line.test(head) ? head.replace(line, 'pinned: true') : `${head}pinned: true${newline}`
+    return open + next + close + text.slice(all.length)
+  }
+  const next = head.replace(/^pinned[ \t]*:.*\r?\n/gm, '')
+  // shortcut: an empty block the user had before pinning looks like one pinning made, and goes too.
+  if (!next && head && open === `${bom}---${newline}`) return bom + text.slice(all.length)
+  return open + next + close + text.slice(all.length)
+}
 
 /** A draft with nothing typed. Closing it drops it (`finalizeNote`), so lists show it only while it is open. */
 export const blankDraft = (doc: { text: string; draft?: boolean }) => !!doc.draft && !lines(doc.text).length

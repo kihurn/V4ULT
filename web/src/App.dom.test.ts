@@ -74,7 +74,7 @@ beforeEach(async () => {
   sessionStorage.clear()
   localStorage.clear()
   store = await getStore()
-  for (const doc of await store.docs()) await store.queueDelete(doc.path)
+  await store.change(async (c) => void (await Promise.all([c.docs.clear(), c.outbox.clear(), c.aliases.clear()])))
   host = document.body.appendChild(document.createElement('div'))
 })
 afterEach(async () => {
@@ -221,4 +221,80 @@ it('keeps its place across a reload', async () => {
   await travel('back')
   expect(tab()).toBe('Notes')
   expect(openTitle()).toBeNull()
+})
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
+
+it('pins a note from its menu, lists it first, and unpins it back to the same text', async () => {
+  await seed('Alpha', 'Beta')
+  await mount()
+  await press(named('Notes'))
+  await press(row('Alpha'))
+  await press(named('Note menu'))
+  await press(named('Pin'))
+  await pause(1100) // the editor's autosave
+  expect((await store.get('Notes/Alpha.md'))!.text).toBe('---\npinned: true\n---\nAlpha')
+  expect(document.querySelector('.date-label')!.textContent).toBe('Pinned')
+  await press(named('Note menu'))
+  await press(named('Unpin'))
+  await pause(1100)
+  expect((await store.get('Notes/Alpha.md'))!.text).toBe('Alpha')
+})
+
+it('moves a note to a new folder offline, and keeps showing it', async () => {
+  await seed('Alpha')
+  await mount()
+  await press(named('Notes'))
+  await press(row('Alpha'))
+  await press(named('Note menu'))
+  await press(named('Move to folder'))
+  await press(row('New folder'))
+  await type(document.querySelector<HTMLInputElement>('dialog input')!, 'Work')
+  await press(named('Move'))
+  expect(await store.get('Work/Alpha.md')).toBeDefined()
+  expect(openTitle()).toBe('Alpha')
+})
+
+it('lists deleted notes, restores one and opens it once it has synced', async () => {
+  const restored = { path: 'Notes/Old.md', text: 'Old', version: 'v2', read_only: false }
+  let back = false
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/app/v1/trash') return json([{ id: 't1', path: 'Notes/Old.md', title: 'Old', deleted_at: '2026-12-01T10:00:00Z' }])
+    if (url === '/app/v1/trash/restore') return ((back = true), json({ path: restored.path }))
+    if (url === '/app/v1/documents') return json(back ? [{ ...restored, modified: 5 }] : [])
+    if (url === '/app/v1/documents/Notes/Old.md') return json(restored)
+    throw new TypeError('offline')
+  }))
+  await mount()
+  await press(named('Notes'))
+  await press(document.querySelector('.pane-bar .folder-switch')!)
+  await press(row('Recently deleted'))
+  await press(named('Restore'))
+  await pause(100)
+  await press(named('Open'))
+  expect(openTitle()).toBe('Old')
+  expect(document.querySelector('dialog')).toBeNull()
+})
+
+it('says the trash needs a connection when offline', async () => {
+  await mount()
+  await press(named('Notes'))
+  await press(document.querySelector('.pane-bar .folder-switch')!)
+  await press(row('Recently deleted'))
+  expect(document.querySelector('dialog')!.textContent).toContain('needs a connection')
+})
+
+it('keeps a memory note in the trash and says why it cannot be restored here', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/app/v1/trash') return json([{ id: 't1', path: 'me/x.md', title: 'x', deleted_at: '2026-12-01T10:00:00+08:00' }])
+    if (url === '/app/v1/trash/restore') return json({ detail: 'forbidden' }, 403)
+    throw new TypeError('offline')
+  }))
+  await mount()
+  await press(named('Notes'))
+  await press(document.querySelector('.pane-bar .folder-switch')!)
+  await press(row('Recently deleted'))
+  await press(named('Restore'))
+  expect(document.querySelector('dialog')!.textContent).toContain('can’t be restored here')
+  expect(named('Restore')).toBeDefined()
 })

@@ -1,5 +1,6 @@
+import { isolateHistory } from '@codemirror/commands'
 import type { EditorView } from '@codemirror/view'
-import { ChevronLeft, ListTree, MoreHorizontal, PenLine, Sparkles, Trash2 } from 'lucide-react'
+import { ChevronLeft, FolderInput, ListTree, MoreHorizontal, PenLine, Pin, PinOff, Sparkles, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { Dialog } from '../../components/Dialog'
@@ -9,8 +10,9 @@ import { HistoryButtons, NO_DEPTH } from '../../editor/history'
 import type { LocalDoc, Store } from '../../sync/db'
 import { stem } from '../reminders/reminders'
 import { CleanSheet } from './CleanSheet'
+import { MoveDialog } from './MoveDialog'
 import { OrganiseSheet } from './OrganiseSheet'
-import { displayTitle, finalizeNote, renameNote } from './notes'
+import { applyPinned, displayTitle, finalizeNote, isPinned, renameNote } from './notes'
 import { TaskCategory } from './TaskCategory'
 
 type Props = {
@@ -33,7 +35,7 @@ export function NoteView({ doc, store, onBack, backLabel, listControl, autoFocus
   const { path } = doc
   const [menu, setMenu] = useState(false)
   const menuShown = usePresence(menu, 160)
-  const [dialog, setDialog] = useState<'rename' | 'delete' | 'clean' | 'organise' | null>(null)
+  const [dialog, setDialog] = useState<'rename' | 'move' | 'delete' | 'clean' | 'organise' | null>(null)
   const [view, setView] = useState<EditorView | null>(null)
   const [depth, setDepth] = useState(NO_DEPTH)
   const [error, setError] = useState('')
@@ -57,6 +59,21 @@ export function NoteView({ doc, store, onBack, backLabel, listControl, autoFocus
   }, [path, store])
 
   const title = displayTitle(doc)
+  const current = () => view?.state.doc.toString() ?? doc.text
+  const pinned = menu && isPinned(current())
+
+  /** An edit like any other: the editor saves it and Undo takes it back. */
+  function togglePin(view: EditorView) {
+    const before = view.state.doc.sliceString(0, undefined, '\n')
+    const after = applyPinned(before, !isPinned(before))
+    let from = 0
+    while (from < before.length && before[from] === after[from]) from++
+    let to = before.length
+    let end = after.length
+    while (to > from && end > from && before[to - 1] === after[end - 1]) (to--, end--)
+    const insert = view.state.toText(after.slice(from, end).replace(/\n/g, view.state.lineBreak))
+    view.dispatch({ changes: { from, to, insert }, annotations: isolateHistory.of('full'), userEvent: 'input' })
+  }
 
   return (
     <section className="note-view">
@@ -94,6 +111,16 @@ export function NoteView({ doc, store, onBack, backLabel, listControl, autoFocus
                       Organise
                     </button>
                   )}
+                  {view && (
+                    <button type="button" role="menuitem" onClick={() => (setMenu(false), togglePin(view))}>
+                      {pinned ? <PinOff size={18} aria-hidden="true" /> : <Pin size={18} aria-hidden="true" />}
+                      {pinned ? 'Unpin' : 'Pin'}
+                    </button>
+                  )}
+                  <button type="button" role="menuitem" onClick={() => (setMenu(false), setDialog('move'))}>
+                    <FolderInput size={18} aria-hidden="true" />
+                    Move to folder
+                  </button>
                   <button type="button" role="menuitem" autoFocus={!view} onClick={() => (setMenu(false), setDialog('rename'))}>
                     <PenLine size={18} aria-hidden="true" />
                     Rename
@@ -143,6 +170,15 @@ export function NoteView({ doc, store, onBack, backLabel, listControl, autoFocus
           store={store}
           onClose={() => setDialog(null)}
           onRenamed={(to) => (setDialog(null), onMoved(to))}
+        />
+      )}
+      {dialog === 'move' && (
+        <MoveDialog
+          path={path}
+          text={current}
+          store={store}
+          onClose={() => setDialog(null)}
+          onMoved={(to) => (setDialog(null), onMoved(to))}
         />
       )}
       {dialog === 'delete' && (

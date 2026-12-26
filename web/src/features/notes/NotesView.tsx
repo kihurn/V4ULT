@@ -5,9 +5,10 @@ import type { Screen } from '../../components/useScreens'
 import { DotText } from '../../components/DotText'
 import type { LocalDoc, Store } from '../../sync/db'
 import { nameFromFirstLine } from '../../sync/names'
-import { Folders, folderNames } from './Folders'
+import { Folders } from './Folders'
 import { NoteList } from './NoteList'
 import { NoteView } from './NoteView'
+import { RecentlyDeleted } from './RecentlyDeleted'
 import { blankDraft, displayTitle, folderLabel, folderOf, isTask, shownFolder } from './notes'
 import { settle, useSwipeBack } from './swipeBack'
 
@@ -37,6 +38,8 @@ type Props = {
   setFolder: (folder: string | null) => void
   setOpen: (path: string | null) => void
   onOpenLink: (target: string) => void
+  /** Open a note that may be in another folder. */
+  onOpen?: (path: string) => void
   onChanged: () => void
 }
 
@@ -61,7 +64,7 @@ const TAB_NAMES = { today: 'Activity', reminders: 'Reminders', cleanup: 'Cleanup
 
 const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 
-export function Notes({ docs, store, folder, open, previous, setFolder, setOpen, onOpenLink, onChanged }: Props) {
+export function Notes({ docs, store, folder, open, previous, setFolder, setOpen, onOpenLink, onOpen = setOpen, onChanged }: Props) {
   const wide = useWide()
   const shown = shownFolder(folder)
   const listed = useMemo(() => docs.filter((d) => !isTask(d.path)), [docs])
@@ -69,7 +72,7 @@ export function Notes({ docs, store, folder, open, previous, setFolder, setOpen,
     () => listed.filter((d) => !blankDraft(d)).sort((a, b) => b.modified - a.modified).slice(0, 3),
     [listed],
   )
-  const multipleFolders = useMemo(() => folderNames(listed, shown).length > 1, [listed, shown])
+  const [trash, setTrash] = useState(false)
   const [picking, setPicking] = useState(false)
   const [listHidden, setListHidden] = useState(false)
   // A note made with the pen opens ready to type.
@@ -180,7 +183,7 @@ export function Notes({ docs, store, folder, open, previous, setFolder, setOpen,
       open={wide ? open : null}
       store={store}
       compose={!wide}
-      folderPicker={wide && multipleFolders ? folderSwitch : undefined}
+      folderPicker={wide ? folderSwitch : undefined}
       onOpen={(path) => (remember(), setLeaving(null), (fresh.current = null), setOpen(path))}
       onNew={newNote}
       onChanged={onChanged}
@@ -188,8 +191,8 @@ export function Notes({ docs, store, folder, open, previous, setFolder, setOpen,
   )
   const pick = (f: string) => (setPicking(false), setFolder(f))
   // Back and Forward change the screen under the picker.
-  useEffect(() => setPicking(false), [folder, open])
-  const folders = <Folders docs={listed} current={shown} onPick={pick} />
+  useEffect(() => (setPicking(false), setTrash(false)), [folder, open])
+  const folders = <Folders docs={listed} current={shown} onPick={pick} onTrash={() => (setPicking(false), setTrash(true))} />
 
   // Phone screens push forward and pop back; the first render and wide layouts do not move. A note opening
   // from the list pushes over it (`push`); its close has animated already, so nothing moves again.
@@ -253,6 +256,7 @@ export function Notes({ docs, store, folder, open, previous, setFolder, setOpen,
           {folders}
         </Dialog>
       )}
+      {trash && <RecentlyDeleted docs={docs} onRestored={onChanged} onOpen={onOpen} onClose={() => setTrash(false)} />}
     </div>
   )
 }

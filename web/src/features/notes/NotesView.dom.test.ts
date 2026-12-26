@@ -106,7 +106,6 @@ it('lets the desktop note list hide and return without replacing the editor', as
   const editor = host.querySelector('.cm-editor')
   const toggle = host.querySelector<HTMLButtonElement>('[aria-controls="notes-list"]')!
   expect(editor).not.toBeNull()
-  expect(host.querySelector('.folder-switch')).toBeNull()
   await act(async () => toggle.click())
   expect(list.hidden).toBe(true)
   expect(toggle.getAttribute('aria-label')).toBe('Show note list')
