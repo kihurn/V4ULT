@@ -54,10 +54,12 @@ class HubSettings(BaseSettings):
     ask_url: str = ""
     ask_budget_s: float = 90.0
 
-    # iCloud Calendar, read only: the Apple ID and an app-specific password. Without both
-    # there is no calendar.
+    # iCloud Calendar: the Apple ID and an app-specific password. Without both there is
+    # no calendar.
     icloud_user: SecretStr | None = None
     icloud_app_password: SecretStr | None = None
+    # Where a new event goes unless it names a calendar; else the first writable one.
+    calendar_default: str = "Events"
 
     @field_validator("dashboard_static", mode="before")
     @classmethod

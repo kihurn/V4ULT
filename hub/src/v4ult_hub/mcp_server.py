@@ -22,9 +22,11 @@ from va_contracts.hub import MemoryOp, WriteMemoryRequest
 from v4ult_hub.access import AccessMiddleware
 from v4ult_hub.ask import MAX_VEC_DISTANCE
 from v4ult_hub.ask import ask_notes as ask
+from v4ult_hub.calendar_write import CalendarError, EventBody
 from v4ult_hub.core import HubCore
 from v4ult_hub.search import excerpt, search_core
 from v4ult_hub.search import related_notes as find_related
+from v4ult_hub.vault_api import CalendarProposals, _check_source
 from v4ult_hub.vault_layout import INBOX
 from v4ult_hub.vault_models import (
     DocumentAppend,
@@ -81,6 +83,8 @@ def _has_surrogate(value: object) -> bool:
 
 def _explain(tool: str, cause: BaseException | None) -> str:
     """What went wrong, in words that hold nothing the caller sent."""
+    if isinstance(cause, CalendarError):
+        return cause.detail  # fixed text, saying what to send instead
     if isinstance(cause, ValidationError):
         # The first part of a location is the argument's own name; later parts may not be.
         names = sorted({str(error["loc"][0]) for error in cause.errors() if error["loc"]})
@@ -319,12 +323,35 @@ def build_mcp(core: HubCore) -> MCPServer:
     def calendar_events(start: str, end: str, category: str | None = None) -> dict[str, Any]:
         """The user's calendar between two ISO dates or times (a date as ``end`` is included).
 
-        ``category``: event or deadline. Only about 30 days back to 90 ahead
-        is known. ``error`` set means the events may be old or incomplete.
+        ``category``: event or deadline. Only about 30 days back to a year
+        ahead is known. ``error`` set means the events may be old or incomplete.
         """
         found = core.calendar.listing(start, end, category)
         events = [{name: event[name] for name in _EVENT_FIELDS} for event in found["events"]]
         return found | {"events": events}
+
+    @mcp.tool()
+    def propose_calendar_events(events: list[EventBody], source: str) -> dict[str, Any]:
+        """Suggest new calendar events. The user must approve each one in V4ULT before it
+        is in their calendar. You cannot change or delete events.
+
+        ``events``: a list of 1 to 100. Each has:
+        - title (required): text.
+        - start (required): "2026-12-31T14:00", or "2026-12-31" when all_day is true.
+        - end: same format. Leave out for one hour, or one day. For all day it is the day
+          AFTER the last day.
+        - all_day: true or false (default false).
+        - location: text.
+        - calendar: a calendar name. Leave out for the default.
+        Times without an offset are Asia/Kuala_Lumpur. No other fields.
+        ``source``: your name.
+
+        Example: events=[{"title": "Dentist", "start": "2026-12-31T14:00",
+        "location": "Bangsar"}], source="assistant"
+        """
+        req = CalendarProposals(events=events, source=source)
+        _check_source(req.source)
+        return core.calendar.proposals.stage(req.events, req.source)
 
     return mcp
 

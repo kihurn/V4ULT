@@ -14,9 +14,11 @@ from fastapi import APIRouter, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException
 from va_contracts.hub import SearchHit, SearchResponse, validate_note_path
 
+from v4ult_hub.calendar_write import CalendarError, EventBody
 from v4ult_hub.core import HubCore
 from v4ult_hub.search import Scorer, related_notes, search_core
 from v4ult_hub.vault_models import (
@@ -42,12 +44,21 @@ _ERRORS = (
 
 
 def _classify(error: Exception) -> tuple[int, str]:
+    if isinstance(error, CalendarError):
+        return error.status, error.detail
     for kinds, status, detail in _ERRORS:
         if isinstance(error, kinds):
             return status, detail
     if isinstance(error, OSError) and error.errno == errno.ENAMETOOLONG:
         return 404, "no such note"
     return 503, "the hub could not complete the request"
+
+
+class CalendarProposals(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    events: list[EventBody]
+    source: str = Field(min_length=1, max_length=100)
 
 
 def _check_source(source: str) -> None:
@@ -138,6 +149,12 @@ def router(core: HubCore) -> APIRouter:
         start: str | None = None, end: str | None = None, category: str | None = None
     ) -> dict:
         return core.calendar.listing(start, end, category)
+
+    # Agents only propose: no route here changes the calendar.
+    @api.post("/calendar/proposals")
+    def propose(req: CalendarProposals) -> dict:
+        _check_source(req.source)
+        return core.calendar.proposals.stage(req.events, req.source)
 
     @api.get("/documents")
     def list_documents(
