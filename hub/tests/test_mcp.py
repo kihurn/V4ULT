@@ -39,6 +39,7 @@ TOOLS = {
     "delete_document",
     "related_notes",
     "calendar_events",
+    "propose_calendar_events",
     "add_to_inbox",
     "ask_notes",
     "recall",

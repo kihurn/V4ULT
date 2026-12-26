@@ -1,4 +1,7 @@
-"""iCloud Calendar, read only: the sync, what the user chose per event and its pushes.
+"""iCloud Calendar: the sync, the user's writes, their choices per event and its pushes.
+
+The sync only reads. A write is one PUT or DELETE of one object that does not repeat,
+conditional on the ETag it was read with (or, for a new one, on there being nothing there).
 
 State is ``<data_dir>/calendar.sqlite``. The events come back with the next sync; the
 categories, switches and completions cannot be rebuilt. Log lines and the ``error`` the API
@@ -22,9 +25,22 @@ import caldav
 import icalendar
 import recurring_ical_events
 import requests
+from caldav.elements import dav
 from caldav.elements.base import ValuedBaseElement
 from caldav.lib.error import AuthorizationError
+from requests.auth import HTTPBasicAuth
 
+from v4ult_hub.calendar_proposals import Proposals
+from v4ult_hub.calendar_write import (
+    CalendarError,
+    Draft,
+    changed_elsewhere,
+    edit_event,
+    is_repeating,
+    new_event,
+    new_uid,
+    repeating,
+)
 from v4ult_hub.config import HubSettings
 from v4ult_hub.schedule import CATEGORIES, push_due
 from v4ult_hub.schedule import ZONE as _ZONE
@@ -52,6 +68,8 @@ _AGAIN_S = 60.0  # a sync asked for sooner after the last try is ignored
 _PAST = timedelta(days=30)
 _AHEAD = timedelta(days=90)
 _MOST = 3000  # occurrences of one calendar object in the window; past that it is nonsense
+# Wide enough to hold any one event: for reading a single object that does not repeat.
+_EVER = (datetime(1900, 1, 1, tzinfo=_ZONE), datetime(2200, 1, 1, tzinfo=_ZONE))
 
 _DEADLINE = re.compile(
     r"\b(due|deadline|submit|submission|assignment|quiz|test|exam|midterm|final|project|report)\b",
@@ -68,6 +86,9 @@ class Found:
     objects: list[str] | None
     tag: str | None = None  # the server's ctag: it changes when anything in the calendar does
     same: bool = False  # the ctag was the one given: nothing was fetched
+    url: str = ""  # where new events go
+    writable: bool | None = None  # None: not known this time
+    refs: tuple[tuple[str, str | None], ...] = ()  # the URL and ETag of each of ``objects``
 
 
 # The calendars of the account, with the events between two times. ``known`` maps a calendar to the
@@ -79,22 +100,66 @@ class _CTag(ValuedBaseElement):
     tag = "{http://calendarserver.org/ns/}getctag"
 
 
+def _is_icloud(url: str) -> bool:
+    """Over https, to iCloud's own name and port: no user, no backslash."""
+    parts = urlparse(url)
+    host = parts.hostname or ""
+    return bool(
+        parts.scheme == "https"
+        and parts.netloc.lower() in (host, f"{host}:443")
+        and _HOST.fullmatch(host)
+    )
+
+
 class _AppleReadOnly(requests.Session):
     """The password goes with every request: reads only, to iCloud only, over https only."""
 
     def request(self, method, url, *args, **kwargs):
-        parts = urlparse(str(url))
-        host = parts.hostname or ""
-        if not (
-            method.upper() in _READS
-            and parts.scheme == "https"
-            # Nothing but the name and the https port: no user, no backslash.
-            and parts.netloc.lower() in (host, f"{host}:443")
-            and _HOST.fullmatch(host)
-        ):
+        if not (method.upper() in _READS and _is_icloud(str(url))):
             raise ValueError("not a read from iCloud")
         kwargs["allow_redirects"] = False  # the library would follow without asking here
         return super().request(method, url, *args, **kwargs)
+
+
+class _AppleWrite(requests.Session):
+    """The only way a change goes out: one event object, and never a blind one."""
+
+    def request(self, method, url, *args, **kwargs):
+        headers = kwargs.get("headers") or {}
+        method = method.upper()
+        replacing = headers.get("If-Match") not in (None, "", "*")
+        creating = method == "PUT" and headers.get("If-None-Match") == "*"
+        if not (method in ("PUT", "DELETE") and (replacing or creating)):
+            raise ValueError("not a conditional write")
+        if not (_is_icloud(str(url)) and urlparse(str(url)).path.endswith(".ics")):
+            raise ValueError("not an event in iCloud")
+        kwargs["allow_redirects"] = False
+        return super().request(method, url, *args, **kwargs)
+
+
+# One request: the method, the object's URL, the headers and the body.
+Send = Callable[[str, str, dict[str, str], bytes | None], requests.Response]
+
+
+def icloud_send(user: str, password: str) -> Send:
+    def send(method: str, url: str, headers: dict[str, str], body: bytes | None):
+        session = _AppleReadOnly() if method == "GET" else _AppleWrite()
+        with session:
+            auth = HTTPBasicAuth(user, password)
+            return session.request(
+                method, url, headers=headers, data=body, auth=auth, timeout=_TIMEOUT_S
+            )
+
+    return send
+
+
+def _writable(calendar: caldav.Calendar) -> bool:
+    """Whether the server says the account may write here. If it says nothing, the write
+    itself will be refused.
+    """
+    reply = calendar._query_properties([dav.CurrentUserPrivilegeSet()])
+    granted = {child.tag for found in reply.tree.iter("{DAV:}privilege") for child in found}
+    return not granted or bool(granted & {"{DAV:}all", "{DAV:}write", "{DAV:}write-content"})
 
 
 def icloud_fetch(user: str, password: str) -> Fetch:
@@ -115,21 +180,29 @@ def icloud_fetch(user: str, password: str) -> Fetch:
             found = []
             for calendar in client.principal().get_calendars():
                 source, name, tag = str(calendar.url.path), "", None
+                url, writable, refs = str(calendar.url), None, ()
                 try:
                     name = str(calendar.get_display_name() or "")
                     if "VEVENT" not in calendar.get_supported_components():
                         continue  # a list of iOS reminders
+                    try:
+                        writable = _writable(calendar)
+                    except Exception as error:  # noqa: BLE001 - the events still sync
+                        log.warning("calendar rights not read: %s", type(error).__name__)
                     tag = calendar.get_property(_CTag()) or None
                     if tag and known.get(source) == tag:
-                        found.append(Found(source, name, None, tag, same=True))
+                        same = Found(source, name, None, tag, True, url, writable)
+                        found.append(same)
                         continue
                     # Unfiltered: the expansion and the range check are this module's.
                     hits = calendar.search(start=start, end=end, event=True, post_filter=False)
                     objects = [hit.data for hit in hits]
+                    refs = tuple((str(hit.url), hit.etag) for hit in hits)
                 except Exception as error:  # noqa: BLE001 - the others still sync
                     log.warning("calendar not read: %s", type(error).__name__)
-                    objects = None
-                found.append(Found(source, name, objects, tag if objects is not None else None))
+                    objects, refs = None, ()
+                tag = tag if objects is not None else None
+                found.append(Found(source, name, objects, tag, False, url, writable, refs))
             return found
 
     return fetch
@@ -146,6 +219,7 @@ class Occurrence:
     end: date | datetime  # exclusive for dates
     title: str
     location: str
+    repeats: bool = False  # its object repeats, or holds more than this event
 
 
 def category_of(title: str, calendar: str) -> str:
@@ -178,6 +252,7 @@ def occurrences(text: str, start: datetime, end: datetime) -> list[Occurrence]:
     """
     found = []
     parsed = icalendar.Calendar.from_ical(text)
+    repeats = is_repeating(parsed)
     for part in parsed.walk("VEVENT"):
         # Expanding these can take minutes before the count below could stop it.
         if {"SECONDLY", "MINUTELY", "HOURLY"} & set(part.get("RRULE", {}).get("FREQ", [])):
@@ -207,7 +282,8 @@ def occurrences(text: str, start: datetime, end: datetime) -> list[Occurrence]:
         title = str(event.get("SUMMARY", "")).strip()
         # An event without a UID is against the standard; its title and time stand in.
         uid = str(event.get("UID") or f"{title}\n{begins.isoformat()}")
-        found.append(Occurrence(uid, begins, ends, title, str(event.get("LOCATION", "")).strip()))
+        location = str(event.get("LOCATION", "")).strip()
+        found.append(Occurrence(uid, begins, ends, title, location, repeats))
     return found
 
 
@@ -237,7 +313,21 @@ CREATE TABLE IF NOT EXISTS events(
 CREATE TABLE IF NOT EXISTS overrides(uid TEXT PRIMARY KEY, category TEXT, notify INTEGER);
 CREATE TABLE IF NOT EXISTS completed(key TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS calendars(
+    source TEXT PRIMARY KEY, name TEXT, url TEXT, writable INTEGER);
 """
+
+# What writes need. Added to an older table: its rows cannot be written until the next sync.
+_COLUMNS = {"href": "TEXT", "etag": "TEXT", "repeats": "INTEGER"}
+# A weak ETag never matches If-Match, and without one a write would be blind.
+_EDITABLE = (
+    "cal.writable = 1 AND e.repeats = 0 AND e.href IS NOT NULL AND e.etag IS NOT NULL "
+    "AND e.etag NOT LIKE 'W/%'"
+)
+_INSERT = (
+    'INTO events(key, uid, source, calendar, title, location, start, "end", starts, ends, '
+    "all_day, href, etag, repeats) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+)
 
 # Choices stored when there were four categories. Changes nothing once done.
 _MIGRATION = """
@@ -245,10 +335,12 @@ UPDATE overrides SET category = CASE category WHEN 'urgent' THEN 'deadline' ELSE
 WHERE category IN ('urgent', 'holiday')
 """
 
-_SELECT = """
+_SELECT = f"""
 SELECT e.key, e.uid, e.title, e.start, e."end", e.all_day, e.location, e.calendar,
-       e.starts, e.ends, o.category, o.notify, c.key IS NOT NULL AS completed
+       e.starts, e.ends, o.category, o.notify, c.key IS NOT NULL AS completed,
+       e.source, e.href, e.etag, e.repeats, IFNULL({_EDITABLE}, 0) AS editable
 FROM events e
+LEFT JOIN calendars cal ON cal.source = e.source
 LEFT JOIN overrides o ON o.uid = e.uid
 LEFT JOIN completed c ON c.key = e.key
 """
@@ -266,16 +358,47 @@ def _event(row: sqlite3.Row) -> dict:
         "notify": notify,
         "nag": category == "deadline" and notify,
         "completed": bool(row["completed"]),
+        "editable": bool(row["editable"]),
     }
+
+
+def _row(item: Occurrence, source: str, calendar: str, href: str | None, etag: str | None) -> tuple:
+    begins = _text(item.start)
+    return (
+        _key(item.uid, begins),
+        item.uid,
+        source,
+        calendar,
+        item.title,
+        item.location,
+        begins,
+        _text(item.end),
+        _instant(item.start).timestamp(),
+        _instant(item.end).timestamp(),
+        not isinstance(item.start, datetime),
+        href,
+        etag,
+        item.repeats,
+    )
 
 
 class ICloudCalendar:
     """Without ``fetch`` it is switched off: it holds nothing and opens no file."""
 
     def __init__(
-        self, db_path: Path, fetch: Fetch | None, clock: Callable[[], float] = time.time
+        self,
+        db_path: Path,
+        fetch: Fetch | None,
+        clock: Callable[[], float] = time.time,
+        send: Send | None = None,
+        default_calendar: str = "Events",
     ) -> None:
         self._fetch = fetch
+        self._send = send
+        self._default = default_calendar
+        self._writing = threading.Lock()  # one change at a time
+        self._writes = 0  # changes stored: a sync that saw one go by is out of date
+        self.proposals = Proposals(db_path.parent / "calendar_proposals.json", self, clock)
         self._clock = clock
         self._lock = threading.RLock()  # the sync, the scheduler and the requests share it
         self._syncing = threading.Lock()
@@ -292,6 +415,10 @@ class ICloudCalendar:
         self._db.row_factory = sqlite3.Row
         self._db.executescript(_SCHEMA)
         with self._db:
+            have = {row["name"] for row in self._db.execute("PRAGMA table_info(events)")}
+            for name, kind in _COLUMNS.items():
+                if name not in have:
+                    self._db.execute(f"ALTER TABLE events ADD COLUMN {name} {kind}")
             self._db.execute(_MIGRATION)
             # Pushes timed before the first run with these slots are not made up.
             self._db.execute(
@@ -310,7 +437,9 @@ class ICloudCalendar:
         fetch = icloud_fetch(user, password) if user and password else None
         if fetch is None and (user or password):
             log.error("the calendar is off: only one of the two iCloud settings is set")
-        return cls(settings.data_dir / "calendar.sqlite", fetch, clock)
+        send = icloud_send(user, password) if fetch else None
+        path = settings.data_dir / "calendar.sqlite"
+        return cls(path, fetch, clock, send, settings.calendar_default.strip())
 
     @property
     def enabled(self) -> bool:
@@ -376,6 +505,7 @@ class ICloudCalendar:
         start, end = now - _PAST, now + _AHEAD
         full = self._full_at is None or not 0 <= clock - self._full_at < _FULL_S
         known = {} if full else self._tags()
+        writes = self._writes
         calendars = self._fetch(start, end, known)
         if not calendars:  # an account always has one: the answer is wrong, not empty
             self._failed("sync failed: no calendars found")
@@ -390,7 +520,8 @@ class ICloudCalendar:
             if calendar.objects is None:
                 unread.append(calendar.id)
                 continue
-            for text in calendar.objects:
+            for number, text in enumerate(calendar.objects):
+                href, etag = calendar.refs[number] if calendar.refs else (None, None)
                 try:
                     found = occurrences(text, start, end)
                 except _TooOften:
@@ -402,24 +533,8 @@ class ICloudCalendar:
                     bad += 1
                     continue
                 for item in found:
-                    begins = _text(item.start)
-                    key = _key(item.uid, begins)
-                    rows.setdefault(
-                        key,
-                        (
-                            key,
-                            item.uid,
-                            calendar.id,
-                            calendar.name,
-                            item.title,
-                            item.location,
-                            begins,
-                            _text(item.end),
-                            _instant(item.start).timestamp(),
-                            _instant(item.end).timestamp(),
-                            not isinstance(item.start, datetime),
-                        ),
-                    )
+                    row = _row(item, calendar.id, calendar.name, href, etag)
+                    rows.setdefault(row[0], row)
         problems = []
         unreadable = [f"{len(unread)} calendar(s)"] if unread else []
         if bad:
@@ -430,13 +545,15 @@ class ICloudCalendar:
             problems.append(f"{often} event(s) repeating hourly or more often skipped")
         error = f"sync incomplete: {'; '.join(problems)}" if problems else None
         with self._lock, self._db:
+            if self._writes != writes:  # fetched before a change: it would undo it
+                self._wake.set()
+                return True
+            self._store_calendars(calendars)
             # An unchanged calendar keeps its rows, which stay first for an event in two calendars.
             keep = unread + same
             marks = ",".join("?" * len(keep))
             self._db.execute(f"DELETE FROM events WHERE source NOT IN ({marks})", keep)
-            self._db.executemany(
-                "INSERT OR IGNORE INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?)", rows.values()
-            )
+            self._db.executemany(f"INSERT OR IGNORE {_INSERT}", rows.values())
             self._db.execute("DELETE FROM meta WHERE key LIKE 'ctag:%'")
             self._db.executemany(
                 "INSERT INTO meta VALUES (?,?)",
@@ -454,6 +571,21 @@ class ICloudCalendar:
         if full:
             self._full_at = clock
         return True
+
+    def _store_calendars(self, calendars: list[Found]) -> None:
+        """What could not be read this time stays as it was."""
+        old = {row["source"]: row for row in self._db.execute("SELECT * FROM calendars")}
+        self._db.execute("DELETE FROM calendars")
+        for calendar in calendars:
+            before = old.get(calendar.id)
+            writable = calendar.writable
+            if writable is None and before:
+                writable = before["writable"]
+            name = calendar.name or (before["name"] if before else "")
+            self._db.execute(
+                "INSERT OR REPLACE INTO calendars VALUES (?,?,?,?)",
+                (calendar.id, name, calendar.url, writable),
+            )
 
     def _tags(self) -> dict[str, str]:
         """The ctag each calendar had when it was last fetched."""
@@ -521,6 +653,184 @@ class ICloudCalendar:
                     self._db.execute("INSERT OR IGNORE INTO completed VALUES (?)", (key,))
                 elif completed is not None:
                     self._db.execute("DELETE FROM completed WHERE key = ?", (key,))
+            return _event(self._rows(_SELECT + " WHERE e.key = ?", (key,))[0])
+
+    # -- writing to iCloud
+
+    def calendars(self) -> list[dict]:
+        """The calendars events can be written to, one marked as the default."""
+        if not self.enabled:
+            return []
+        rows = self._rows("SELECT name FROM calendars WHERE writable = 1 ORDER BY name, source")
+        names = list(dict.fromkeys(row["name"] for row in rows))
+        default = self._named(names, self._default) or (names[0] if names else None)
+        return [{"name": name, "default": name == default} for name in names]
+
+    @staticmethod
+    def _named(names: list[str], wanted: str) -> str | None:
+        return next((name for name in names if name.casefold() == wanted.casefold()), None)
+
+    def writable_name(self, wanted: str | None) -> str | None:
+        """The writable calendar of that name, however it is cased. For None, the default."""
+        found = self.calendars()
+        if wanted is None:
+            return next((c["name"] for c in found if c["default"]), None)
+        return self._named([c["name"] for c in found], wanted)
+
+    def exists(self, title: str, start: str) -> bool:
+        """Whether an event with that title and start (as listed) is stored."""
+        rows = self._rows("SELECT title FROM events WHERE start = ?", (start,))
+        return any(row["title"].casefold() == title.casefold() for row in rows)
+
+    def create(self, draft: Draft, uid: str | None = None) -> dict:
+        """The new event. With the ``uid`` of an earlier try that did arrive, that one."""
+        self._check_on()
+        with self._writing:
+            name = self.writable_name(draft.calendar)
+            if name is None:
+                if draft.calendar is None:
+                    raise CalendarError(502, "no calendar in iCloud can be written to")
+                raise CalendarError(422, "no such calendar")
+            (calendar,) = self._rows(
+                "SELECT source, url FROM calendars WHERE writable = 1 AND name = ? "
+                "ORDER BY source LIMIT 1",
+                (name,),
+            )
+            uid = uid or new_uid()
+            href = f"{calendar['url'].rstrip('/')}/{uid}.ics"
+            body = new_event(uid, draft, self._clock())
+            reply = self._request("PUT", href, {"If-None-Match": "*"}, body)
+            if reply.status_code == 412:  # it is there: the answer to an earlier try was lost
+                body, etag = self._read(href)
+            else:
+                self._accepted(reply)
+                body, etag = self._written(href, body, reply)
+            return self._store(uid, calendar["source"], name, href, body, etag)
+
+    def update(self, key: str, draft: Draft) -> dict:
+        self._check_on()
+        with self._writing:
+            row = self._editable_row(key)
+            if draft.calendar and draft.calendar.casefold() != row["calendar"].casefold():
+                raise CalendarError(422, "an event cannot move to another calendar")
+            data, _ = self._read(row["href"])
+            try:
+                if is_repeating(icalendar.Calendar.from_ical(data)):
+                    raise repeating()
+                (old,) = occurrences(data, *_EVER)
+                if old.uid != row["uid"]:
+                    raise changed_elsewhere()
+                body = edit_event(data, old, draft)
+            except CalendarError:
+                self.wake(force=True)
+                raise
+            except Exception as error:  # noqa: BLE001 - nothing was sent
+                log.warning("calendar event not edited: %s", type(error).__name__)
+                raise CalendarError(502, "the event could not be read") from None
+            reply = self._request("PUT", row["href"], {"If-Match": row["etag"]}, body)
+            self._accepted(reply)
+            body, etag = self._written(row["href"], body, reply)
+            return self._store(
+                row["uid"], row["source"], row["calendar"], row["href"], body, etag, key
+            )
+
+    def delete(self, key: str) -> None:
+        self._check_on()
+        with self._writing:
+            row = self._editable_row(key)
+            self._accepted(self._request("DELETE", row["href"], {"If-Match": row["etag"]}))
+            with self._lock, self._db:
+                self._writes += 1
+                self._db.execute("DELETE FROM events WHERE href = ?", (row["href"],))
+
+    def _check_on(self) -> None:
+        if not (self.enabled and self._send):
+            raise CalendarError(503, "not configured")
+
+    def _editable_row(self, key: str) -> sqlite3.Row:
+        rows = self._rows(_SELECT + " WHERE e.key = ?", (key,))
+        if not rows:
+            raise CalendarError(404, "no such event")
+        row = rows[0]
+        if row["repeats"]:
+            raise repeating()
+        if not row["editable"]:
+            if row["href"] and row["etag"]:
+                raise CalendarError(502, "read-only calendar")
+            self.wake()
+            raise changed_elsewhere()
+        return row
+
+    def _request(
+        self, method: str, url: str, headers: dict[str, str], body: bytes | None = None
+    ) -> requests.Response:
+        if self._refusals:  # trying a refused password again can lock the Apple ID
+            raise CalendarError(502, "iCloud refused the sign-in")
+        if body is not None:
+            headers = headers | {"Content-Type": "text/calendar; charset=utf-8"}
+        try:
+            return self._send(method, url, headers, body)
+        except Exception as error:  # noqa: BLE001 - its text can hold the URL
+            log.warning("calendar request failed: %s", type(error).__name__)
+            self.wake(force=True)  # it may have arrived
+            raise CalendarError(502, "iCloud could not be reached") from None
+
+    def _accepted(self, reply: requests.Response) -> None:
+        """Raises unless the change was made."""
+        status = reply.status_code
+        if status in (200, 201, 204):
+            return
+        log.warning("calendar change refused: status %d", status)
+        self.wake(force=True)
+        if status in (404, 410, 412):
+            raise changed_elsewhere()
+        raise CalendarError(502, "iCloud refused the change")
+
+    def _read(self, href: str) -> tuple[bytes, str | None]:
+        """The object as iCloud holds it, byte for byte, and its ETag."""
+        reply = self._request("GET", href, {})
+        self._accepted(reply)
+        return reply.content, reply.headers.get("ETag")
+
+    def _written(
+        self, href: str, sent: bytes, reply: requests.Response
+    ) -> tuple[bytes, str | None]:
+        """What is stored now. Without an ETag in the reply the server may have altered it:
+        read it back. If that fails the change still happened, and the next sync tells.
+        """
+        etag = reply.headers.get("ETag")
+        if etag:
+            return sent, etag
+        try:
+            return self._read(href)
+        except CalendarError:
+            return sent, None
+
+    def _store(
+        self,
+        uid: str,
+        source: str,
+        calendar: str,
+        href: str,
+        data: bytes,
+        etag: str | None,
+        was: str | None = None,
+    ) -> dict:
+        """Show the change at once, without waiting for a sync."""
+        items = occurrences(data, *_EVER)
+        if not items or items[0].uid != uid:
+            self.wake(force=True)
+            raise CalendarError(502, "the change could not be confirmed")
+        row = _row(items[0], source, calendar, href, etag)
+        key = row[0]
+        with self._lock, self._db:
+            self._writes += 1
+            self._db.execute("DELETE FROM events WHERE href = ?", (href,))
+            self._db.execute(f"INSERT OR REPLACE {_INSERT}", row)
+            if was and was != key:  # a new start is a new key: what was done stays done
+                self._db.execute(
+                    "UPDATE OR REPLACE completed SET key = ? WHERE key = ?", (key, was)
+                )
             return _event(self._rows(_SELECT + " WHERE e.key = ?", (key,))[0])
 
     # -- pushes

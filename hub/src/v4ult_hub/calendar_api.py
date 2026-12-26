@@ -1,4 +1,4 @@
-"""The dashboard's calendar routes. The agents' one is in ``vault_api``."""
+"""The dashboard's calendar routes. The agents' ones are in ``vault_api``."""
 
 from typing import Literal
 
@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, field_validator
 
 from v4ult_hub.calendar import CATEGORIES, ICloudCalendar
+from v4ult_hub.calendar_write import EventBody, draft
 from v4ult_hub.vault_api import GuardedRoute
 
 # What an app from before there were two categories still sends.
@@ -47,5 +48,33 @@ def router(calendar: ICloudCalendar) -> APIRouter:
     @api.post("/sync", status_code=202, dependencies=[Depends(configured)])
     def sync() -> None:
         calendar.wake()
+
+    @api.get("/calendars", dependencies=[Depends(configured)])
+    def calendars() -> list[dict]:
+        return calendar.calendars()
+
+    @api.post("/events", status_code=201, dependencies=[Depends(configured)])
+    def create(body: EventBody) -> dict:
+        return calendar.create(draft(body))
+
+    @api.put("/events/{key}", dependencies=[Depends(configured)])
+    def update(key: str, body: EventBody) -> dict:
+        return calendar.update(key, draft(body))
+
+    @api.delete("/events/{key}", status_code=204, dependencies=[Depends(configured)])
+    def delete(key: str) -> None:
+        calendar.delete(key)
+
+    @api.get("/proposals")
+    def proposals() -> list[dict]:
+        return calendar.proposals.pending()
+
+    @api.post("/proposals/{proposal}/accept", status_code=201, dependencies=[Depends(configured)])
+    def accept(proposal: str, body: EventBody | None = None) -> dict:
+        return calendar.proposals.accept(proposal, body)
+
+    @api.delete("/proposals/{proposal}", status_code=204)
+    def dismiss(proposal: str) -> None:
+        calendar.proposals.dismiss(proposal)
 
     return api

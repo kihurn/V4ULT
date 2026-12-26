@@ -389,8 +389,8 @@ the dashboard listener only.
 
 ## iCloud Calendar
 
-The hub reads iCloud Calendar over CalDAV and never writes to it. Every calendar the account
-can read is checked every 5 minutes, 30 days back to 90 days ahead. A calendar whose ctag
+The hub reads iCloud Calendar over CalDAV, and writes to it only what the user asks for in
+the dashboard. Every calendar the account can read is checked every 5 minutes, 30 days back to 90 days ahead. A calendar whose ctag
 has not changed is not fetched again, except once an hour. `POST /app/v1/calendar/sync`
 asks for a check now; the dashboard sends it when it opens or comes back to the front. A
 request within a minute of the last check is ignored.
@@ -405,6 +405,20 @@ request within a minute of the last check is ignored.
   occurrence counts as new.
 - Agents read it with the MCP tool `calendar_events` or `GET /vault/v1/calendar`; the
   dashboard uses `/app/v1/calendar`. It is not part of note search.
+- The dashboard creates (`POST /app/v1/calendar/events`), changes (`PUT .../events/{key}`) and
+  deletes (`DELETE .../events/{key}`) single events. Repeating events and calendars the account
+  cannot write are read only. A change goes through only if the event is still as last read
+  (`If-Match`), else it answers 409. A change keeps alarms, attendees, notes and everything
+  else in the event; a new place also drops Apple's map pin of the old one. An event cannot
+  move to another calendar. Changing or deleting an event with attendees may make iCloud
+  notify them.
+- New events go to `V4ULT_HUB_CALENDAR_DEFAULT` (`Events`), else the first writable calendar.
+  An event outside the window of 30 days back to 90 ahead is written, but leaves the list at
+  the next sync.
+- Agents can only propose events: the MCP tool `propose_calendar_events` or
+  `POST /vault/v1/calendar/proposals`. Nothing reaches iCloud until the user accepts it
+  (`/app/v1/calendar/proposals`). At most 200 wait, 100 per call, and they are kept in
+  `<data_dir>/calendar_proposals.json`.
 - Notifications need [Push reminders](#push-reminders) set up.
 - A failed sync keeps the last events and says so in the `error` field. After a refused
   sign-in the wait doubles, from 15 minutes to at most 6 hours, until a sync works.

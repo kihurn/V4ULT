@@ -252,6 +252,7 @@ def test_listing_shape(env):
         "notify": True,
         "nag": True,
         "completed": False,
+        "editable": False,  # fetched without its URL and ETag
     }
 
 
