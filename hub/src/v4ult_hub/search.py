@@ -27,7 +27,9 @@ _warned: set[str] = set()
 _CANDIDATES = 30
 _LINK_WEIGHT = 0.5
 _SNIPPET = 200
-RERANK_POOL = 20  # 20 × 300 characters keeps re-ranking near 120 ms on the laptop CPU
+# 12 × 300 characters re-ranks in about 95 ms on the laptop CPU. 20 took 185 ms and found no more
+# on the memory benchmark; 8 lost answers.
+RERANK_POOL = 12
 RERANK_CHARS = 300
 # Below the gate, how far a hit may score and still be kept: tuned on the benchmark, in logits.
 CUT_SPREAD = 1.1
@@ -133,8 +135,8 @@ def search_core(
     """The top ``k`` hits, skipping notes whose path the contract rejects.
 
     Candidates are ranked by RRF times ``folder_weight``. A ``reranker`` that answers re-scores
-    the best ``RERANK_POOL``; with ``cut`` it also drops hits below its threshold, so 0 to k
-    come back. ``expand_links`` appends the first chunk of each note the hits link to, then of
+    the best ``RERANK_POOL`` (or ``k``, if more); with ``cut`` it also drops hits below its
+    threshold, so 0 to k come back. ``expand_links`` appends the first chunk of each note the hits link to, then of
     each note linking to a hit's note, whatever its type or folder, up to ``2 * k`` hits.
     ``max_distance`` drops vector candidates farther than it; keyword candidates are kept.
     """
@@ -150,7 +152,7 @@ def search_core(
     scores = {c.id: fused[c.id] * folder_weight(c.note_path) for c in ranked}
     ranked.sort(key=lambda c: scores[c.id], reverse=True)
     if reranker is not None:
-        ranked, scores = _reranked(query, ranked, scores, reranker, cut)
+        ranked, scores = _reranked(query, ranked, scores, reranker, cut, max(RERANK_POOL, k))
     parents = ranked[:k]
     hits = [_hit(chunk, scores[chunk.id]) for chunk in parents]
     if expand_links:
@@ -177,9 +179,10 @@ def _reranked(
     scores: dict[int, float],
     reranker: Scorer,
     cut: bool,
+    size: int,
 ) -> tuple[list[StoredChunk], dict[int, float]]:
     """The pool re-scored, best first, scores as 0 to 1; unchanged if the re-ranker is not ready."""
-    pool = ranked[:RERANK_POOL]
+    pool = ranked[:size]
     texts = [
         f"{c.heading_path}: {c.text[:RERANK_CHARS]}" if c.heading_path else c.text[:RERANK_CHARS]
         for c in pool

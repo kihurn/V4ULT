@@ -77,6 +77,11 @@ def is_memory(rel: str) -> bool:
 GENERATED = "---\ngenerated: true\n---\n"
 
 
+def _link(folder: str, stem: str) -> str:
+    # By path: a user's own "Me" note would otherwise take the profile's link.
+    return "me/me|me" if f"{folder}/{stem}.md" == PROFILE else stem
+
+
 def build_index(vault: Path) -> str:
     """The text of ``index.md``: a link to each page directly in the index folders."""
     lines = [GENERATED + "# Index", ""]
@@ -93,5 +98,5 @@ def build_index(vault: Path) -> str:
         except OSError:
             continue
         if stems:
-            lines += [f"## {folder}", *(f"- [[{stem}]]" for stem in stems), ""]
+            lines += [f"## {folder}", *(f"- [[{_link(folder, stem)}]]" for stem in stems), ""]
     return "\n".join(lines)

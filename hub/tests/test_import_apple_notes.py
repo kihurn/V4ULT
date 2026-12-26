@@ -137,7 +137,7 @@ def test_a_vault_that_is_not_the_hubs_stops_after_one_note(mod, hub, export, tmp
     elsewhere.mkdir()
     argv = ["--export", str(export), "--vault", str(elsewhere), "--url", "http://hub", "--apply"]
     assert mod.main(argv, client=hub.client) == 2
-    assert [p for p in hub.files() if p.startswith("Notes/")] == [
+    assert sorted(p for p in hub.files() if p.startswith("Notes/")) == [
         "Notes/Bread Recipe.md",
         "Notes/Garden Plan.md",
     ]

@@ -50,6 +50,17 @@ def test_build_index_lists_pages_by_folder(tmp_path):
     assert "## topics" not in text and "## places" not in text
 
 
+def test_index_links_the_profile_not_a_namesake(tmp_path):
+    vault = tmp_path / "vault"
+    put(vault, "Notes/Me.md", b"# Me\n")
+    settings = HubSettings(vault_path=vault, data_dir=tmp_path / "data", token="t")
+    core = HubCore.build(settings, HashEmbedder())  # seeds me/me.md
+    for rel in ("me/me.md", "Notes/Me.md"):
+        core.indexer.index_path(rel)
+    assert "- [[me/me|me]]" in vault_layout.build_index(vault)
+    assert core.store.resolve_link("me/me") == "me/me.md"
+
+
 def test_index_rewrite_skips_when_unchanged(env):  # noqa: F811
     put(env.vault, "people/Alex.md", b"# Alex\n")
     assert vaultio.rebuild_index(env.vault, env.indexer) is True

@@ -6,6 +6,7 @@ from v4ult_hub.notes import parse_note
 from v4ult_hub.search import (
     EXCERPT_CHARS,
     RERANK_CHARS,
+    RERANK_POOL,
     excerpt,
     folder_weight,
     related_notes,
@@ -305,6 +306,17 @@ def test_rerank_reads_capped_text(tmp_path):
     search_core(s, EMB, "kiwi", 5, None, None, False, reranker=fake)
     assert fake.seen and all(len(t) <= RERANK_CHARS + len("Long: ") for t in fake.seen)
     assert fake.seen[0].startswith("Long: kiwi")
+
+
+def test_rerank_pool_never_returns_fewer_than_k(tmp_path):
+    s = Store(tmp_path / "i.sqlite", EMB.dim, EMB.name)
+    for i in range(RERANK_POOL + 5):
+        add(s, f"Notes/{i}.md", "kiwi jam")
+    small, large = FakeReranker({}), FakeReranker({})
+    assert len(search_core(s, EMB, "kiwi", 5, None, None, False, reranker=small)) == 5
+    assert len(small.seen) == RERANK_POOL
+    k = RERANK_POOL + 5
+    assert len(search_core(s, EMB, "kiwi", k, None, None, False, reranker=large)) == k
 
 
 def test_links_appended_after_cut(store):
