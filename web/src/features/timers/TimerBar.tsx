@@ -150,7 +150,7 @@ export function TimerBar() {
     <>
       {/* Outside the header: that is hidden while a phone shows a note, and an empty one sets the title's place. */}
       {createPortal(
-        <p className="sr-only" role="status">
+        <p className="sr-only timer-news" aria-live="polite">
           {spoken}
         </p>,
         document.body,

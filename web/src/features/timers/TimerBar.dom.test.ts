@@ -30,7 +30,7 @@ const press = async (name: string) => {
   await act(async () => named(name)!.click())
   await wait(1000)
 }
-const spoken = () => document.querySelector('[role=status]')!.textContent
+const spoken = () => document.querySelector('.timer-news')!.textContent
 const mount = async () => {
   host = document.body.appendChild(document.createElement('div'))
   root = createRoot(host)

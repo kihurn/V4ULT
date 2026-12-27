@@ -138,5 +138,7 @@ test('shows what is next on a phone, with three recent notes and the sync state'
   expect(await page.locator('.recent-notes li').count()).toBeLessThanOrEqual(3)
   await expect(page.locator('.sync-line')).toContainText('Device sync')
   await showWeek(page)
+  // On a Sunday, tomorrow is in the next week.
+  if (new Date().getDay() === 0) await page.getByRole('button', { name: 'Next week', exact: true }).click()
   await expect(page.locator('.week')).toContainText('Soon talk')
 })
