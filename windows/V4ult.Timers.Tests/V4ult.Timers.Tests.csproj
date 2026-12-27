@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A console self-check, so no packages. The files under test do not use Windows APIs. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../V4ult.Timers/TimerBook.cs" />
+    <Compile Include="../V4ult.Timers/HubClient.cs" />
+  </ItemGroup>
+</Project>
