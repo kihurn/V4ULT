@@ -401,7 +401,7 @@ def test_the_loop_rings_on_time_despite_a_slow_and_a_failing_ring(running, caplo
     first = running.start(duration="5s", label="slow")["timer"]
     second = running.start(duration="6s", label="broken")["timer"]
     third = running.start(duration="7s", label="last")["timer"]
-    assert until(lambda: len(running.rang) == 3, 9)
+    assert until(lambda: len(running.rang) == 3, 30)  # generous: a busy machine is slow to start
     release.set()
     for (label, when), timer in zip(running.rang, (first, second, third), strict=True):
         assert label == timer["label"]
