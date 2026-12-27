@@ -87,5 +87,10 @@ export function useTimers() {
     return () => clearInterval(tick)
   }, [running])
 
-  return { ...state, now }
+  // What was done here, ahead of the hub's next list, which has the last word.
+  const drop = (id: string) => setState((s) => ({ ...s, timers: s.timers.filter((t) => t.id !== id) }))
+  const put = (timer: api.Timer) =>
+    setState((s) => ({ ...s, timers: [...s.timers.filter((t) => t.id !== timer.id), timer] }))
+
+  return { ...state, now, drop, put }
 }

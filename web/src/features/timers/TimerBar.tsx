@@ -16,20 +16,24 @@ const name = (t: api.Timer) => t.label || 'Timer'
 type Cancel = { timer: api.Timer; change?: string }
 
 export function TimerBar() {
-  const { timers, now, offset, helper, loaded } = useTimers()
+  const { timers, now, offset, helper, loaded, drop, put } = useTimers()
   const live = useLive()
   const [cancels, setCancels] = useState<Record<string, Cancel>>({})
-  // Cancelled or done here: a list asked for before the hub knew must not bring one back.
-  const [gone, setGone] = useState<ReadonlySet<string>>(new Set())
   const [error, setError] = useState('')
   const [spoken, setSpoken] = useState('')
   const undoing = useRef(new Set<string>())
-  const expiry = useRef<ReturnType<typeof setTimeout>[]>([])
+  /** One per cancelled row. */
+  const expiry = useRef(new Map<string, ReturnType<typeof setTimeout>>())
   useEffect(() => () => expiry.current.forEach(clearTimeout), [])
+  useEffect(() => {
+    if (!error) return
+    const timer = setTimeout(() => setError(''), UNDO_MS)
+    return () => clearTimeout(timer)
+  }, [error])
 
   const phase = (t: api.Timer) => (t.state === 'missed' ? 'missed' : t.state === 'rung' || t.ends_at <= now ? 'done' : 'running')
   const rows = [
-    ...timers.filter((t) => !gone.has(t.id) && !cancels[t.id]),
+    ...timers.filter((t) => !cancels[t.id]),
     ...Object.values(cancels).map((c) => c.timer),
   ].sort((a, b) => a.ends_at - b.ends_at)
 
@@ -67,6 +71,10 @@ export function TimerBar() {
   }, [running])
 
   const forget = (id: string) => setCancels(({ [id]: _, ...rest }) => rest)
+  const expire = (id: string) => {
+    clearTimeout(expiry.current.get(id))
+    expiry.current.set(id, setTimeout(() => forget(id), UNDO_MS))
+  }
   const changed = () => window.dispatchEvent(new Event(TIMERS_CHANGED))
 
   async function cancel(timer: api.Timer) {
@@ -74,39 +82,41 @@ export function TimerBar() {
     setCancels((c) => ({ ...c, [timer.id]: { timer } }))
     try {
       const { change } = await api.cancelTimer(timer.id)
-      setGone((g) => new Set(g).add(timer.id))
+      drop(timer.id)
       if (change) {
         setCancels((c) => ({ ...c, [timer.id]: { timer, change } }))
-        expiry.current.push(setTimeout(() => forget(timer.id), UNDO_MS))
+        expire(timer.id)
       } else forget(timer.id)
     } catch (e) {
       forget(timer.id)
-      if (e instanceof api.ApiError && e.status === 404) setGone((g) => new Set(g).add(timer.id))
+      if (e instanceof api.ApiError && e.status === 404) drop(timer.id)
       else setError(refusal(e))
     }
     changed()
   }
 
-  async function undo(id: string, change: string) {
+  async function undo({ id }: api.Timer, change: string) {
     if (undoing.current.has(id)) return
     undoing.current.add(id)
     setError('')
+    clearTimeout(expiry.current.get(id))
     try {
       await api.undo(change)
-      setGone((g) => new Set([...g].filter((other) => other !== id)))
+      put(cancels[id].timer)
       forget(id)
       changed()
     } catch (e) {
       setError(refusal(e))
+      expire(id)
     } finally {
       undoing.current.delete(id)
     }
   }
 
   function done(id: string) {
-    setGone((g) => new Set(g).add(id))
-    // The hub drops it after ten minutes anyway.
-    api.dismissTimer(id).catch(() => {})
+    drop(id)
+    // If it did not get there, the next list brings the row back.
+    void api.dismissTimer(id).catch(() => {}).then(changed)
   }
 
   const row = (t: api.Timer) => {
@@ -120,7 +130,7 @@ export function TimerBar() {
           {at === 'running' ? countdown(t.ends_at - now) : at === 'done' ? "Time's up" : at === 'missed' ? `Ended ${ended()}` : 'Cancelled'}
         </span>
         {at === 'cancelled' ? (
-          <button type="button" className="ghost" aria-label={`Undo cancelling ${name(t)}`} onClick={() => void undo(t.id, cancelled.change!)}>
+          <button type="button" className="ghost" aria-label={`Undo cancelling ${name(t)}`} onClick={() => void undo(t, cancelled.change!)}>
             Undo
           </button>
         ) : at === 'running' ? (

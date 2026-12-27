@@ -66,6 +66,7 @@ beforeEach(() => {
       return new Response(JSON.stringify({ cancelled, change: `change-${which}`, choices: [], say: '' }))
     }
     if (url.endsWith('/undo')) return (add('a', 'pasta', 500), new Response('{"say":""}'))
+    timers = timers.filter((t) => !url.includes(`/timers/${t.id}/dismiss`))
     return new Response(null, { status: 204 })
   }))
 })
@@ -165,4 +166,68 @@ it('drops a timer the hub no longer has', async () => {
   version++
   await press('Cancel pasta')
   expect(text()).toEqual([])
+})
+
+const changedElsewhere = async () => {
+  version++
+  await act(async () => void window.dispatchEvent(new Event(sound.TIMERS_CHANGED)))
+  await wait(0)
+}
+
+it('shows a cancelled timer again when it is undone elsewhere', async () => {
+  add('a', 'pasta', 600)
+  await mount()
+  await press('Cancel pasta')
+  await wait(8000)
+  add('a', 'pasta', 500)
+  await changedElsewhere()
+  expect(text()).toEqual([expect.stringContaining('Cancel')])
+})
+
+it('never chimes for a cancelled timer, even with the hub gone afterwards', async () => {
+  add('a', 'pasta', 20)
+  await mount()
+  const hub = fetch
+  vi.stubGlobal('fetch', vi.fn((url: string, init: RequestInit) =>
+    init.method === 'GET' ? Promise.reject(new TypeError('offline')) : hub(url, init)))
+  await press('Cancel pasta')
+  await wait(60_000)
+  expect(chime).not.toHaveBeenCalled()
+  expect(spoken()).toBe('')
+  expect(text()).toEqual([])
+})
+
+it('keeps an undone timer on screen while the hub has not answered yet', async () => {
+  add('a', 'pasta', 600)
+  await mount()
+  await press('Cancel pasta')
+  const hub = fetch
+  vi.stubGlobal('fetch', vi.fn((url: string, init: RequestInit) =>
+    init.method === 'GET'
+      ? new Promise<Response>((_, reject) => init.signal!.addEventListener('abort', () => reject(init.signal!.reason)))
+      : hub(url, init)))
+  await press('Undo cancelling pasta')
+  expect(text()).toEqual([expect.stringMatching(/^pasta.*Cancel$/)])
+})
+
+it('gives the second cancel its own 8 s', async () => {
+  add('a', 'pasta', 600)
+  await mount()
+  await press('Cancel pasta')
+  await wait(4000)
+  await press('Undo cancelling pasta')
+  await press('Cancel pasta')
+  await wait(5000) // past 8 s from the first cancel
+  expect(text()).toEqual(['pastaCancelledUndo'])
+  await wait(3000)
+  expect(text()).toEqual([])
+})
+
+it('drops an old error by itself', async () => {
+  add('a', 'pasta', 600)
+  await mount()
+  refuse = new TypeError('offline')
+  await press('Cancel pasta')
+  await wait(8000)
+  expect(host.querySelector('[role=alert]')).toBeNull()
 })
