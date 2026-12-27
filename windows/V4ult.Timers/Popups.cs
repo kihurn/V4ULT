@@ -22,7 +22,8 @@ internal sealed class Popups : IDisposable
         """;
 
     readonly SynchronizationContext _ui;
-    readonly List<ToastNotification> _shown = []; // events stop if the objects are collected
+    readonly Dictionary<string, ToastNotification> _toasts = []; // events stop if the objects are collected
+    readonly Dictionary<string, PopupWindow> _windows = [];
 
     public Popups(SynchronizationContext ui)
     {
@@ -33,7 +34,12 @@ internal sealed class Popups : IDisposable
 
     public void Show(string id, string title, string body, Action done, Action addFive)
     {
-        void Window() => new PopupWindow(title, body, done, addFive).Show();
+        void Window()
+        {
+            var window = _windows[id] = new PopupWindow(title, body, done, addFive);
+            window.FormClosed += (_, _) => _windows.Remove(id);
+            window.Show();
+        }
         try
         {
             var notifier = ToastNotificationManager.CreateToastNotifier(AppId);
@@ -56,13 +62,22 @@ internal sealed class Popups : IDisposable
                 else if (button == "add") _ui.Post(_ => addFive(), null);
             };
             toast.Failed += (_, _) => _ui.Post(_ => Window(), null);
-            _shown.Add(toast);
+            _toasts[id] = toast;
             notifier.Show(toast);
         }
         catch (Exception)
         {
             Window(); // a timer must not end silently
         }
+    }
+
+    /// Does nothing for a popup that is already gone.
+    public void Hide(string id)
+    {
+        if (_windows.TryGetValue(id, out var window)) window.Close();
+        if (!_toasts.Remove(id, out var toast)) return;
+        try { ToastNotificationManager.CreateToastNotifier(AppId).Hide(toast); }
+        catch (Exception) { }
     }
 
     static bool TurnedOff(ToastNotifier notifier)
@@ -79,7 +94,7 @@ internal sealed class Popups : IDisposable
 
     public void Dispose()
     {
-        if (_shown.Count == 0) return;
+        if (_toasts.Count == 0) return;
         try { ToastNotificationManager.History.Clear(AppId); }
         catch (Exception) { }
     }

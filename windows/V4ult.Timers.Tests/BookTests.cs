@@ -47,6 +47,15 @@ static class BookTests
             pc.Reply();
             Check.Equal(0, pc.Book.Due().Count);
         }),
+        Test("dismissed on another device after ringing here: its popup goes", () =>
+        {
+            var pc = new Pc();
+            pc.Reply(Running("a", pc.HubNow + 60));
+            pc.Pass(60);
+            pc.Book.Due();
+            Check.Equal(0, pc.Reply(Ended("a", pc.HubNow, "rung")).Count, "still listed");
+            Check.Equal("a", pc.Reply().Single());
+        }),
         Test("undo of a cancel rings", () =>
         {
             var pc = new Pc();
@@ -133,6 +142,6 @@ static class BookTests
 
         public void Pass(double seconds) { _mono += seconds; HubNow += seconds; }
 
-        public void Reply(params HubTimer[] timers) => Book.Apply(new Listing(HubNow, 1, true, [.. timers]));
+        public IReadOnlyList<string> Reply(params HubTimer[] timers) => Book.Apply(new Listing(HubNow, 1, true, [.. timers]));
     }
 }

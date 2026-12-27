@@ -102,8 +102,7 @@ static class HubTests
             using var config = new ConfigFile("made-up-1");
             using var hub = new HubClient(server.Url, config.Path);
             Check.Equal(null, await hub.Start("10m \"pasta\""));
-            Check.Equal(null, await hub.AddFive("pasta"));
-            Check.Equal(null, await hub.Dismiss("a/b"));
+            Check.Equal(null, await hub.AddFive("a/b", "pasta"));
             Check.Equal(null, await hub.Cancel("a"));
             var r = server.Requests.ToArray();
             Check.Equal("POST /vault/v1/timers", r[0].Line);

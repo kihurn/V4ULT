@@ -17,12 +17,13 @@ public sealed class TimerBook(Func<double> monotonicSeconds)
     const double HubListsEnded = 600; // the hub lists rung and missed timers this long
 
     readonly Dictionary<string, HubTimer> _waiting = [];
-    readonly HashSet<string> _rung = [];
+    readonly Dictionary<string, double> _rung = []; // id to end
     double _offset; // hub clock minus monotonic clock
 
     double HubNow => monotonicSeconds() + _offset;
 
-    public void Apply(Listing listing)
+    /// Returns the ids that rang here and were since dismissed elsewhere: their popups can go.
+    public IReadOnlyList<string> Apply(Listing listing)
     {
         _offset = listing.Now - monotonicSeconds();
         var listed = listing.Timers.Select(t => t.Id).ToHashSet();
@@ -31,10 +32,11 @@ public sealed class TimerBook(Func<double> monotonicSeconds)
             _waiting.Remove(gone.Id);
         foreach (var timer in listing.Timers)
         {
-            if (_rung.Contains(timer.Id)) continue;
+            if (_rung.ContainsKey(timer.Id)) continue;
             if (timer.State == "running" || (!_waiting.ContainsKey(timer.Id) && listing.Now - timer.EndsAt < FreshEnd))
                 _waiting[timer.Id] = timer;
         }
+        return [.. _rung.Where(r => !listed.Contains(r.Key) && listing.Now - r.Value <= HubListsEnded).Select(r => r.Key)];
     }
 
     /// Timers to ring now. Each id is returned once.
@@ -45,7 +47,7 @@ public sealed class TimerBook(Func<double> monotonicSeconds)
         foreach (var timer in due)
         {
             _waiting.Remove(timer.Id);
-            _rung.Add(timer.Id);
+            _rung[timer.Id] = timer.EndsAt;
         }
         return [.. due.Where(t => now - t.EndsAt <= TooLate).Select(t => new Ring(t, now - t.EndsAt))];
     }

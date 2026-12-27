@@ -1,9 +1,19 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 namespace V4ult.Timers;
+
+/// Windows' own call, documented to count on through sleep.
+static class Clock
+{
+    [DllImport("kernel32.dll")]
+    static extern ulong GetTickCount64();
+
+    public static long Ms => (long)GetTickCount64();
+}
 
 /// Talks to one hub. Every message it returns or reports is fixed text, or the hub's own refusal.
 public sealed class HubClient : IDisposable
@@ -109,7 +119,9 @@ public sealed class HubClient : IDisposable
 
     public Task<string?> Start(string text) => Post("", new { text, source = "windows" });
 
-    public Task<string?> AddFive(string label) => Post("", new { duration = "5m", label, another = true, source = "windows" });
+    /// Five more minutes: a new timer, and the one that rang is done with.
+    public async Task<string?> AddFive(string id, string label) =>
+        await Post("", new { duration = "5m", label, another = true, source = "windows" }) ?? await Dismiss(id);
 
     public Task<string?> Dismiss(string id) => Post($"/{Uri.EscapeDataString(id)}/dismiss", null);
 
@@ -131,16 +143,16 @@ public sealed class HubClient : IDisposable
                 }
                 else
                 {
-                    var began = Environment.TickCount64;
+                    var began = Clock.Ms;
                     var reply = await GetTimers(version, helper: true, stop);
                     // Read after a sleep, its `now` is old and would delay every ring: ask again.
-                    if (Environment.TickCount64 - began > ((version is null ? 0 : 20) * 1000) + _grace.TotalMilliseconds)
+                    if (Clock.Ms - began > ((version is null ? 0 : 20) * 1000) + _grace.TotalMilliseconds)
                         throw new TimeoutException();
                     listing(reply);
                     state("Connected");
                     backoff = 2;
                     // A hub that answers at once with nothing new must not make us spin.
-                    if (reply.Version == version && Environment.TickCount64 - began < 1000)
+                    if (reply.Version == version && Clock.Ms - began < 1000)
                         await pause(TimeSpan.FromSeconds(1), stop);
                     version = reply.Version;
                     continue;

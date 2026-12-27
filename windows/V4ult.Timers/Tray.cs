@@ -9,7 +9,7 @@ internal sealed class Tray : ApplicationContext
     const string RunName = "V4ULT.Timers";
 
     readonly HubClient _hub;
-    readonly TimerBook _book = new(() => Environment.TickCount64 / 1000.0); // counts on through sleep
+    readonly TimerBook _book = new(() => Clock.Ms / 1000.0);
     readonly ContextMenuStrip _menu = new();
     readonly NotifyIcon _icon;
     readonly Popups _popups;
@@ -29,7 +29,13 @@ internal sealed class Tray : ApplicationContext
         _menu.Opening += (_, e) => { FillMenu(); e.Cancel = false; };
         _wake.Tick += (_, _) => Ring();
         _wake.Start();
-        _ = _hub.Watch(listing => { _book.Apply(listing); Ring(); }, SetState, Task.Delay, _stop.Token);
+        _ = _hub.Watch(Update, SetState, Task.Delay, _stop.Token);
+    }
+
+    void Update(Listing listing)
+    {
+        foreach (var id in _book.Apply(listing)) _popups.Hide(id);
+        Ring();
     }
 
     void Ring()
@@ -39,7 +45,7 @@ internal sealed class Tray : ApplicationContext
             var label = timer.Label;
             _popups.Show(timer.Id, label.Length > 0 ? label : "Timer", Words.Body(timer.Seconds, late, DateTime.Now),
                 done: () => Tell(_hub.Dismiss(timer.Id)),
-                addFive: () => Tell(_hub.AddFive(label)));
+                addFive: () => Tell(_hub.AddFive(timer.Id, label)));
         }
         var next = _book.NextWake()?.TotalMilliseconds ?? 1000;
         _wake.Interval = (int)Math.Clamp(Math.Ceiling(next), 50, 1000);
