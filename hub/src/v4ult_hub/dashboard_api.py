@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from va_contracts.hub import SearchResponse
 
-from v4ult_hub import attachments, calendar_api, trash
+from v4ult_hub import attachments, calendar_api, planner_api, trash
 from v4ult_hub import push as web_push
 from v4ult_hub.api import invalid_request
 from v4ult_hub.ask import MAX_VEC_DISTANCE, Answer, ask_notes
@@ -171,6 +171,7 @@ def create_dashboard_app(
     app.include_router(_router(core))
     app.include_router(web_push.router(push or web_push.Push.from_settings(core.settings)))
     app.include_router(calendar_api.router(core.calendar))
+    app.include_router(planner_api.router(core.planner, "/app/v1", helper=False))
     if static_dir:  # last: a mount at "/" takes every path not routed above
         app.mount("/", _Spa(directory=static_dir, html=True))
     return app

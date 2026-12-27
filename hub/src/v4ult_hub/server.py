@@ -19,6 +19,7 @@ from v4ult_hub.core import HubCore
 from v4ult_hub.dashboard_api import create_dashboard_app
 from v4ult_hub.format import AssistantBatch
 from v4ult_hub.mcp_server import create_mcp_app
+from v4ult_hub.planner import ring_by
 from v4ult_hub.push import Push
 from v4ult_hub.retry import run_retry_loop
 from v4ult_hub.watcher import run_watcher
@@ -28,6 +29,18 @@ log = logging.getLogger(__name__)
 _WATCHER_READY_S = 10.0
 _JOIN_S = 10.0
 _DRAIN_S = 5  # for requests in flight at shutdown
+
+
+_POLLED = ("/vault/v1/timers", "/app/v1/timers")
+
+
+def _quiet_polling(record: logging.LogRecord) -> bool:
+    """False for a timer poll that succeeded: it would fill the journal."""
+    try:
+        _, method, path, _, status = record.args
+    except (TypeError, ValueError):
+        return True
+    return not (method == "GET" and path.partition("?")[0] in _POLLED and status < 300)
 
 
 def _settings(argv: list[str] | None) -> HubSettings:
@@ -80,6 +93,9 @@ def main(argv: list[str] | None = None) -> None:
     push = Push.from_settings(settings)  # one for the routes and the scheduler
     push.sources.append(core.calendar.due)
     dashboard = _dashboard_server(settings, core, push)
+    # After every Config, which sets uvicorn's logging up.
+    logging.getLogger("uvicorn.access").addFilter(_quiet_polling)
+    core.planner.closing = lambda: http.should_exit
     stop, watching, failed = threading.Event(), threading.Event(), threading.Event()
 
     def essential(name: str, work: Callable[[], None]) -> threading.Thread:
@@ -132,6 +148,13 @@ def main(argv: list[str] | None = None) -> None:
     )
     # Daemon for the same reason: iCloud may be slow to answer.
     syncer = threading.Thread(target=core.calendar.run, args=(stop,), name="calendar", daemon=True)
+    # Runs with push off too: the app and the helper read what it marks.
+    timers = threading.Thread(
+        target=core.planner.run,
+        args=(stop, ring_by(push, core.planner)),
+        name="timers",
+        daemon=True,
+    )
     core.watcher_alive = watcher.is_alive
     # uvicorn shuts down on SIGTERM, then raises it again: without this handler that
     # would kill the process before the threads are joined.
@@ -148,6 +171,7 @@ def main(argv: list[str] | None = None) -> None:
         core.indexer.sync()  # whatever changed between the first sync and the watcher
         for thread in listeners:
             thread.start()
+        timers.start()
         if push.enabled:
             scheduler.start()
         if core.calendar.enabled:
@@ -156,9 +180,10 @@ def main(argv: list[str] | None = None) -> None:
     finally:
         stop.set()
         core.calendar.wake(force=True)
+        core.planner.wake()
         for server in others.values():
             server.should_exit = True
-        for thread in (*listeners, watcher, scheduler, nightly, syncer):
+        for thread in (*listeners, watcher, scheduler, nightly, syncer, timers):
             if thread.ident:
                 thread.join(_JOIN_S)
         if retry.ident:
