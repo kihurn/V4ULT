@@ -1,5 +1,5 @@
 /* One graphite card under the search field; more than three timers scroll inside it, as the header is pinned. */
-.timer-bar{margin-top:10px;border-radius:var(--radius-row);animation:screen-in 180ms var(--ease-out)}
+.timer-bar{margin-top:10px;overflow:hidden;border-radius:var(--radius-row);animation:screen-in 180ms var(--ease-out)}
 /* Tabs without search keep the search row's height above, so the card stays put between tabs. */
 .app-top:not(:has(.search))>.timer-bar{margin-top:52px}
 .timer-bar .rows{max-height:168px;overflow-y:auto;overscroll-behavior:contain}
