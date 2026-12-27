@@ -61,6 +61,12 @@ export default defineConfig({
             handler: 'StaleWhileRevalidate',
             options: { cacheName: 'fonts' },
           },
+          // Wallpapers: too big to fetch all of them up front. Their names change with their content.
+          {
+            urlPattern: /\/assets\/[^/]+\.webp$/,
+            handler: 'CacheFirst',
+            options: { cacheName: 'wallpapers', expiration: { maxEntries: 16 }, cacheableResponse: { statuses: [200] } },
+          },
         ],
       },
     }),

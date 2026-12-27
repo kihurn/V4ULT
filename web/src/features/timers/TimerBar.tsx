@@ -156,7 +156,7 @@ export function TimerBar() {
         document.body,
       )}
       {rows.length > 0 && (
-        <section className="timer-bar glass" aria-label="Timers">
+        <section className="timer-bar glass liquid" aria-label="Timers">
           <ul className="rows" data-live={live}>
             {rows.map(row)}
           </ul>

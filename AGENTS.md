@@ -31,4 +31,4 @@ Rules:
 
 ## Design
 
-For interface styling and interaction polish, read `.agents/skills/emil-design-eng/SKILL.md` from emilkowalski/skills. Preserve user preferences: Ferro-inspired graphite widgets, off-white accents, dot-matrix display headings, Inter body text and short loading entrances. The editor is Obsidian-style live preview over raw Markdown: never re-serialise a note, and keep bytes the user did not touch.
+For interface styling and interaction polish, read `.agents/skills/emil-design-eng/SKILL.md` from emilkowalski/skills. Preserve user preferences: Ferro-inspired graphite widgets, off-white text with the logo's indigo (`#6366f1`) as the accent, glass panels over a wallpaper, dot-matrix display headings, Inter body text and short loading entrances. The editor is Obsidian-style live preview over raw Markdown: never re-serialise a note, and keep bytes the user did not touch.

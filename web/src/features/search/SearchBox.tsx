@@ -57,7 +57,7 @@ export function SearchBox({ value, onChange }: { value: string; onChange: (value
     return () => document.removeEventListener('keydown', onKey)
   }, [])
   return (
-    <div className="search" role="search">
+    <div className="search liquid" role="search">
       <Search size={17} aria-hidden="true" />
       <input
         type="search"

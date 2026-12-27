@@ -1,5 +1,6 @@
 """The dashboard's ``/app/v1`` API, on its own listener. Not part of Kira's contract."""
 
+import mimetypes
 from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
@@ -45,6 +46,9 @@ class _Route(GuardedRoute):
         status, detail = super().classify(error)
         return (422 if status == 400 else status), detail
 
+
+# Python 3.11 does not know it, and the wallpapers would be sent as text.
+mimetypes.add_type("image/webp", ".webp")
 
 # Checked on every launch, so a home-screen app finds a new build. Hashed assets never change.
 _NO_CACHE = {"index.html", "sw.js", "registerSW.js", "manifest.webmanifest"}

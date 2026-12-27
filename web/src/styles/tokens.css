@@ -1,10 +1,10 @@
-/* Ferro-inspired materials: graphite on ink, off-white text and accents. */
+/* Ferro-inspired materials: graphite on ink, off-white text, and the logo's indigo as the accent. */
 :root{
 --ink:#161719;
 --card:#1e1f22;--card-raised:#26272a;--card-press:#2a2b2f;
 --hairline:rgba(242,241,238,.08);--edge:rgba(242,241,238,.1);
 --text:#f2f1ee;--text-unit:rgba(242,241,238,.85);--text-dim:rgba(242,241,238,.7);--text-faint:rgba(242,241,238,.6);
---accent:#f2f1ee;--danger:#f0a5a0;
+--accent:#6366f1;--accent-hover:#7477f5;--on-accent:#fff;--accent-text:#a9acff;--accent-soft:rgba(99,102,241,.3);--danger:#f0a5a0;
 --chrome:rgba(32,33,36,.72);--glass-tint:rgba(22,23,25,.78);--glass-blur:24px;
 --radius:22px;--radius-row:14px;
 --shadow:rgba(0,0,0,.38);

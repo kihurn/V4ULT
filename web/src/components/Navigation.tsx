@@ -23,7 +23,7 @@ export function Navigation({
 }: Readonly<{ tab: Tab; onChange: (tab: Tab) => void }>) {
   return (
     <nav
-      className="bottom-nav chrome"
+      className="bottom-nav chrome liquid"
       aria-label="Main navigation"
       style={
         {

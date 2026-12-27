@@ -1,0 +1,15 @@
+/* As tall as the screen can get, so a phone's moving toolbar does not resize the picture. */
+.wallpaper{position:fixed;top:0;left:0;right:0;height:100vh;height:max(100lvh,var(--screen-h,0px));z-index:-1;pointer-events:none;background:var(--ink)}
+.wallpaper>div{position:absolute;inset:0;background-size:cover;background-position:50% 50%}
+@media(max-aspect-ratio:1/1){.wallpaper>div{background-position-x:var(--at)}}
+.wallpaper-in{animation:fade-in 500ms ease}
+/* Some headings and lists stand on the picture itself: this keeps them readable over its bright parts. */
+.wallpaper:after{content:'';position:absolute;inset:0;background:rgb(8 8 9/var(--dim))}
+
+.wallpapers{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:14px 12px;border:0;padding:12px;margin:0}
+.wallpapers label{display:grid;gap:7px;position:relative;font-size:13px;text-align:center;cursor:pointer;transition:transform 140ms var(--ease-out)}
+.wallpapers label:active{transform:scale(.97)}
+.wallpapers img{display:block;width:100%;height:auto;border-radius:12px;box-shadow:0 0 0 1px var(--edge)}
+.wallpapers label:has(:checked){color:var(--text);font-weight:600}
+.wallpapers :checked+img{box-shadow:0 0 0 2px #0c0d0e,0 0 0 4px var(--accent)}
+.wallpapers :focus-visible+img{outline:2px solid var(--text);outline-offset:6px}

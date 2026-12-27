@@ -540,7 +540,7 @@ const theme = EditorView.baseTheme({
   '&': { color: 'var(--text)', backgroundColor: 'transparent', fontFamily: 'var(--font)', fontSize: '17px' },
   '&.cm-focused': { outline: 'none' },
   '.cm-scroller': { fontFamily: 'var(--font)', lineHeight: '1.6', overflowX: 'hidden' },
-  '.cm-content': { caretColor: 'var(--text)', padding: '8px 0 32px' },
+  '.cm-content': { caretColor: 'var(--accent-text)', padding: '8px 0 32px' },
   '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': { background: 'rgba(242,241,238,.22)' },
   '.cm-cursor': { borderLeftColor: 'var(--text)', borderLeftWidth: '2px' },
   '.cm-mark-dim': { color: 'var(--text-dim)' },
@@ -553,7 +553,7 @@ const theme = EditorView.baseTheme({
   '.cm-strong': { fontWeight: '650' },
   '.cm-em': { fontStyle: 'italic' },
   '.cm-code': { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: '.92em', background: 'rgba(242,241,238,.08)', borderRadius: '4px' },
-  '.cm-link, .cm-wikilink': { color: 'var(--text)', textDecoration: 'underline', textDecorationColor: 'var(--text-dim)', textUnderlineOffset: '3px' },
+  '.cm-link, .cm-wikilink': { color: 'var(--accent-text)', textDecoration: 'underline', textDecorationColor: 'var(--accent)', textUnderlineOffset: '3px' },
   '.cm-wikilink': { cursor: 'pointer' },
   '.cm-check': {
     display: 'inline-block', width: '1.05em', height: '1.05em', verticalAlign: '-.15em', marginRight: '.1em',

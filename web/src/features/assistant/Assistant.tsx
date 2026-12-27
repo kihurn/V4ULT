@@ -3,6 +3,7 @@ import { Ask } from './Ask'
 import { About } from './About'
 import { Memory } from './Memory'
 import { Notifications } from './Notifications'
+import { WallpaperPicker } from '../wallpaper/Wallpaper'
 import type { LocalDoc, Store } from '../../sync/db'
 import { NoteView } from '../notes/NoteView'
 import { isAssistant } from '../notes/notes'
@@ -50,6 +51,7 @@ export function Assistant({
       <Ask onOpen={onOpen} />
       <Memory docs={docs} onOpen={(path) => (isAssistant(path) ? setOpen(path) : onOpen(path))} />
       <Notifications />
+      <WallpaperPicker />
       <About />
     </div>
   )

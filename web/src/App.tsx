@@ -13,7 +13,7 @@ import { TimerBar } from "./features/timers/TimerBar";
 import { timerCommand } from "./features/timers/timers";
 import { Dialog } from "./components/Dialog";
 import { Navigation, type Tab } from "./components/Navigation";
-import { PixelBackground } from "./components/PixelBackground";
+import { Wallpaper } from "./features/wallpaper/Wallpaper";
 import { useAppUpdate } from "./lib/appUpdate";
 import { useOpenRequest } from "./lib/openRequest";
 import { useEscape } from "./components/useEscape";
@@ -95,7 +95,7 @@ export default function App() {
     open: openNote,
     missing: (path) => setMissing(stem(path)),
   });
-  if (!store) return <PixelBackground />;
+  if (!store) return <Wallpaper />;
   const command = timerCommand(query);
 
   function openNote(path: string) {
@@ -120,7 +120,7 @@ export default function App() {
 
   return (
     <>
-      <PixelBackground />
+      <Wallpaper />
       <div className="status-band" aria-hidden="true" />
       <div className={`app ${noteOpen ? "note-open" : ""}`}>
         {/* A solid band under the status bar on every tab; search only where there is something to find. */}

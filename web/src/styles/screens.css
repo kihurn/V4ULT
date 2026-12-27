@@ -27,7 +27,7 @@
 .screen-title .dot-text{display:block;height:100%;max-width:none}
 .screen-title .dot-text svg{display:block;height:100%;width:auto;max-width:none}
 .screen-sub{font-size:14px;color:var(--text-dim);display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-height:20px}
-.sync-dot{width:7px;height:7px;border-radius:50%;background:var(--text);box-shadow:0 0 8px #fff5;flex-shrink:0}
+.sync-dot{width:7px;height:7px;border-radius:50%;background:var(--accent-text);box-shadow:0 0 8px #6366f1;flex-shrink:0}
 .sync-dot.offline,.sync-dot.denied{background:transparent;box-shadow:inset 0 0 0 1.5px var(--text-dim)}
 .sync-dot.pending,.sync-dot.syncing{background:var(--text-dim);box-shadow:none}
 
@@ -144,7 +144,7 @@
 .when input:focus-visible{outline:none}
 .when:focus-within{box-shadow:inset 0 0 0 1px #ffffff40}
 .when input:disabled{opacity:.45}
-.add{width:40px;height:40px;min-height:40px;border-radius:12px;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;background:var(--accent);color:#151516;transition:transform 140ms var(--ease-out),opacity 150ms ease}
+.add{width:40px;height:40px;min-height:40px;border-radius:12px;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;background:var(--accent);color:var(--on-accent);transition:transform 140ms var(--ease-out),opacity 150ms ease}
 .add:active:not(:disabled){transform:scale(.92)}
 .add:disabled{opacity:.25;cursor:default}
 .reminder{display:flex;align-items:center;gap:2px;padding-left:3px}
@@ -358,7 +358,7 @@ dialog.modal[data-closing]{animation:sheet-out 200ms var(--ease-out) forwards}
 .staged{gap:10px;padding:10px 8px 10px 14px}
 .staged-fact{font-size:15px;line-height:1.35;font-weight:500;overflow-wrap:anywhere}
 .staged-actions{display:flex;align-items:center;gap:2px;flex-shrink:0}
-.staged-actions .primary{min-height:36px;padding:0 14px;border-radius:11px;font-size:14px;box-shadow:inset 0 1px 0 #fff}
+.staged-actions .primary{min-height:36px;padding:0 14px;border-radius:11px;font-size:14px;box-shadow:inset 0 1px 0 #ffffff59}
 .staged-actions .ghost{min-height:36px;padding:0 10px;font-size:14px}
 .check-line .group-label{gap:8px}
 .dismiss{flex:0 0 44px;width:44px;height:44px;border-radius:12px;background:none;color:var(--text-faint);display:inline-flex;align-items:center;justify-content:center;transition:transform 120ms var(--ease-out),opacity 150ms ease}
@@ -385,7 +385,7 @@ dialog.modal[data-closing]{animation:sheet-out 200ms var(--ease-out) forwards}
 .event-sheet dd{margin:0;min-width:0;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .categories{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px;padding:3px;border-radius:14px;background:#0003;box-shadow:inset 0 0 0 1px var(--hairline)}
 .categories button{min-width:0;padding:0 2px;border-radius:11px;background:none;font-size:13px;font-weight:500;color:var(--text-dim);text-transform:capitalize;transition:transform 140ms var(--ease-out),background-color 150ms ease,color 150ms ease}
-.categories button[aria-pressed=true]{background:#ffffff1c;color:var(--text);box-shadow:inset 0 1px 0 #ffffff14}
+.categories button[aria-pressed=true]{background:var(--accent-soft);color:var(--text);box-shadow:inset 0 1px 0 #ffffff14}
 /* Deadline is marked by a coral dot and ring, not a coral fill. */
 .categories button.cat-deadline[aria-pressed=true]{background:#f0a5a014;color:var(--danger);box-shadow:inset 0 0 0 1px #f0a5a059}
 .categories button.cat-deadline[aria-pressed=true]:before{content:'';display:inline-block;width:6px;height:6px;margin-right:6px;border-radius:50%;background:var(--danger);vertical-align:1px}
@@ -398,7 +398,7 @@ dialog.modal[data-closing]{animation:sheet-out 200ms var(--ease-out) forwards}
 .switch{position:relative;flex:0 0 46px;height:28px;border-radius:14px;background:#ffffff24;transition:background-color 150ms ease}
 .switch:before{content:'';position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:var(--text);transition:transform 180ms var(--ease-out),background-color 150ms ease}
 [aria-checked=true]>.switch{background:var(--accent)}
-[aria-checked=true]>.switch:before{transform:translateX(18px);background:var(--ink)}
+[aria-checked=true]>.switch:before{transform:translateX(18px);background:var(--on-accent)}
 
 /* Activity: the week's bar and days. Reminders' calendar: its day headings. */
 .conflicts .notice{padding-bottom:6px}
@@ -420,11 +420,11 @@ dialog.modal[data-closing]{animation:sheet-out 200ms var(--ease-out) forwards}
 .week-days{display:flex;flex-direction:column;gap:22px}
 .week-days[data-dir=next]{animation:tab-next 200ms var(--ease-out)}
 .week-days[data-dir=prev]{animation:tab-prev 200ms var(--ease-out)}
-.group.is-today>.group-label{color:var(--text)}
-.group.is-today>.rows.glass:after{box-shadow:inset 0 0 0 1px #f2f1ee66}
+.group.is-today>.group-label{color:var(--accent-text)}
+.group.is-today>.rows.glass:after{box-shadow:inset 0 0 0 1px #7f82f7b3}
 .day{display:flex;flex-direction:column;gap:6px}
 .day-label{margin:6px 0 0;padding:0 14px;font-size:12px;font-weight:600;color:var(--text-faint)}
-.day-label.today{color:var(--text)}
+.day-label.today{color:var(--accent-text)}
 
 /* Long calendar lists scroll inside their own box, so the page stays short: at most 60% of the screen, and no
    taller than what is left between the status bar, the tab bar and what stands above the box (--above). The side
@@ -528,7 +528,7 @@ kbd{font:inherit;font-size:12px;padding:1px 6px;border-radius:5px;background:#ff
 .show-more{align-self:flex-start}
 
 /* Search: matched words, and finished reminders read as finished. */
-.search-results mark{background:#f2f1ee26}
+.search-results mark{background:var(--accent-soft)}
 .done-mark{flex:none;width:20px;height:20px;border-radius:50%;background:var(--text);color:var(--ink);display:inline-flex;align-items:center;justify-content:center}
 
 /* Cleanup: nothing to do, said with what was checked. */
@@ -547,7 +547,7 @@ kbd{font:inherit;font-size:12px;padding:1px 6px;border-radius:5px;background:#ff
 .reminders-head{flex-direction:row;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .view-switch{display:inline-grid;grid-template-columns:auto auto;gap:2px;padding:3px;border-radius:14px;background:#0003;box-shadow:inset 0 0 0 1px var(--hairline)}
 .view-switch button{min-height:36px;padding:0 14px;border-radius:11px;background:none;font-size:14px;font-weight:500;color:var(--text-dim);transition:transform 140ms var(--ease-out),background-color 150ms ease,color 150ms ease}
-.view-switch button[aria-selected=true]{background:#ffffff1c;color:var(--text);box-shadow:inset 0 1px 0 #ffffff14}
+.view-switch button[aria-selected=true]{background:var(--accent-soft);color:var(--text);box-shadow:inset 0 1px 0 #ffffff14}
 .view-switch button:active{transform:scale(.96)}
 .all-day{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 6px 0 12px;border-radius:10px;background:#ffffff0b;box-shadow:inset 0 0 0 1px var(--hairline);font-size:14px;color:var(--text-dim)}
 .all-day .switch{flex-basis:40px;height:24px}
@@ -571,17 +571,17 @@ kbd{font:inherit;font-size:12px;padding:1px 6px;border-radius:5px;background:#ff
 .month-day:active{transform:scale(.92)}
 .month-day.is-other{color:var(--text-faint);opacity:.55}
 .month-num{line-height:1}
-.month-day.is-today{background:var(--danger);color:var(--ink);font-weight:600}
-.month-day.is-selected:not(.is-today){box-shadow:inset 0 0 0 1.5px var(--text)}
-.month-day.is-today.is-selected{box-shadow:0 0 0 2px var(--ink),0 0 0 3.5px var(--danger)}
+.month-day.is-today{background:var(--accent);color:var(--on-accent);font-weight:600}
+.month-day.is-selected:not(.is-today){box-shadow:inset 0 0 0 1.5px var(--accent-text)}
+.month-day.is-today.is-selected{box-shadow:0 0 0 2px var(--ink),0 0 0 3.5px var(--accent-text)}
 .month-dots{display:flex;gap:3px;height:4px}
 .month-dots span{width:4px;height:4px;border-radius:50%}
 .dot-deadline{background:var(--danger)}
-.dot-event{background:var(--text-dim)}
-.month-day.is-today .month-dots span{background:var(--ink)}
+.dot-event{background:var(--accent-text)}
+.month-day.is-today .month-dots span{background:var(--on-accent)}
 
 .day-entry{display:flex;align-items:center;gap:4px;padding:0 12px 0 14px}
-.day-bar{flex:none;align-self:stretch;width:3px;margin:10px 8px 10px 0;border-radius:2px;background:var(--text-dim)}
+.day-bar{flex:none;align-self:stretch;width:3px;margin:10px 8px 10px 0;border-radius:2px;background:var(--accent-text)}
 .day-entry.is-deadline .day-bar{background:var(--danger)}
 .day-entry.is-done .day-bar{opacity:.35}
 .day-entry>.tick{margin:0 0 0 -11px}
