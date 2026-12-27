@@ -37,8 +37,9 @@ MAX_TRIES = 30  # failed minutes before a reminder is given up
 _EVERY_S = 60.0
 _TIMEOUT_S = 10  # a hung connection must not stop the scheduler
 
-# Takes a subscription and the payload; raises ``Gone`` or, to be retried, anything else.
-Sender = Callable[[dict, str], None]
+# Takes a subscription and the payload, and ``ttl`` if one is wanted; raises ``Gone`` or,
+# to be retried, anything else.
+Sender = Callable[..., None]
 # Takes the time now; gives ``(time due, name, payload)``. A name is sent once.
 Source = Callable[[float], Iterable[tuple[float, str, dict]]]
 
@@ -116,7 +117,7 @@ def generate_keys() -> tuple[str, str]:
 
 
 def web_push_sender(vapid: Vapid, subject: str) -> Sender:
-    def send(subscription: dict, data: str) -> None:
+    def send(subscription: dict, data: str, ttl: int = _LATE_S) -> None:
         try:
             with _NoRedirects() as session:
                 webpush(
@@ -124,7 +125,7 @@ def web_push_sender(vapid: Vapid, subject: str) -> Sender:
                     data,
                     vapid_private_key=vapid,
                     vapid_claims={"sub": subject},  # new each time: the library writes into it
-                    ttl=_LATE_S,  # the default, 0, drops it if the phone is unreachable now
+                    ttl=ttl,  # the library's default, 0, drops it if the phone is unreachable now
                     timeout=_TIMEOUT_S,
                     headers={"Urgency": "high"},
                     requests_session=session,
@@ -326,13 +327,24 @@ class Push:
 
     # -- sending
 
-    def deliver(self, payload: dict) -> dict[str, int]:
-        """Send to every subscription, dropping those the push service has forgotten."""
+    def deliver(
+        self,
+        payload: dict,
+        ttl: int | None = None,
+        skip: Callable[[dict], bool] | None = None,
+    ) -> dict[str, int]:
+        """Send to every subscription, dropping those the push service has forgotten.
+
+        ``ttl``: seconds the push service keeps it. ``skip``: true for one to leave out.
+        """
         count = {"sent": 0, "removed": 0, "failed": 0}
         data = json.dumps(payload)
+        options = {} if ttl is None else {"ttl": ttl}
         for subscription in self.subscriptions():
+            if skip and skip(subscription):
+                continue
             try:
-                self._sender(subscription, data)
+                self._sender(subscription, data, **options)
                 count["sent"] += 1
             except Gone:
                 self.unsubscribe(subscription["endpoint"])
