@@ -83,7 +83,8 @@ def test_routes_match_contract(env):
     assert served == set(ENDPOINTS.values())
     # Nothing else at the top: contract routes and the one vault router, no docs or schema.
     routers = [route for route in env.app.routes if not isinstance(route, APIRoute)]
-    assert [route.original_router.prefix for route in routers] == ["/vault/v1"]
+    prefixes = [route.original_router.prefix for route in routers]
+    assert prefixes == ["/vault/v1"] * 2  # documents and timers
     assert all(r.path.startswith("/v1/") for r in env.app.routes if isinstance(r, APIRoute))
 
 

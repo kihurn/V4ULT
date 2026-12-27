@@ -43,6 +43,10 @@ TOOLS = {
     "add_to_inbox",
     "ask_notes",
     "recall",
+    "start_timer",
+    "cancel_timer",
+    "get_today",
+    "undo",
 }
 FACT = {"op": "upsert", "type": "person", "entity": "Mom", "fact": "Likes ramen", "source": "t"}
 LIST = {"folder": "Lists", "title": "Groceries", "source": "t"}
