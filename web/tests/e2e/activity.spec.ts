@@ -143,10 +143,15 @@ test('shows what is next on a phone, with three recent notes and the sync state'
   await expect(page.locator('.week')).toContainText('Soon talk')
 })
 
-test('leaves out what is over this week, and keeps it when looking back', async ({ page }) => {
-  await withEvent(page, 'Old talk', -7)
+test('keeps today at the top of this week, with earlier days last', async ({ page }) => {
+  await page.clock.setFixedTime('2026-12-24T12:00:00') // a Thursday
+  await page.route('**/app/v1/calendar?*', (route) =>
+    route.fulfill({ json: { synced_at: '2026-12-24T03:00:00Z', error: null, events: ['21', '24', '26'].map((d) => ({
+      key: d, uid: d, title: `Talk ${d}`, start: `2026-12-${d}`, end: null, all_day: true, location: null, calendar: 'Uni',
+      category: 'event', notify: false, nag: false, completed: false,
+    })) } }),
+  )
+  await page.goto('/')
   await showWeek(page)
-  await expect(page.locator('.week')).not.toContainText('Old talk')
-  await page.getByRole('button', { name: 'Previous week' }).click()
-  await expect(page.locator('.week')).toContainText('Old talk')
+  await expect(page.locator('.week-day .row-title', { hasText: 'Talk' })).toHaveText(['Talk 24', 'Talk 26', 'Talk 21'])
 })

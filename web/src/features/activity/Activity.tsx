@@ -16,7 +16,7 @@ import { ReminderRow } from '../reminders/RemindersView'
 import { groupReminders, localDay, stem, useToday, type Reminder } from '../reminders/reminders'
 import { plain } from '../search/searchLocal'
 import { useLive } from '../../lib/presence'
-import { addDays, coverage, dayItems, isOver, lapsed, mondayOf, nextUp, rangeLabel, relativeWeek, swipeStep, weekDays, type DayItem } from './week'
+import { addDays, coverage, dayItems, lapsed, mondayOf, nextUp, rangeLabel, relativeWeek, swipeStep, weekDays, type DayItem } from './week'
 
 type Props = {
   docs: LocalDoc[]
@@ -118,12 +118,11 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
         i.event ? !lateEvents.some((late) => late.key === i.event.key) : !lateTasks.includes(i.task),
       ),
     }))
-    .filter((d) => d.items.length > 0)
-  // What is over leaves the current week. A past week, opened to look back, keeps it.
-  const now = new Date()
-  const days = current
-    ? week.map((d) => ({ ...d, items: d.items.filter((i) => !isOver(i, d.day, now)) })).filter((d) => d.items.length > 0)
-    : week
+    // Today keeps its place at the top even when it is empty, once the calendar is in.
+    .filter((d) => d.items.length > 0 || (d.day === today && calendar.loaded && !failed))
+  // The current week starts at today; the days before it come last. Other weeks run Monday to Sunday.
+  const ordered = [...week.filter((d) => d.day >= today), ...week.filter((d) => d.day < today)]
+  const days = week.some((d) => d.items.length > 0) ? (current ? ordered : week) : []
   const recent = useMemo(
     () =>
       docs
@@ -154,6 +153,19 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
         onOpen={onOpen}
       />
     )
+  const dayRow = ({ day, items }: (typeof days)[number]) => (
+    <section key={day} className={`week-day ${day === today ? 'is-today' : current && day < today ? 'is-past' : ''}`} aria-label={dayName(day)}>
+      <h3 aria-label={day === today ? `Today, ${dayName(day)}` : dayName(day)}>
+        {day === today ? 'Today' : weekday(day)}
+        <span>{Number(day.slice(8))}</span>
+      </h3>
+      {items.length ? (
+        <ul className="rows" data-live={live}>{items.map((item) => row(item, day))}</ul>
+      ) : (
+        <p className="week-free">Nothing today</p>
+      )}
+    </section>
+  )
   // On a phone: what is next, not the week. The week is a tap away.
   if (small && !wholeWeek) {
     // What is overdue has its own list above.
@@ -285,6 +297,7 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
         </div>
         {/* Keyed by week: each one slides in from the side it was asked for. */}
         <div key={monday} className="week-days scroll-list" data-dir={dir}>
+          {days.filter((d) => current && d.day === today).map(dayRow)}
           {lateCount > 0 && (
             <section className="week-day is-late" aria-label="Overdue">
               <h3>Late</h3>
@@ -298,15 +311,7 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
               </ul>
             </section>
           )}
-          {days.map(({ day, items }) => (
-            <section key={day} className={`week-day ${day === today ? 'is-today' : ''}`} aria-label={dayName(day)}>
-              <h3 aria-label={day === today ? `Today, ${dayName(day)}` : dayName(day)}>
-                {day === today ? 'Today' : weekday(day)}
-                <span>{Number(day.slice(8))}</span>
-              </h3>
-              <ul className="rows" data-live={live}>{items.map((item) => row(item, day))}</ul>
-            </section>
-          ))}
+          {days.filter((d) => !current || d.day !== today).map(dayRow)}
           {/* "Nothing" would be wrong while the calendar fails, before it is in, or outside what it synced. */}
           {!days.length && !lateCount && (
             <>
@@ -315,7 +320,7 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
               ) : unconnected ? (
                 <p className="empty">No tasks {that}.</p>
               ) : calendar.loaded && covered === 'all' ? (
-                <p className="empty">{week.length ? 'Nothing left this week.' : `Nothing ${that}.`}</p>
+                <p className="empty">Nothing {that}.</p>
               ) : calendar.loaded && covered === 'part' ? (
                 <p className="empty">Nothing in the synced part of {that}.</p>
               ) : null}

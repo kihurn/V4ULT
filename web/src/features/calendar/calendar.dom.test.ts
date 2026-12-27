@@ -128,7 +128,7 @@ const days = () => [...week().querySelectorAll('section')].map((s) => s.getAttri
 
 it('shows the week by day, with time, category and the event sheet', async () => {
   await mount('activity')
-  expect(days()).toEqual(['Overdue', dayName('2026-12-01'), dayName('2026-12-05')]) // empty days are hidden
+  expect(days()).toEqual([dayName('2026-12-01'), 'Overdue', dayName('2026-12-05')]) // today leads, empty days are hidden
   const list = day('2026-12-01')!
   expect(list.textContent).toContain('Today')
   expect(titles(list)).toEqual(['Lecture', 'Essay'])
@@ -173,7 +173,7 @@ it('steps through weeks and jumps back to this one', async () => {
   await click('Next week')
   expect(week().textContent).toContain('Nothing that week.')
   await click('Back to this week')
-  expect(days()[0]).toBe('Overdue')
+  expect(days()[0]).toBe(dayName('2026-12-01'))
   // A past week has no overdue block: what is late shows on its own day.
   await click('Previous week')
   expect(section('Overdue')).toBeNull()
