@@ -1,0 +1,23 @@
+/* One graphite card under the search field; more than three timers scroll inside it, as the header is pinned. */
+.timer-bar{margin-top:10px;overflow:hidden;animation:screen-in 180ms var(--ease-out)}
+/* Tabs without search keep the search row's height above, so the card stays put between tabs. */
+.app-top:not(:has(.search))>.timer-bar{margin-top:52px}
+.timer-bar .rows{max-height:168px;overflow-y:auto;overscroll-behavior:contain}
+.timer-row{display:flex;align-items:center;gap:12px;min-height:48px;flex-shrink:0;padding:2px 4px 2px 14px}
+.timer-row.is-done{background:#f2f1ee14}
+.timer-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px;color:var(--text-unit)}
+.timer-time{font-size:17px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.is-missed .timer-time,.is-cancelled .timer-time{font-size:14px;font-weight:500;color:var(--text-dim)}
+.timer-row .ghost{min-width:76px;font-size:14px;font-weight:600;transition:transform 160ms var(--ease-out),background-color 120ms ease}
+.timer-row .ghost:active:not(:disabled),.quick-chips .ghost:active{transform:scale(.97)}
+.timer-row .ghost:disabled{opacity:.45}
+.timer-bar .error-line{padding:6px 14px 8px}
+.quick-chips{display:flex;gap:8px}
+.quick-chips .ghost{flex:1;min-height:48px;padding:0 6px;background:#ffffff0f;box-shadow:inset 0 0 0 1px var(--hairline);font-weight:600;font-variant-numeric:tabular-nums;transition:transform 160ms var(--ease-out),background-color 120ms ease}
+@media(min-width:768px){.app-top>.timer-bar{max-width:720px;margin-left:auto;margin-right:auto}}
+@media(min-width:1024px){
+.app-top>.timer-bar{max-width:none}
+/* The sticky side column assumes a header of one search row. */
+.app:has(.timer-bar) .split-start>.split-side{position:static}
+}
+@media(prefers-reduced-motion:reduce){.timer-row .ghost:active,.quick-chips .ghost:active{transform:none}}

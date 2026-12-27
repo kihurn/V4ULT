@@ -319,3 +319,65 @@ it('names the previous screen on the back button, and goes there', async () => {
   await press(named('Back to Alpha'))
   expect(openTitle()).toBe('Alpha')
 })
+
+const enter = async (input: HTMLInputElement) => {
+  await act(async () => void input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+  await pause()
+}
+const searchInput = () => document.querySelector<HTMLInputElement>('.search input')!
+/** A hub that takes timers; returns what was posted. */
+function timerHub(post: () => Response = () => json({ timer: {}, change: 'c', say: '', existing: false }, 201)) {
+  const posted: unknown[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/app/v1/timers' && init?.method === 'POST') return (posted.push(JSON.parse(String(init.body))), post())
+    throw new TypeError('offline')
+  }))
+  return posted
+}
+
+it('starts a timer from the search box with Enter, and clears the box', async () => {
+  const posted = timerHub()
+  await mount()
+  await type(searchInput(), 'Timer 10m pasta')
+  expect(document.querySelector('.search-results')!.textContent).toContain('Start timer: 10m pasta')
+  await enter(searchInput())
+  expect(posted).toEqual([{ text: '10m pasta' }])
+  expect(searchInput().value).toBe('')
+})
+
+it('offers lengths for the word alone, where Enter starts nothing and Escape clears', async () => {
+  const posted = timerHub()
+  await mount()
+  await type(searchInput(), 'timer')
+  await enter(searchInput())
+  expect(posted).toEqual([])
+  await esc(searchInput())
+  expect(searchInput().value).toBe('')
+  await type(searchInput(), 'timer')
+  await press(named('25 min'))
+  expect(posted).toEqual([{ text: '25m' }])
+  expect(searchInput().value).toBe('')
+})
+
+it("keeps the box and shows the hub's words for a refused timer, and says when offline", async () => {
+  timerHub(() => json({ detail: 'say a unit' }, 422))
+  await mount()
+  await type(searchInput(), 'timer 10x')
+  await enter(searchInput())
+  expect(document.querySelector('.search-results [role=alert]')!.textContent).toBe('say a unit')
+  expect(searchInput().value).toBe('timer 10x')
+  vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new TypeError('offline'))))
+  await type(searchInput(), 'timer 10m')
+  expect(document.querySelector('.search-results [role=alert]')).toBeNull()
+  await enter(searchInput())
+  expect(document.querySelector('.search-results [role=alert]')!.textContent).toBe('Timers need a connection.')
+})
+
+it('still searches notes for other words, and Enter opens the first one', async () => {
+  await seed('Timer notes')
+  await mount()
+  await type(searchInput(), 'timer notes')
+  await pause(400)
+  await enter(searchInput())
+  expect(openTitle()).toBe('Timer notes')
+})

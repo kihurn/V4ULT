@@ -21,10 +21,10 @@ self.addEventListener('push', (event) => {
   } catch {
     // Still shown below: iOS drops a subscription whose pushes show nothing.
   }
-  const { title, path, remind, due, tag } = data ?? {}
+  const { title, body, path, remind, due, tag } = data ?? {}
   event.waitUntil(
     self.registration.showNotification(title || 'V4ULT reminder', {
-      body: remind ? `Reminder ${at(remind)}` : due ? `Due ${on(due)}` : '',
+      body: body || (remind ? `Reminder ${at(remind)}` : due ? `Due ${on(due)}` : ''),
       tag: tag || path || undefined, // a repeat (a nag, or the same note) replaces the one on screen
       icon: '/icon-192.png',
       data: { path },

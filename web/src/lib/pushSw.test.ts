@@ -86,3 +86,13 @@ it('with the app closed, opens it on the note', async () => {
   await click()
   expect(openWindow.mock.calls).toEqual([['/?open=Tasks%2FA%20%26%20B%3F.md'], ['/']])
 })
+
+it('shows the body a timer push carries, and a tap on it opens the app', async () => {
+  const { push, click, showNotification, openWindow } = worker()
+  await push(() => ({ title: 'pasta', body: "Time's up (10 min)", tag: 'timer-a' }))
+  const [title, options] = showNotification.mock.calls[0]
+  expect(title).toBe('pasta')
+  expect(options).toMatchObject({ body: "Time's up (10 min)", tag: 'timer-a' })
+  await click(options.data.path)
+  expect(openWindow).toHaveBeenCalledWith('/')
+})
