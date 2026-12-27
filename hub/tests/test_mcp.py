@@ -354,6 +354,8 @@ def test_main_serves_mcp_and_stops_it(run_main):
                     break
             time.sleep(0.05)
         seen.append(asyncio.run(list_over_http(port)))
+        # Push is off here: the timers must run all the same.
+        assert "timers" in {thread.name for thread in threading.enumerate()}
         signal.raise_signal(signal.SIGTERM)
 
     assert run_main(run, port) == 0

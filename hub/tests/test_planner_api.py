@@ -200,6 +200,7 @@ def test_the_service_rings_releases_waiters_and_hides_polls(tmp_path, monkeypatc
     """
     caplog.set_level(logging.INFO)
     monkeypatch.setenv("V4ULT_HUB_TOKEN", TOKEN)
+    monkeypatch.setenv("V4ULT_HUB_HOST", "127.0.0.1")
     monkeypatch.setattr("v4ult_hub.core.FastEmbedder", lambda name: HashEmbedder())
     pushed = []
 

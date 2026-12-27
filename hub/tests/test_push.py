@@ -342,6 +342,8 @@ def test_sender_call(monkeypatch):
     assert given["headers"] == {"Urgency": "high"}
     # A fresh dict each time: the library writes the audience and expiry into it.
     assert claims == {"sub": "mailto:hub@example.com"}
+    send(sub(), "timer", ttl=120)
+    assert calls[-1][2]["ttl"] == 120
 
 
 @pytest.mark.parametrize(
