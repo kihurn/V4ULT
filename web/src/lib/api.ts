@@ -39,7 +39,8 @@ export type OrganiseResult = {
 export type SearchOptions = { k?: number; types?: string[]; folder?: string; expand_links?: boolean }
 
 export class ApiError extends Error {
-  constructor(readonly status: number) {
+  /** `detail`: the hub's own words, where it gave any. */
+  constructor(readonly status: number, readonly detail = '') {
     super(`request failed (${status})`)
   }
 }
@@ -81,7 +82,10 @@ async function request(path: string, method = 'GET', body?: unknown, timeout = T
     throw new ConflictError(conflict.current ?? null, conflict.detail)
   }
   if (response.status === 413) throw new TooLargeError()
-  if (!response.ok) throw new ApiError(response.status)
+  if (!response.ok) {
+    const detail = await response.json().then((b) => (typeof b?.detail === 'string' ? b.detail : ''), () => '')
+    throw new ApiError(response.status, detail)
+  }
   return response
 }
 
@@ -222,4 +226,30 @@ export const acceptProposal = (id: string, event?: EventBody) =>
   json<CalendarEvent>(write(`${proposalUrl(id)}/accept`, 'POST', event))
 export async function dismissProposal(id: string): Promise<void> {
   await write(proposalUrl(id), 'DELETE')
+}
+
+export type Timer = {
+  id: string
+  label: string
+  seconds: number
+  /** Epoch seconds on the hub's clock, as `ends_at` and `now`: never compare with this device's clock. */
+  started_at: number
+  ends_at: number
+  state: 'running' | 'rung' | 'missed'
+}
+export type TimerList = { now: number; version: number; helper: boolean; timers: Timer[] }
+
+/** With `after` at the hub's version, the reply is held up to `wait` seconds, until something changes. */
+export function getTimers(after?: number, wait?: number, cancel?: AbortSignal) {
+  const query = after === undefined ? '' : `?${new URLSearchParams({ after: String(after), wait: String(wait ?? 0) })}`
+  return json<TimerList>(request(`timers${query}`, 'GET', undefined, TIMEOUT_MS + (wait ?? 0) * 1000, cancel))
+}
+export const startTimer = (text: string) => json<{ timer: Timer; change: string; existing: boolean }>(request('timers', 'POST', { text }))
+export const cancelTimer = (id: string) =>
+  json<{ cancelled: Timer | null; change: string | null }>(request('timers/cancel', 'POST', { which: id }))
+export async function dismissTimer(id: string): Promise<void> {
+  await request(`timers/${encodeURIComponent(id)}/dismiss`, 'POST')
+}
+export async function undo(change: string): Promise<void> {
+  await request('undo', 'POST', { change })
 }
