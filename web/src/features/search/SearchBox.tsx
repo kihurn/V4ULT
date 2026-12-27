@@ -62,7 +62,7 @@ export function SearchBox({ value, onChange }: { value: string; onChange: (value
       <input
         type="search"
         aria-label="Search"
-        placeholder="Search notes and reminders"
+        placeholder="Search, or type: timer 10m"
         enterKeyHint="search"
         autoComplete="off"
         value={value}
