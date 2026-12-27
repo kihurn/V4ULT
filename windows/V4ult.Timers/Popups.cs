@@ -92,7 +92,6 @@ internal sealed class PopupWindow : Form
     public PopupWindow(string title, string body, Action done, Action addFive)
     {
         Text = "V4ULT Timers";
-        TopMost = true;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
@@ -118,6 +117,17 @@ internal sealed class PopupWindow : Form
 
     // Do not take the keyboard: a key already being typed must not press a button.
     protected override bool ShowWithoutActivation => true;
+
+    // On top through the style (WS_EX_TOPMOST): setting TopMost takes the focus despite the above.
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var p = base.CreateParams;
+            p.ExStyle |= 0x00000008;
+            return p;
+        }
+    }
 
     protected override void Dispose(bool disposing)
     {

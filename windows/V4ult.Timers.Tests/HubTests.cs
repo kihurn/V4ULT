@@ -114,7 +114,7 @@ static class HubTests
             Check.Equal("True", Field(r[1].Body, "another"));
             Check.Equal("POST /vault/v1/timers/a%2Fb/dismiss", r[2].Line);
             Check.Equal("POST /vault/v1/timers/cancel", r[3].Line);
-            Check.Equal("a", Field(r[3].Body, "which"));
+            Check.Equal("""{"which":"a"}""", r[3].Body);
         }),
         ("hub: a refusal shows the hub's words", async () =>
         {

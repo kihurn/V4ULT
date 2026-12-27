@@ -113,7 +113,7 @@ public sealed class HubClient : IDisposable
 
     public Task<string?> Dismiss(string id) => Post($"/{Uri.EscapeDataString(id)}/dismiss", null);
 
-    public Task<string?> Cancel(string id) => Post("/cancel", new { which = id, source = "windows" });
+    public Task<string?> Cancel(string id) => Post("/cancel", new { which = id });
 
     /// Long-polls until stopped, waiting 2 s doubling to 30 s after a failure.
     public async Task Watch(Action<Listing> listing, Action<string> state,
@@ -133,6 +133,9 @@ public sealed class HubClient : IDisposable
                 {
                     var began = Environment.TickCount64;
                     var reply = await GetTimers(version, helper: true, stop);
+                    // Read after a sleep, its `now` is old and would delay every ring: ask again.
+                    if (Environment.TickCount64 - began > ((version is null ? 0 : 20) * 1000) + _grace.TotalMilliseconds)
+                        throw new TimeoutException();
                     listing(reply);
                     state("Connected");
                     backoff = 2;
