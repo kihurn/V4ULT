@@ -29,6 +29,11 @@ SPEC_ROUTES = {
     ("GET", "/vault/v1/related"),
     ("GET", "/vault/v1/calendar"),
     ("POST", "/vault/v1/calendar/proposals"),
+    ("GET", "/vault/v1/timers"),
+    ("POST", "/vault/v1/timers"),
+    ("POST", "/vault/v1/timers/cancel"),
+    ("POST", "/vault/v1/timers/{id}/dismiss"),
+    ("POST", "/vault/v1/undo"),
 }
 
 

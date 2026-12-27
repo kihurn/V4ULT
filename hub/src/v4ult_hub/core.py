@@ -28,6 +28,7 @@ from v4ult_hub.embed import Embedder, FastEmbedder
 from v4ult_hub.inbox import Inbox
 from v4ult_hub.indexer import Indexer
 from v4ult_hub.lexicon import LexiconWriter, read_lexicon
+from v4ult_hub.planner import Planner
 from v4ult_hub.rerank import Reranker
 from v4ult_hub.search import search
 from v4ult_hub.sessions import ingest_session
@@ -74,6 +75,7 @@ class HubCore:
         self.asker = asker_for(settings)
         self.cleanup = Cleanup(settings, indexer, documents, clock, inbox, self.organiser)
         self.calendar = ICloudCalendar.from_settings(settings, clock)
+        self.planner = Planner(settings.data_dir / "planner.sqlite", self.calendar, clock)
         # The server points this at its watcher thread.
         self.watcher_alive: Callable[[], bool] = lambda: True
 

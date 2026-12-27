@@ -150,7 +150,8 @@ sudo systemctl start v4ult-hub
 Do not delete the rest of that directory. Session transcripts (`transcripts/`), writes still
 waiting to be applied (`deferred.jsonl`, `lexicon_pending.jsonl`) and push state (`push/`:
 subscribed devices and sent reminders) and `calendar.sqlite` (per-event categories,
-notification switches and completions) cannot be rebuilt.
+notification switches and completions) and `planner.sqlite` (timers and their undo log) cannot be
+rebuilt.
 
 ## Agent inbox
 
@@ -477,6 +478,32 @@ sudo systemctl restart v4ult-hub
 Then `journalctl -u v4ult-hub -n 50 | grep -E 'calendar.*(failed|off|not )'` shows nothing if
 all is well. Running the first command again replaces the values (the last line for a name wins). Without both, the
 calendar is off and the routes answer `not configured`.
+
+## Timers
+
+The hub keeps each timer's end time and wakes for it, so timers survive a restart. The same
+routes are on the agents' listener under `/vault/v1` and on the dashboard under `/app/v1`:
+
+| Route | Body or query | Answer |
+| --- | --- | --- |
+| `GET .../timers` | `after`, `wait` (0 to 20), optional | `{now, version, helper, timers}` |
+| `POST .../timers` | `text` ("10m pasta") or `duration` and `label`; `another`, `source` | 201 `{timer, change, say, existing}` |
+| `POST .../timers/cancel` | `which`: id, label, part of one, or null | `{cancelled, change, choices, say}` |
+| `POST .../timers/{id}/dismiss` | none | 204 |
+| `POST .../undo` | `change` | `{say}` |
+
+With `after` equal to the current `version`, `GET` is held until something changes or `wait`
+seconds pass. The Windows helper adds `helper=1` on `/vault/v1`: for the next 30 seconds only
+Apple devices get the timer push, so nothing shows twice. An Android phone is skipped too.
+
+MCP tools: `start_timer`, `cancel_timer`, `undo` and `get_today` (timers, the day's events and
+open deadlines).
+
+Limits: 5 seconds to 24 hours, 50 running at once, labels of 80 characters. The same label and
+length started again within 60 seconds is the same timer unless `another` is true. A timer that
+ended more than 120 seconds ago, because the hub was off or asleep, is marked missed and sends
+no push. Ended timers are listed for 10 minutes; records are kept for 7 days. A push needs the
+VAPID keys (see Push reminders); the timers themselves do not.
 
 ## Format cleanup
 
