@@ -1,7 +1,7 @@
 // The Activity tab's week: Monday to Sunday in the device's local days, as `YYYY-MM-DD` strings.
 import type { CalendarEvent } from '../../lib/api'
 import { AHEAD_DAYS, PAST_DAYS, clock, eventsOn, span } from '../calendar/calendar'
-import type { Groups, Reminder } from '../reminders/reminders'
+import { localDay, type Groups, type Reminder } from '../reminders/reminders'
 
 /** Date maths in UTC, where every day is 24 hours: only the written date goes in and comes out. */
 export function addDays(day: string, n: number): string {
@@ -75,6 +75,14 @@ export function dayItems(events: CalendarEvent[], groups: Groups, day: string, t
   return [...fromEvents, ...fromTasks].sort((a, b) => a.time.localeCompare(b.time) || title(a).localeCompare(title(b)))
 }
 
+/** Finished, or an event whose time on `day` has passed. One without an end counts as an hour long. */
+export function isOver({ event, task }: DayItem, day: string, now: Date): boolean {
+  if (!event) return task.done
+  if (event.completed || day < localDay(now)) return true
+  const { start, end } = span(event)
+  return !event.all_day && Math.max(end.getTime(), event.end ? 0 : start.getTime() + 3_600_000) <= now.getTime()
+}
+
 /**
  * What is next from `now`: today's open items, less timed events already over and what `skip` drops; else the
  * first of the next 30 days with an open item. `day` is blank when there is nothing.
@@ -86,13 +94,9 @@ export function nextUp(
   now: Date,
   skip: (item: DayItem) => boolean = () => false,
 ): { day: string; items: DayItem[] } {
-  const open = (i: DayItem) => !(i.event ? i.event.completed : i.task.done) && !skip(i)
-  const over = (i: DayItem) => !!i.event && !i.event.all_day && span(i.event).end <= now
-  const todays = dayItems(events, groups, today, today).filter((i) => open(i) && !over(i))
-  if (todays.length) return { day: today, items: todays }
-  for (let n = 1; n <= 30; n++) {
+  for (let n = 0; n <= 30; n++) {
     const day = addDays(today, n)
-    const items = dayItems(events, groups, day, today).filter(open)
+    const items = dayItems(events, groups, day, today).filter((i) => !isOver(i, day, now) && !skip(i))
     if (items.length) return { day, items }
   }
   return { day: '', items: [] }

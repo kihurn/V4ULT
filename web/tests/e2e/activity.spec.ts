@@ -142,3 +142,11 @@ test('shows what is next on a phone, with three recent notes and the sync state'
   if (new Date().getDay() === 0) await page.getByRole('button', { name: 'Next week', exact: true }).click()
   await expect(page.locator('.week')).toContainText('Soon talk')
 })
+
+test('leaves out what is over this week, and keeps it when looking back', async ({ page }) => {
+  await withEvent(page, 'Old talk', -7)
+  await showWeek(page)
+  await expect(page.locator('.week')).not.toContainText('Old talk')
+  await page.getByRole('button', { name: 'Previous week' }).click()
+  await expect(page.locator('.week')).toContainText('Old talk')
+})

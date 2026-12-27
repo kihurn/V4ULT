@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import type { CalendarEvent } from '../../lib/api'
 import { upcomingByDay } from '../calendar/calendar'
 import { groupReminders, localDay } from '../reminders/reminders'
-import { addDays, coverage, dayItems, lapsed, mondayOf, nextUp, rangeLabel, swipeStep, weekDays, relativeWeek } from './week'
+import { addDays, coverage, dayItems, isOver, lapsed, mondayOf, nextUp, rangeLabel, swipeStep, weekDays, relativeWeek } from './week'
 
 // The user's days. Set before any Date is made; the first test fails loudly if it did not take.
 process.env.TZ = 'Asia/Kuala_Lumpur'
@@ -137,4 +137,18 @@ it('says what is next: today without what is over, else the next day with anythi
   expect(nextUp([over, later, trip], none, '2026-12-07', noon).items.map((i) => i.event!.title)).toEqual(['Gym'])
   expect(nextUp([over, trip], none, '2026-12-07', noon)).toMatchObject({ day: '2026-12-09', items: [{ event: trip }] })
   expect(nextUp([over], none, '2026-12-07', noon)).toEqual({ day: '', items: [] })
+})
+
+it('knows when an item is over', () => {
+  const now = new Date('2026-12-07T19:00:00+08:00')
+  const over = (e: CalendarEvent, day = '2026-12-07') => isOver({ event: e, time: '' }, day, now)
+  expect(over(event('Ended', '2026-12-07T17:00:00', '2026-12-07T19:00:00'))).toBe(true)
+  expect(over(event('Running', '2026-12-07T17:00:00', '2026-12-07T19:30:00'))).toBe(false)
+  expect(over(event('No end, just begun', '2026-12-07T18:30:00'))).toBe(false)
+  expect(over(event('No end, long ago', '2026-12-07T18:00:00'))).toBe(true)
+  expect(over(event('All day', '2026-12-07'))).toBe(false)
+  expect(over(event('Ticked', '2026-12-08', null, { category: 'deadline', completed: true }), '2026-12-08')).toBe(true)
+  // A trip leaves the days that have passed, not the ones to come.
+  const trip = event('Trip', '2026-12-06', '2026-12-09')
+  expect([over(trip, '2026-12-06'), over(trip)]).toEqual([true, false])
 })

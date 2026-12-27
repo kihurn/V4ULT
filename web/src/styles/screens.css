@@ -404,7 +404,6 @@ dialog.modal[data-closing]{animation:sheet-out 200ms var(--ease-out) forwards}
 .conflicts .notice{padding-bottom:6px}
 .conflicts h2{font-size:15px;font-weight:600}
 .conflicts .notice p,.device-sync-details{font-size:14px;color:var(--text-dim)}
-.recent-notes{border-top:1px solid var(--hairline);padding-top:14px}
 .recent-notes .group-label,.device-sync>.group-label{color:var(--text-dim)}
 .device-sync-state{display:inline-flex;align-items:center;gap:8px;text-align:right}
 .device-sync-details{display:grid;gap:6px;padding:0 14px 8px}
@@ -417,7 +416,17 @@ dialog.modal[data-closing]{animation:sheet-out 200ms var(--ease-out) forwards}
 .week-range span,.week-range button{font-size:13px;line-height:28px;color:var(--text-faint)}
 .week-range button{min-height:28px;padding:0 12px;border-radius:999px;background:#ffffff14;color:var(--text);font-weight:600;transition:transform 120ms var(--ease-out)}
 .week-range button:active{transform:scale(.96)}
-.week-days{display:flex;flex-direction:column;gap:22px}
+.week-card{overflow:hidden}
+.week-days{display:flex;flex-direction:column}
+/* The date beside its items, and it stays in view while a long day scrolls past. */
+.week-day{display:grid;grid-template-columns:62px minmax(0,1fr);align-items:start;border-top:1px solid var(--hairline)}
+.week-day h3{position:sticky;top:0;margin:0;padding:12px 0 10px;text-align:center;font-size:12px;line-height:16px;font-weight:500;color:var(--text-faint)}
+.week-day h3 span{display:block;margin-top:2px;font-size:19px;line-height:24px;font-weight:600;color:var(--text);font-variant-numeric:tabular-nums}
+.week-day.is-today h3,.week-day.is-today h3 span{color:var(--accent-text)}
+.week-day.is-late h3{padding-top:14px;font-weight:600;color:var(--danger)}
+.week-day .rows>li+li:before{left:0}
+.week-day .row{border-radius:0;padding-left:4px}
+.week-days>.empty{padding:22px 16px;text-align:center;border-top:1px solid var(--hairline)}
 .week-days[data-dir=next]{animation:tab-next 200ms var(--ease-out)}
 .week-days[data-dir=prev]{animation:tab-prev 200ms var(--ease-out)}
 .group.is-today>.group-label{color:var(--accent-text)}
@@ -428,14 +437,12 @@ dialog.modal[data-closing]{animation:sheet-out 200ms var(--ease-out) forwards}
 
 /* Long calendar lists scroll inside their own box, so the page stays short: at most 60% of the screen, and no
    taller than what is left between the status bar, the tab bar and what stands above the box (--above). The side
-   and bottom room, taken back by the margin, keeps focus rings and card shadows from being clipped. Day headings
-   stick to its top. */
+   and bottom room, taken back by the margin, keeps focus rings and card shadows from being clipped.
+ */
 .scroll-list{--above:120px;--screen:var(--screen-h,100svh);max-height:min(calc(var(--screen) * .6),max(200px,calc(var(--screen) - var(--safe-top) - var(--nav-bottom) - var(--nav-height) - var(--above))));overflow-y:auto;margin:0 -6px -6px;padding:0 6px 6px}
 /* Activity's box starts under the search band, the title and the week bar. */
-.week-days.scroll-list{--above:270px}
+.week-days.scroll-list{--above:270px;margin:0;padding:0}
 .scroll-list>*{flex-shrink:0}
-/* Over the card's edge overlay (z-index 2). Translucent and blurred, so it sits on the backdrop, not in a band. */
-.scroll-list .group-label,.scroll-list .day-label{position:sticky;top:0;z-index:3;margin:0;padding-top:4px;padding-bottom:4px;border-radius:8px;background:color-mix(in srgb,var(--ink) 55%,transparent);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
 .calendar-days{display:flex;flex-direction:column;gap:8px}
 
 /* ---- Layout pass: one workspace width, two columns where a tab has two kinds of thing. */

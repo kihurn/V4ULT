@@ -16,7 +16,7 @@ import { ReminderRow } from '../reminders/RemindersView'
 import { groupReminders, localDay, stem, useToday, type Reminder } from '../reminders/reminders'
 import { plain } from '../search/searchLocal'
 import { useLive } from '../../lib/presence'
-import { addDays, coverage, dayItems, lapsed, mondayOf, nextUp, rangeLabel, relativeWeek, swipeStep, weekDays, type DayItem } from './week'
+import { addDays, coverage, dayItems, isOver, lapsed, mondayOf, nextUp, rangeLabel, relativeWeek, swipeStep, weekDays, type DayItem } from './week'
 
 type Props = {
   docs: LocalDoc[]
@@ -43,6 +43,8 @@ function usePhone() {
     () => phone?.matches ?? false,
   )
 }
+
+const weekday = (day: string) => new Intl.DateTimeFormat(undefined, { weekday: 'short', timeZone: 'UTC' }).format(new Date(`${day}T00:00:00Z`))
 
 /** The time alone when the last sync was today. */
 function lastSync(at: Date | null): string {
@@ -109,7 +111,7 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
   const lateTasks = current ? [...groups.overdue, ...lapsed(groups, today)] : []
   const lateEvents = current ? deadlines(calendar.events).open.filter((e) => isOverdue(e)) : []
   const lateCount = lateTasks.length + lateEvents.length
-  const days = weekDays(monday)
+  const week = weekDays(monday)
     .map((day) => ({
       day,
       items: dayItems(calendar.events, groups, day, today).filter((i) =>
@@ -117,6 +119,11 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
       ),
     }))
     .filter((d) => d.items.length > 0)
+  // What is over leaves the current week. A past week, opened to look back, keeps it.
+  const now = new Date()
+  const days = current
+    ? week.map((d) => ({ ...d, items: d.items.filter((i) => !isOver(i, d.day, now)) })).filter((d) => d.items.length > 0)
+    : week
   const recent = useMemo(
     () =>
       docs
@@ -256,7 +263,8 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
         </button>
       )}
       <section className="week" aria-label="Agenda" onTouchStart={swipeStart} onTouchEnd={swipeEnd} onTouchCancel={() => (touch.current = null)}>
-        <div className="week-bar glass card">
+        <div className="week-card glass">
+        <div className="week-bar">
           <button type="button" className="week-step" aria-label="Previous week" onClick={() => go(offset - 1)}>
             <ChevronLeft size={20} aria-hidden="true" />
           </button>
@@ -278,27 +286,25 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
         {/* Keyed by week: each one slides in from the side it was asked for. */}
         <div key={monday} className="week-days scroll-list" data-dir={dir}>
           {lateCount > 0 && (
-            <section className="group" aria-label="Overdue">
-              <h2 className="group-label danger">
-                Overdue
-                <span className="count">{lateCount}</span>
-              </h2>
-              <Rows>
+            <section className="week-day is-late" aria-label="Overdue">
+              <h3>Late</h3>
+              <ul className="rows" data-live={live}>
                 {lateEvents.map((event) => (
                   <DeadlineRow key={event.key} event={event} today={today} calendar={calendar} onShow={show} />
                 ))}
                 {lateTasks.map((item) => (
                   <ReminderRow key={item.path} item={item} today={today} onTick={onTick} onOpen={onOpen} />
                 ))}
-              </Rows>
+              </ul>
             </section>
           )}
           {days.map(({ day, items }) => (
-            <section key={day} className={`group ${day === today ? 'is-today' : ''}`} aria-label={dayName(day)}>
-              <h2 className="group-label">
-                {day === today ? `Today · ${dayName(day)}` : dayName(day)}
-              </h2>
-              <Rows>{items.map((item) => row(item, day))}</Rows>
+            <section key={day} className={`week-day ${day === today ? 'is-today' : ''}`} aria-label={dayName(day)}>
+              <h3 aria-label={day === today ? `Today, ${dayName(day)}` : dayName(day)}>
+                {day === today ? 'Today' : weekday(day)}
+                <span>{Number(day.slice(8))}</span>
+              </h3>
+              <ul className="rows" data-live={live}>{items.map((item) => row(item, day))}</ul>
             </section>
           ))}
           {/* "Nothing" would be wrong while the calendar fails, before it is in, or outside what it synced. */}
@@ -309,12 +315,13 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
               ) : unconnected ? (
                 <p className="empty">No tasks {that}.</p>
               ) : calendar.loaded && covered === 'all' ? (
-                <p className="empty">Nothing {that}.</p>
+                <p className="empty">{week.length ? 'Nothing left this week.' : `Nothing ${that}.`}</p>
               ) : calendar.loaded && covered === 'part' ? (
                 <p className="empty">Nothing in the synced part of {that}.</p>
               ) : null}
             </>
           )}
+        </div>
         </div>
         <CalendarNotice calendar={calendar} sheetOpen={sheet !== null} />
         {calendar.loaded && covered !== 'all' && (
@@ -326,7 +333,7 @@ export function Activity({ docs, sync, calendar, onTick, onOpen }: Props) {
       {recent.length > 0 && (
         <section className="group recent-notes" aria-label="Recent notes">
           <h2 className="group-label">Recent</h2>
-          <ul className="rows" data-live={live}>
+          <ul className="rows glass card" data-live={live}>
             {recent.map((doc) => (
               <li key={doc.path}>
                 <button type="button" className="row" onClick={() => onOpen(doc.path)}>

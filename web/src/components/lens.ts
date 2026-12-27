@@ -3,9 +3,9 @@
  * splits into thin colours there. Each panel size gets its own filter, as the bend follows its corners.
  */
 const RIM = 20 // px: how far in from the edge the glass curves
-const BEND = 28 // px: how far the light moves at the very edge
-const SPREAD = 0.2 // how much more blue bends, and less red, than green
-const GLOW = 1.5 // a curved rim gathers light, so it looks brighter
+const BEND = 20 // px: how far the light moves at the very edge
+const SPREAD = 0.06 // how much more blue bends, and less red, than green
+const GLOW = 1.15 // a curved rim gathers light, so it looks brighter
 const MAX_AREA = 2_000_000 // px: a longer panel keeps the plain blur
 
 /** Chromium only, on a computer. Elsewhere panels keep their plain look: other browsers cannot bend, and a phone feels the cost. */
@@ -67,7 +67,7 @@ function filter(id: string, w: number, h: number, r: number, frost: number) {
     ${colour('red', 0, BEND * 2 * (1 - SPREAD))}${colour('green', 1, BEND * 2)}${colour('blue', 2, BEND * 2 * (1 + SPREAD))}
     <feBlend in="red" in2="green" mode="screen" result="rg"/><feBlend in="rg" in2="blue" mode="screen"/>
     <feComponentTransfer result="bent"><feFuncR type="linear" slope="${GLOW}"/><feFuncG type="linear" slope="${GLOW}"/><feFuncB type="linear" slope="${GLOW}"/></feComponentTransfer>
-    <feColorMatrix in="map" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 2 0 0" result="rim"/>
+    <feColorMatrix in="map" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1.3 0 0" result="rim"/>
     <feComposite in="bent" in2="rim" operator="in" result="edge"/>
     <feGaussianBlur in="SourceGraphic" stdDeviation="${frost}" edgeMode="duplicate" result="frost"/>
     <feMerge><feMergeNode in="frost"/><feMergeNode in="edge"/></feMerge>`
@@ -98,7 +98,7 @@ export function startLenses() {
       const bar = panel.matches('.liquid')
       const r = Math.min(parseFloat(getComputedStyle(panel).borderTopLeftRadius) || 0, w / 2, h / 2)
       const id = `lens-${w}-${h}-${Math.round(r)}${bar ? '-bar' : ''}`
-      if (!used.has(id) && !document.getElementById(id)) defs.append(filter(id, w, h, r, bar ? 3 : 12))
+      if (!used.has(id) && !document.getElementById(id)) defs.append(filter(id, w, h, r, bar ? 2 : 5))
       used.add(id)
       panel.style.setProperty('--lens', `url(#${id})`)
     }
