@@ -3,7 +3,7 @@
 import mimetypes
 from pathlib import Path
 
-from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
+from fastapi import APIRouter, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -109,6 +109,12 @@ def _router(core: HubCore) -> APIRouter:
     )
 
     # Plain "def": the core blocks, so FastAPI runs these in its thread pool.
+    @api.get("/access")
+    def access(
+        after: int = Query(0, ge=0, lt=2**63), limit: int = Query(100, ge=1, le=500)
+    ) -> list[dict]:
+        return core.access_log.since(after, limit)
+
     @api.post("/search")
     def search(req: VaultSearchRequest) -> SearchResponse:
         return run_search(core, req, MAX_VEC_DISTANCE)

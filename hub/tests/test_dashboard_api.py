@@ -411,3 +411,16 @@ def test_organiser_sends_its_key(tmp_path, key):
     assert (plan, lines) == ({"answers": ["heading"]}, [["heading"]])
     assert seen == [key and f"Bearer {key}"] * 2
     assert "c0re_test" not in repr(s)
+
+
+def test_access_log_is_for_the_owner_only(env):
+    env.core.access_log.record("read", "recall", "agent", "", ["Notes/a.md"])
+    env.core.access_log.record("read", "get_note", "agent", "", ["Notes/b.md"])
+    assert env.client().get("/app/v1/access").status_code == 403
+    agent = env.client({"Authorization": f"Bearer {TOKEN}"})
+    assert agent.get("/app/v1/access").status_code == 403
+    owner = env.client(AUTH)
+    assert [row["tool"] for row in owner.get("/app/v1/access").json()] == ["recall", "get_note"]
+    assert [row["id"] for row in owner.get("/app/v1/access?after=1&limit=1").json()] == [2]
+    for query in ("limit=0", "limit=501", "after=-1", f"after={2**70}"):
+        assert owner.get(f"/app/v1/access?{query}").status_code == 422

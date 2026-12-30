@@ -741,3 +741,141 @@ def test_recall_lines_carry_the_note_date(env, head, shown):
     env.core.indexer.sync()
     env.core.reranker = TableReranker({"kiwi": 2.0})
     assert env.call("recall", question="kiwi").content[0].text == f"- kiwi (Notes/A.md{shown})"
+
+
+# -- the access log
+
+
+def logged(env):
+    return [(row["kind"], row["tool"], row["paths"]) for row in env.core.access_log.since()]
+
+
+def test_recall_is_logged_with_its_paths_and_without_its_question(env):
+    (env.vault / "Notes").mkdir()
+    # Parentheses in the text and in the name: neither may confuse the path, or leak text.
+    (env.vault / "Notes/Fruit (old).md").write_text(
+        "- kiwi (green) and (Notes/no.md) too\n", encoding="utf-8"
+    )
+    (env.vault / "Notes/B.md").write_text(
+        "---\nupdated: 2026-02-03\n---\n- kiwi (small)\n", encoding="utf-8"
+    )
+    env.core.indexer.sync()
+    env.core.reranker = TableReranker({"green": 2.0, "small": 1.5})
+    env.call("recall", question=f"kiwi {MARK}")
+    assert logged(env) == [("read", "recall", ["Notes/Fruit (old).md", "Notes/B.md"])]
+    [row] = env.core.access_log.since()
+    assert (row["client"], row["project"]) == ("", "")
+    stored = b"".join(p.read_bytes() for p in env.core.settings.data_dir.glob("access.sqlite*"))
+    assert b"Notes/B.md" in stored and MARK.encode() not in stored and b"green" not in stored
+
+
+def test_every_read_and_write_is_logged_by_its_own_paths(tmp_path):
+    env = Env(tmp_path, agent_inbox=False, ask_model="")
+    (env.vault / "Notes").mkdir()
+    # A note's frontmatter is data: its "path" keys are not the note's path.
+    (env.vault / "Notes/A.md").write_text(
+        "---\npath: Notes/Elsewhere.md\nnote_path: Notes/Elsewhere.md\n---\nkiwi [[B]]\n",
+        encoding="utf-8",
+    )
+    (env.vault / "Notes/B.md").write_text("plum\n", encoding="utf-8")
+    env.core.indexer.sync()
+    a = "Notes/A.md"
+    env.call("get_note", note_path=a)
+    env.call("read_document", path=a)
+    env.call("related_notes", note_path=a)
+    env.call("get_profile")
+    env.call("list_documents")
+    env.call("search_notes", query="plum", k=1)
+    env.call("ask_notes", question="plum")
+    env.call("project_context")
+    env.call("get_today")  # not a note tool
+    env.call("read_document", path="Notes/missing.md")  # failed
+    got = logged(env)
+    assert got[:5] == [
+        ("read", "get_note", [a]),
+        ("read", "read_document", [a]),
+        ("read", "related_notes", [a, "Notes/B.md"]),
+        ("read", "get_profile", ["me/me.md"]),
+        ("read", "list_documents", []),
+    ]
+    assert got[5][1] == "search_notes" and got[5][2] == ["Notes/B.md"]
+    assert got[6][1] == "ask_notes" and "Notes/B.md" in got[6][2]
+    assert got[7:] == [("read", "project_context", [])]
+
+
+def test_project_context_logs_the_matched_page(env):
+    (env.vault / "projects").mkdir()
+    (env.vault / "projects/Alpha.md").write_text(
+        "---\nstatus: active\nfolders: /a\n---\nMakes things.\n", encoding="utf-8"
+    )
+    env.call("project_context", folder="/a/b")
+    assert logged(env) == [("read", "project_context", ["projects/Alpha.md"])]
+
+
+def test_writes_and_deletes_are_logged_unless_nothing_changed(tmp_path):
+    env = Env(tmp_path, agent_inbox=False)
+    path = "Lists/Groceries.md"
+    env.ok("create_document", **LIST)
+    env.settle()
+    env.ok("append_to_document", path=path, items=["Eggs"], source="t")
+    env.settle()
+    env.ok("check_item", path=path, item="Eggs", done=True, source="t")
+    env.ok("check_item", path=path, item="Jam", done=True, source="t")  # skipped
+    env.ok("replace_document", path=path, body="x", version="stale", source="t")  # conflict
+    version = env.ok("read_document", path=path)["version"]
+    env.ok("replace_document", path=path, body="x", version=version, source="t")  # busy
+    env.settle()
+    env.ok("replace_document", path=path, body="x", version=version, source="t")
+    env.ok("add_to_inbox", title="Day", text="x", source="t")
+    env.ok("write_memory", ops=[FACT])
+    env.settle()
+    env.ok("write_memory", ops=json.dumps([FACT | {"op": "delete", "old_fact": "Likes ramen"}]))
+    env.ok("write_memory", ops=[FACT | {"type": "session"}])  # skipped
+    env.ok("write_memory", ops=[])
+    env.settle()
+    env.ok("delete_document", path=path, source="t")
+    got = [row for row in logged(env) if row[1] != "read_document"]
+    inbox = f"inbox/{date.fromtimestamp(env.now - 60).isoformat()} Day.md"
+    assert got[:4] == [
+        ("write", "create_document", [path]),
+        ("write", "append_to_document", [path]),
+        ("write", "check_item", [path]),
+        ("write", "replace_document", [path]),
+    ]
+    assert got[4][:2] == ("write", "add_to_inbox") and got[4][2][0].startswith("inbox/"), inbox
+    assert got[5:] == [
+        ("write", "write_memory", []),
+        ("delete", "write_memory", []),
+        ("delete", "delete_document", [path]),
+    ]
+
+
+def test_a_broken_access_log_does_not_stop_a_tool(tmp_path):
+    (tmp_path / "data/access.sqlite").mkdir(parents=True)
+    env = Env(tmp_path)
+    assert env.ok("create_document", **LIST)["status"] == "applied"
+
+
+def test_a_failure_while_logging_does_not_fail_the_call(env, monkeypatch):
+    def boom(*_, **__):
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(env.core.access_log, "record", boom)
+    assert env.ok("create_document", **LIST)["status"] == "applied"
+
+
+def test_client_and_project_come_from_the_http_headers(env):
+    call = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "get_profile", "arguments": {}},
+    }
+    headers = AUTH | {
+        "User-Agent": f"{'agent' * 10}/1.0 (test)",
+        "X-V4ULT-Project": "My app_1.0-x<script>;" + "z" * 80,
+    }
+    assert post(env, headers=headers, json=call).status_code == 200
+    [row] = env.core.access_log.since()
+    assert row["client"] == ("agent" * 10)[:40]
+    assert row["project"] == ("My app_1.0-xscript" + "z" * 80)[:60]

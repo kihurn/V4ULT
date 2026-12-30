@@ -31,7 +31,7 @@ from v4ult_hub.search import excerpt, search_core
 from v4ult_hub.search import related_notes as find_related
 from v4ult_hub.store import Store
 from v4ult_hub.vault_api import CalendarProposals, _check_source
-from v4ult_hub.vault_layout import INBOX
+from v4ult_hub.vault_layout import INBOX, PROFILE, PROJECTS
 from v4ult_hub.vault_models import (
     DocumentAppend,
     DocumentCheck,
@@ -111,7 +111,94 @@ def _explain(tool: str, cause: BaseException | None) -> str:
     return "internal error"
 
 
+# The tools that read or change notes. The others (timers, calendar) are not logged.
+_KINDS = {
+    **dict.fromkeys(
+        (
+            "search_notes",
+            "recall",
+            "ask_notes",
+            "related_notes",
+            "get_note",
+            "get_profile",
+            "read_document",
+            "list_documents",
+            "project_context",
+        ),
+        "read",
+    ),
+    **dict.fromkeys(
+        (
+            "write_memory",
+            "add_to_inbox",
+            "create_document",
+            "append_to_document",
+            "check_item",
+            "replace_document",
+        ),
+        "write",
+    ),
+    "delete_document": "delete",
+}
+_UNCHANGED = ("conflict", "busy", "skipped")
+_LINE_DATE = re.compile(r", \d{4}-\d{2}-\d{2}$")
+
+
+def _recalled_path(line: str, store: Store) -> str | None:
+    """The note at the end of a ``recall`` line. Only a path the index knows is taken, so
+    the fact's own parentheses never put its words in the log."""
+    start = line.rfind(" (")
+    while start >= 0 and line.endswith(")"):
+        inside = line[start + 2 : -1]
+        for path in (_LINE_DATE.sub("", inside), inside):
+            if store.note_meta(path):
+                return path
+        start = line.rfind(" (", 0, start)
+    return None
+
+
+def _paths(tool: str, got: dict[str, Any], store: Store) -> list[str]:
+    """The notes a reply names, each from its own place in that tool's reply.
+
+    Never found by walking it: a note's frontmatter may hold a ``path`` of its own.
+    """
+    if tool == "search_notes":
+        return [hit["note_path"] for hit in got["hits"]]
+    if tool == "recall":
+        return [p for line in got["result"].split("\n") if (p := _recalled_path(line, store))]
+    if tool == "ask_notes":
+        return got["sources"]
+    if tool == "related_notes":
+        return [got["path"], *(note["path"] for note in [*got["links"], *got["backlinks"]])]
+    if tool == "get_note":
+        return [got["note_path"]]
+    if tool == "get_profile":
+        return [PROFILE]
+    if tool == "project_context":
+        page = re.search(r"(?m)^## Current project: (.+)$", got["result"])
+        return [f"{PROJECTS}/{page[1]}.md"] if page else []
+    if tool in ("list_documents", "write_memory"):  # a listing; a reply that names no note
+        return []
+    return [got["path"]]
+
+
+def _header_labels(context) -> tuple[str, str]:
+    """Who the caller says it is, and its project: labels, not proof."""
+    try:
+        headers = context.headers or {}
+    except (AttributeError, ValueError):  # no request: a direct call
+        return "", ""
+    agent = headers.get("user-agent", "").split()
+    client = agent[0].split("/")[0][:40] if agent else ""
+    project = headers.get("x-v4ult-project", "")
+    return client, "".join(c for c in project if c.isalnum() or c in " ._-")[:60]
+
+
 class _HubServer(MCPServer):
+    def __init__(self, name: str, core: HubCore) -> None:
+        super().__init__(name)
+        self._core = core
+
     # Tools only. The SDK's own handlers for these quote an unknown name, to caller and log.
     async def _handle_get_prompt(self, ctx, params):
         raise MCPError(code=METHOD_NOT_FOUND, message="Method not found")
@@ -129,9 +216,29 @@ class _HubServer(MCPServer):
         if _has_surrogate(tool.fn_metadata.pre_parse_json(arguments)):
             raise ToolError("request text holds a lone surrogate")
         try:
-            return await super().call_tool(name, arguments, context)
+            result = await super().call_tool(name, arguments, context)
         except ToolError as error:
             raise ToolError(f"{name}: {_explain(name, error.__cause__)}") from None
+        if name in _KINDS:
+            try:
+                self._note_access(name, tool.fn_metadata.pre_parse_json(arguments), result, context)
+            except Exception as error:  # noqa: BLE001 - logging must not fail a call that worked
+                log.warning("could not log %s: %s", name, type(error).__name__)
+        return result
+
+    def _note_access(self, tool: str, arguments: dict, result, context) -> None:
+        kind, got = _KINDS[tool], result.structured_content
+        if got.get("status") in _UNCHANGED:
+            return
+        if tool == "write_memory":
+            if not (got.get("staged") or got.get("applied") or got.get("deferred")):
+                return
+            ops = arguments["ops"]
+            if ops and all(op.get("op") == "delete" for op in ops):
+                kind = "delete"
+        client, project = _header_labels(context)
+        paths = list(dict.fromkeys(_paths(tool, got, self._core.store)))
+        self._core.access_log.record(kind, tool, client, project, paths)
 
 
 NOTHING = "Nothing in the notes about that."
@@ -164,7 +271,7 @@ def recall_lines(hits: list, query: str, store: Store) -> str:
 
 
 def build_mcp(core: HubCore) -> MCPServer:
-    mcp = _HubServer("v4ult-hub")
+    mcp = _HubServer("v4ult-hub", core)
     documents = core.documents
 
     # Plain "def" throughout: the core blocks, so the SDK runs these on worker threads.

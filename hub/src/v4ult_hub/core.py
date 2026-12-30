@@ -20,6 +20,7 @@ from va_contracts.hub import (
 from va_contracts.session import SessionIngest, SessionIngestResponse
 
 from v4ult_hub import vaultio
+from v4ult_hub.access_log import AccessLog
 from v4ult_hub.calendar import ICloudCalendar
 from v4ult_hub.cleanup import Cleanup
 from v4ult_hub.config import HubSettings
@@ -63,6 +64,7 @@ class HubCore:
         self.lexicon_writer = lexicon_writer
         self.inbox = inbox
         self._clock = clock
+        self.access_log = AccessLog(settings.data_dir / "access.sqlite", clock)
         # Set by build() for a real hub; None (no re-ranking) in tests that wire a core by hand.
         self.reranker: Reranker | None = None
         from v4ult_hub.ask import asker_for
