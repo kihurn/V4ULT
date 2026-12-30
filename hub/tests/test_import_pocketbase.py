@@ -498,6 +498,7 @@ def test_a_write_the_hub_skips(pb, reason, found, status):
                     "body": "",
                     "items": [],
                     "frontmatter": {"pocketbase_id": found},
+                    "version": "v",
                 },
             )
         answer = {"path": "Tasks/Groceries.md", "status": "skipped", "reason": reason}

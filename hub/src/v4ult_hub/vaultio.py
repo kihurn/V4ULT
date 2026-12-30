@@ -13,8 +13,9 @@ import stat
 import sys
 import tempfile
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import date, datetime
+from itertools import count
 from pathlib import Path
 
 import yaml
@@ -313,6 +314,34 @@ def file_hash(path: Path) -> str | None:
     return _content_hash(path)
 
 
+def _trash_names(path: Path, vault: Path, clock: Callable[[], float]) -> Iterator[Path]:
+    """Where ``path`` may go under ``.trash/``: its own name first, then stamped ones."""
+    rel = path.relative_to(vault)
+    folder = safe_join(vault, ".", (Path(".trash") / rel).as_posix()).parent
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.fromtimestamp(clock()).strftime("%Y%m%d-%H%M%S")
+    stem = _cap(path.stem, 180)
+
+    def names() -> Iterator[Path]:
+        yield folder / path.name
+        yield folder / f"{stem} {stamp}.md"
+        for attempt in count(2):
+            yield folder / f"{stem} {stamp}-{attempt}.md"
+
+    return names()
+
+
+def copy_to_trash(path: Path, data: bytes, *, vault: Path, clock: Callable[[], float]) -> Path:
+    """Keep ``data``, the text ``path`` holds now, under ``.trash/``; the note stays put."""
+    mtime = path.stat().st_mtime
+    target = next(t for t in _trash_names(path, vault, clock) if create_bytes(t, data))
+    try:
+        os.utime(target, (mtime, mtime))  # a restore reads a stamp older than this as a name
+    except OSError:
+        log.exception("could not date %s", target)
+    return target
+
+
 def move_to_trash(
     path: Path, expected_hash: str, *, vault: Path, clock: Callable[[], float]
 ) -> Path | None:
@@ -320,18 +349,9 @@ def move_to_trash(
 
     None, with the file left in place, if it no longer hashes to ``expected_hash``.
     """
-    rel = path.relative_to(vault)
-    folder = safe_join(vault, ".", (Path(".trash") / rel).as_posix()).parent
-    folder.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.fromtimestamp(clock()).strftime("%Y%m%d-%H%M%S")
-    stem = _cap(path.stem, 180)
-    target = folder / path.name
-    attempt = 1
+    names = _trash_names(path, vault, clock)
     try:
-        while not _rename_new(path, target):
-            suffix = stamp if attempt == 1 else f"{stamp}-{attempt}"
-            target = folder / f"{stem} {suffix}.md"
-            attempt += 1
+        target = next(t for t in names if _rename_new(path, t))
     except FileNotFoundError:
         return None
     return target if _confirm_move(path, target, expected_hash) else None
@@ -513,7 +533,7 @@ def _digest(value: object, seen: dict[int, str]) -> str:
 
 def _set_key(lines: list[str], key: str, rendered: str) -> None:
     """Replace a top-level key and its continuation lines, or append it."""
-    pattern = re.compile(rf"""(['"]?){key}\1\s*:""")
+    pattern = re.compile(rf"""(['"]?){re.escape(key)}\1\s*:""")
     for start, line in enumerate(lines):
         if pattern.match(line):
             end = start + 1

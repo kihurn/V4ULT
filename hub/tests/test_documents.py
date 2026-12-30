@@ -15,6 +15,8 @@ from v4ult_hub.embed import HashEmbedder
 from v4ult_hub.indexer import Indexer, is_conflict
 from v4ult_hub.notes import parse_note
 from v4ult_hub.store import Store
+from v4ult_hub.trash import restore
+from v4ult_hub.trash import scan as trash_scan
 from v4ult_hub.vault_models import (
     DocumentAppend,
     DocumentCheck,
@@ -955,3 +957,196 @@ def test_checklist_matching_does_not_look_through_links(env):
     create(env, body="- [ ] Call [[Mum]]")
     settle(env)
     assert check(env, "Call Mum").status == "skipped"
+
+
+# ---------------------------------------------------------------- replace
+
+PAGE = "Lists/Page.md"
+_OLD = (
+    "---\ntype: lists\ncreated: 2020-01-01\nupdated: 2020-01-02\ntags:\n- a\nmine: 'x'  # keep\n"
+    "source: me\n---\n# Page\nold text\n"
+)
+
+
+def version(env, rel=PAGE):
+    return env.docs.read(rel).version
+
+
+def replace(env, body, sent=None, path=PAGE, **extra):
+    return env.docs.replace(path, body, sent or version(env, path), "otto", **extra)
+
+
+def trash(env):
+    return sorted(p for p in (env.vault / ".trash").rglob("*") if p.is_file())
+
+
+def test_read_returns_the_version_of_the_bytes(env):
+    path = put(env, PAGE, _OLD)
+    assert version(env) == vaultio.file_hash(path)
+    path.write_bytes(b"caf\xe9\r\nb\r")
+    doc = env.docs.read(PAGE)
+    assert doc.version == vaultio.file_hash(path) and doc.body == "caf\ufffd\nb\n"
+
+
+def test_replace_applies_and_keeps_the_old_bytes_in_the_trash(env):
+    path = put(env, PAGE, _OLD)
+    result = replace(
+        env,
+        "# Page\nnew text",
+        frontmatter={"status": "active", "type": "x", "created": "2030-01-01"},
+    )
+    assert (result.status, result.path, result.current) == ("applied", PAGE, None)
+    assert result.version == vaultio.file_hash(path) == version(env)
+    assert read(env, PAGE) == (
+        f"---\ntype: lists\ncreated: 2020-01-01\nupdated: {today(env)}\ntags:\n- a\n"
+        "mine: 'x'  # keep\nsource: otto\nstatus: active\n---\n# Page\nnew text\n"
+    )
+    assert [p.read_bytes() for p in trash(env)] == [_OLD.encode()]
+    assert changelog(env)[-1].endswith(f" replace {PAGE}: old text in .trash/{PAGE} (source: otto)")
+    assert env.store.note_meta(PAGE).updated == str(today(env))
+
+
+def test_replace_of_a_changed_page_returns_the_current_one(env):
+    path = put(env, PAGE, _OLD)
+    stale = version(env)
+    put(env, PAGE, _OLD + "added by hand\n")
+    result = replace(env, "new", stale)
+    assert (result.status, result.version) == ("conflict", version(env))
+    assert result.current.body == "# Page\nold text\nadded by hand\n"
+    assert path.read_bytes() == (_OLD + "added by hand\n").encode()
+    assert trash(env) == [] and changelog(env) == []
+
+
+def test_replace_while_the_user_edits_writes_and_queues_nothing(env):
+    path = put(env, PAGE, _OLD, age=1)
+    result = replace(env, "new")
+    assert (result.status, result.version, result.current) == ("busy", None, None)
+    assert path.read_bytes() == _OLD.encode() and trash(env) == []
+    assert not env.queue_file.exists() and changelog(env) == []
+
+
+def test_replace_behind_a_queued_change_is_busy(env):
+    put(env, PAGE, _OLD, age=1)
+    append(env, path=PAGE, items=["milk"])
+    before = queued(env)
+    env.now[0] += 10
+    assert replace(env, "new").status == "busy"
+    assert queued(env) == before and trash(env) == []
+
+
+@pytest.mark.parametrize(
+    "path", ["me/me.md", "people/A.md", "Assistant/x.md", "../x.md", "Lists/../me/me.md"]
+)
+def test_replace_refuses_protected_paths(env, path):
+    for rel in ("me/me.md", "people/A.md", "Assistant/x.md"):
+        put(env, rel, _NOTE)
+    with pytest.raises(PermissionError):
+        env.docs.replace(path, "new", "0", "otto")
+    assert trash(env) == [] and (env.vault / "me/me.md").read_text() == _NOTE
+
+
+def test_replace_of_a_missing_note(env):
+    with pytest.raises(FileNotFoundError):
+        env.docs.replace(PAGE, "new", "0", "otto")
+    assert os.listdir(env.vault) == []
+
+
+def test_replace_keeps_the_heading_and_crlf(env):
+    put(env, PAGE, "\ufeff---\r\nz: 1\r\nupdated: 2020-01-01\r\n---\r\n# Page\r\nold\r\n")
+    assert replace(env, "new\r\nlines\n").status == "applied"
+    assert read(env, PAGE) == (
+        f"\ufeff---\r\nz: 1\r\nupdated: {today(env)}\r\nsource: otto\r\n---\r\n"
+        "# Page\r\nnew\r\nlines\r\n"
+    )
+
+
+def test_replace_twice_on_one_day_keeps_both_old_versions(env):
+    put(env, PAGE, _OLD)
+    replace(env, "second")
+    middle = (env.vault / PAGE).read_bytes()
+    settle(env, PAGE)
+    assert replace(env, "third").status == "applied"
+    assert sorted(p.read_bytes() for p in trash(env)) == sorted([_OLD.encode(), middle])
+
+
+@pytest.mark.parametrize("body", ["# Page\nold text\n", "old text", "# Page\r\nold text"])
+def test_replace_with_the_same_body_writes_nothing(env, body):
+    path = put(env, PAGE, _OLD)
+    sent = env.docs.read(PAGE).frontmatter  # echoed back: nothing in it is a change
+    result = replace(env, body, frontmatter=sent)
+    assert (result.status, result.version) == ("applied", version(env))
+    assert path.read_bytes() == _OLD.encode() and trash(env) == [] and changelog(env) == []
+
+
+@pytest.mark.parametrize("data", [b"caf\xe9\n", b"---\na: b: [\n---\nx\n"])
+def test_replace_refuses_a_note_it_cannot_rewrite(env, data):
+    path = put(env, PAGE, "")
+    path.write_bytes(data)
+    os.utime(path, (env.now[0] - 60,) * 2)
+    with pytest.raises(ValueError):
+        replace(env, "new")
+    assert path.read_bytes() == data and trash(env) == []
+
+
+@pytest.mark.parametrize(
+    "extra", [{"body": "a\ud800"}, {"body": "new", "frontmatter": {"k": object()}}]
+)
+def test_replace_with_unusable_input_changes_nothing(env, extra):
+    path = put(env, PAGE, _OLD)
+    with pytest.raises(ValueError):
+        replace(env, **extra)
+    assert path.read_bytes() == _OLD.encode() and trash(env) == []
+
+
+def test_replace_sets_a_key_with_regex_characters(env):
+    put(env, PAGE, _OLD)
+    replace(env, "new", frontmatter={"m.n(": 1})
+    assert parse_note(PAGE, read(env, PAGE)).frontmatter["m.n("] == 1
+
+
+def test_replace_that_loses_the_race_removes_its_copy(env, monkeypatch):
+    path = put(env, PAGE, _OLD)
+    real = vaultio.atomic_write
+
+    def lost(target, *args, **kwargs):
+        assert [p.read_bytes() for p in trash(env)] == [_OLD.encode()]  # copied before the write
+        path.write_bytes(b"typed meanwhile\n")
+        return real(target, *args, **kwargs)
+
+    monkeypatch.setattr(vaultio, "atomic_write", lost)
+    result = replace(env, "new")
+    assert (result.status, result.current.body) == ("conflict", "typed meanwhile\n")
+    assert path.read_bytes() == b"typed meanwhile\n" and trash(env) == []
+
+
+def test_replace_whose_write_fails_leaves_the_note(env, monkeypatch):
+    path = put(env, PAGE, _OLD)
+    sent = version(env)
+
+    def boom(*_, **__):
+        raise OSError(errno.ENOSPC, "nope")
+
+    monkeypatch.setattr(vaultio, "atomic_write", boom)
+    with pytest.raises(OSError):
+        replace(env, "new", sent)
+    assert path.read_bytes() == _OLD.encode() and trash(env) == [] and changelog(env) == []
+
+
+def test_replace_that_cannot_make_the_copy_does_not_write(env):
+    path = put(env, PAGE, _OLD)
+    (env.vault / ".trash").write_text("in the way")
+    with pytest.raises(OSError):
+        replace(env, "new")
+    assert path.read_bytes() == _OLD.encode()
+
+
+def test_replaced_versions_can_be_restored(env):
+    path = put(env, PAGE, _OLD, age=3600)
+    replace(env, "second")
+    os.utime(path, (env.now[0] - 3600,) * 2)
+    env.now[0] += 10
+    replace(env, "third")
+    found = trash_scan(env.vault)
+    assert [entry.path for _, _, entry in found] == [PAGE, PAGE]
+    _, rel = restore(env.vault, found[0][2].id, env.docs.check_writable)
+    assert rel == "Lists/Page (restored).md"

@@ -37,6 +37,7 @@ TOOLS = {
     "append_to_document",
     "check_item",
     "delete_document",
+    "replace_document",
     "related_notes",
     "calendar_events",
     "propose_calendar_events",
@@ -170,6 +171,19 @@ def test_document_tools_round_trip(env):
     assert env.error("read_document", path=path).endswith("not found")
 
 
+def test_replace_document_tool(env):
+    env.ok("create_document", **LIST, body="- [ ] Milk")
+    path = "Lists/Groceries.md"
+    env.settle()
+    version = env.ok("read_document", path=path)["version"]
+    done = env.ok("replace_document", path=path, body="- [ ] Eggs", version=version, source="t")
+    assert done["status"] == "applied"
+    env.settle()
+    late = env.ok("replace_document", path=path, body="- [ ] Jam", version=version, source="t")
+    assert late["status"] == "conflict" and late["current"]["items"][0]["text"] == "Eggs"
+    assert late["current"]["version"] == done["version"]
+
+
 def test_note_and_profile_tools(env):
     assert env.ok("get_note", note_path="me//me.md")["note_path"] == ("me/me.md")
     assert env.ok("get_profile")["result"].strip() == "# Profile"
@@ -192,6 +206,16 @@ def test_note_and_profile_tools(env):
             "check_item",
             {"path": f"{MARK}.md", "item": "x", "done": True, "source": "t"},
             "not found",
+        ),
+        (
+            "replace_document",
+            {"path": f"{MARK}.md", "body": MARK, "version": MARK, "source": "t"},
+            "not found",
+        ),
+        (
+            "replace_document",
+            {"path": "people/x.md", "body": MARK, "version": MARK, "source": "t"},
+            "not allowed",
         ),
         (f"no_{MARK}", {}, "unknown tool"),
     ],

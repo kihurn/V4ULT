@@ -3,6 +3,7 @@
 Everything under ``Assistant/`` is the memory writer's; this module refuses to write there.
 """
 
+import hashlib
 import logging
 import re
 import time
@@ -28,6 +29,7 @@ from v4ult_hub.vault_models import (
     DocumentMeta,
     DocumentOp,
     DocumentResponse,
+    ReplaceResult,
     WriteResult,
 )
 from v4ult_hub.writer import DeferredQueue, Skip, list_items, normalize_fact, one_line, outcome
@@ -37,6 +39,7 @@ log = logging.getLogger(__name__)
 _RESERVED_TYPES = {"person", "place", "preference", "event", "session", "profile"}
 _CHECKBOX = re.compile(r"\[([ xX])\](\s+.*|)$")
 _MAX_LISTED = 500
+_NOT_REPLACED = {"type", "created", "updated", "source"}  # kept, or set by the hub
 
 
 def _entries_named(directory: Path, name: str) -> list[str]:
@@ -81,6 +84,13 @@ def _type_for(requested: str | None, folder: str) -> str:
     if not kind or kind in _RESERVED_TYPES:
         raise ValueError(f"type not allowed for a document: {kind!r}")
     return kind
+
+
+def _yaml_entry(key: str, value: object) -> str:
+    try:
+        return yaml.safe_dump({key: value}, allow_unicode=True, width=10**9).rstrip("\n")
+    except yaml.YAMLError as error:
+        raise ValueError(f"frontmatter cannot be written: {error}") from None
 
 
 class DocumentWriter:
@@ -139,12 +149,72 @@ class DocumentWriter:
     def delete(self, path: str, source: str) -> WriteResult:
         return self._change(DocumentOp(action="delete", path=path, source=source))
 
+    def replace(
+        self,
+        path: str,
+        body: str,
+        version: str,
+        source: str,
+        frontmatter: dict | None = None,
+    ) -> ReplaceResult:
+        """Write a new body over the version the caller read; the old one goes to the trash.
+
+        Never queued: a change that waited would land on a page the caller has not seen.
+        """
+        asked = relative_path(path)
+        self.check_writable(asked)
+        rel = self._as_on_disk(asked, unique=True)
+        self.check_writable(rel)
+        with self._queue.lock:
+            if fold_name(rel) in self._queue.waiting():
+                return ReplaceResult(path=rel, status="busy")
+            file = self._vault / rel
+            text, digest = vaultio.read_file(file) if file.is_file() else (None, None)
+            if text is None:
+                raise FileNotFoundError(f"no such note: {rel}")
+            if digest != version:
+                return self._conflict(rel)
+            new = self._replaced(text, body, source, frontmatter or {})
+            if new is None:  # already as asked
+                return ReplaceResult(path=rel, status="applied", version=digest)
+            data = new.encode("utf-8")  # unusable text is refused before anything is touched
+            if self._recent(file):
+                return ReplaceResult(path=rel, status="busy")
+            # The old bytes are safe in the trash before the new ones are written.
+            copy = vaultio.copy_to_trash(
+                file, text.encode("utf-8"), vault=self._vault, clock=self._clock
+            )
+            try:
+                written = vaultio.atomic_write(file, new, digest, self._indexer, vault=self._vault)
+            except BaseException:
+                self._drop_copy(copy, file, digest)  # kept unless the note is as it was
+                raise
+            if not written:
+                self._drop_copy(copy)
+                return self._conflict(rel)
+            moved = copy.relative_to(self._vault).as_posix()
+            self._log("replace", rel, f"old text in {moved}", source)
+        return ReplaceResult(path=rel, status="applied", version=hashlib.sha256(data).hexdigest())
+
+    def _conflict(self, rel: str) -> ReplaceResult:
+        current = self.read(rel)
+        return ReplaceResult(path=rel, status="conflict", version=current.version, current=current)
+
+    def _drop_copy(self, copy: Path, note: Path | None = None, digest: str | None = None) -> None:
+        """Remove a trash copy that was not needed; with ``note``, only if it is unchanged."""
+        try:
+            if note is None or vaultio.file_hash(note) == digest:
+                copy.unlink()
+        except OSError:
+            log.exception("could not remove %s", copy)
+
     def read(self, path: str) -> DocumentResponse:
         """Any note in the vault, hidden folders excepted."""
         rel = self._as_on_disk(relative_path(path))
         resolved = self.resolve_readable(rel)
         # Never written back, so a badly encoded note can still be shown.
-        text = resolved.read_text(encoding="utf-8", errors="replace")
+        data = resolved.read_bytes()  # one read for the text and its version
+        text = data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
         _, _, head, body = vaultio.split_note(text)
         try:
             meta = vaultio.load_frontmatter(head or "")
@@ -154,7 +224,13 @@ class DocumentWriter:
             ChecklistItem(text=rest.strip(), done=done)
             for _, _, done, rest in checkboxes(body.split("\n"))
         ]
-        return DocumentResponse(path=rel, frontmatter=jsonable(meta), body=body, items=items)
+        return DocumentResponse(
+            path=rel,
+            frontmatter=jsonable(meta),
+            body=body,
+            items=items,
+            version=hashlib.sha256(data).hexdigest(),
+        )
 
     def resolve_readable(self, rel: str) -> Path:
         """The file of the note ``rel``, if it may be shown: inside the vault, not hidden."""
@@ -291,6 +367,35 @@ class DocumentWriter:
             raise ValueError(f"frontmatter cannot be written: {error}") from None
         body = req.body.replace("\r\n", "\n").rstrip("\n")
         return f"---\n{head}---\n# {req.title}\n" + (f"{body}\n" if body.strip() else "")
+
+    def _replaced(self, text: str, body: str, source: str, frontmatter: dict) -> str | None:
+        """``text`` with its body replaced, or None if nothing would change.
+
+        ``ValueError`` if the frontmatter cannot be read or safely edited.
+        """
+        bom, newline, head, old = vaultio.split_note(text)
+        shown = jsonable(vaultio.load_frontmatter(head or ""))
+        body = body.replace("\r\n", "\n")
+
+        def first_line(of: str) -> str:
+            return next((line for line in of.split("\n") if line.strip()), "")
+
+        heading = first_line(old)
+        if heading.startswith("# ") and not first_line(body).startswith("# "):
+            body = f"{heading}\n{body}"
+        updates = {
+            key: _yaml_entry(key, value)
+            for key, value in frontmatter.items()
+            # Only real changes: the rest stays as typed.
+            if key not in _NOT_REPLACED and (key not in shown or shown[key] != jsonable(value))
+        }
+        if not updates and body.rstrip("\n") == old.rstrip("\n"):
+            return None
+        updates["updated"] = f"updated: {self._today().isoformat()}"
+        updates["source"] = _yaml_entry("source", one_line(source))
+        head = vaultio.set_frontmatter(head, updates)
+        body = body.rstrip("\n") + "\n" if body.strip() else ""
+        return vaultio.join_note(bom, newline, head, body)
 
     def _append(self, req: DocumentAppend, text: str) -> tuple[str, str, str] | None:
         bom, newline, head, body = vaultio.split_note(text)

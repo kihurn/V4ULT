@@ -40,6 +40,14 @@ class DocumentResponse(BaseModel):
     frontmatter: dict[str, Any]
     body: str
     items: list[ChecklistItem]
+    version: str  # hash of the bytes this text came from; ``replace`` takes it back
+
+
+class ReplaceResult(BaseModel):
+    path: str
+    status: Literal["applied", "conflict", "busy"]
+    version: str | None = None
+    current: DocumentResponse | None = None  # on conflict
 
 
 class DocumentMeta(BaseModel):

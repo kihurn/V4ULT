@@ -316,6 +316,25 @@ def build_mcp(core: HubCore) -> MCPServer:
         return documents.check(path, req).model_dump(mode="json")
 
     @mcp.tool()
+    def replace_document(
+        path: str,
+        body: str,
+        version: str,
+        source: str,
+        frontmatter: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Replace a note's text in one step. Read it first with ``read_document`` and send
+        back its ``version``.
+
+        ``body`` is the whole new text below the frontmatter. ``frontmatter`` keys are set,
+        except ``type`` and ``created``. The old text goes to the trash. On ``conflict``,
+        merge your change with ``current`` and send again with its ``version``. On ``busy``,
+        nothing was written: try again shortly. ``source`` names you.
+        """
+        result = documents.replace(path, body, version, source, frontmatter)
+        return result.model_dump(mode="json")
+
+    @mcp.tool()
     def delete_document(path: str, source: str) -> dict[str, Any]:
         """Move a document to the vault's trash."""
         return documents.delete(path, source).model_dump(mode="json")
