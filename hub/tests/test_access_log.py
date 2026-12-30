@@ -59,6 +59,7 @@ def test_a_log_that_cannot_be_opened_is_off(tmp_path, caplog):
 
 def test_a_failed_write_warns_once_and_carries_on(tmp_path, caplog):
     log = AccessLog(tmp_path / "access.sqlite", lambda: 0.0)
+    add(log, "first")  # opens the file
     log._db.close()
     add(log, "a")
     add(log, "b")
