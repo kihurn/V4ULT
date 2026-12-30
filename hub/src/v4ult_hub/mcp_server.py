@@ -26,6 +26,7 @@ from v4ult_hub.ask import ask_notes as ask
 from v4ult_hub.calendar_write import CalendarError, EventBody
 from v4ult_hub.core import HubCore
 from v4ult_hub.planner_api import check_source
+from v4ult_hub.projects import project_context as active_projects
 from v4ult_hub.search import excerpt, search_core
 from v4ult_hub.search import related_notes as find_related
 from v4ult_hub.store import Store
@@ -224,6 +225,12 @@ def build_mcp(core: HubCore) -> MCPServer:
     def ask_notes(question: str) -> dict[str, Any]:
         """Answer a question from the notes with a local model: text, sources, used_model."""
         return ask(core, question.strip(), MAX_VEC_DISTANCE).model_dump()
+
+    @mcp.tool()
+    def project_context(folder: str = "") -> str:
+        """The user's active projects, one line each, and the full page of the project that
+        ``folder`` belongs to."""
+        return active_projects(core, folder)
 
     @mcp.tool()
     def related_notes(note_path: str) -> dict[str, Any]:

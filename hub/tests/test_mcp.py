@@ -39,6 +39,7 @@ TOOLS = {
     "check_item",
     "delete_document",
     "replace_document",
+    "project_context",
     "related_notes",
     "calendar_events",
     "propose_calendar_events",
