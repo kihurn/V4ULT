@@ -18,7 +18,7 @@ from va_contracts.hub import (
 
 from v4ult_hub.embed import Embedder
 from v4ult_hub.store import Store, StoredChunk
-from v4ult_hub.vault_layout import INBOX, LOG, MEMORY_FOLDERS, PROFILE, PROJECTS
+from v4ult_hub.vault_layout import INBOX, LOG, MEMORY_FOLDERS, PROFILE
 from v4ult_hub.vault_models import RelatedNote, RelatedResponse
 
 _log = logging.getLogger(__name__)
@@ -33,11 +33,9 @@ RERANK_POOL = 12
 RERANK_CHARS = 300
 # Below the gate, how far a hit may score and still be kept: tuned on the benchmark, in logits.
 CUT_SPREAD = 1.1
-# Curated memory and project pages outrank the user's own notes, which outrank unfiled inbox
-# text and the logs of past days.
-_CURRENT_FOLDERS = frozenset(
-    {*MEMORY_FOLDERS.values(), PurePosixPath(PROFILE).parent.as_posix(), PROJECTS}
-)
+# Curated memory outranks the user's own notes, which outrank unfiled inbox text and the logs
+# of past days. Raising project pages too found nothing more on the memory benchmark.
+_MEMORY_FOLDERS = frozenset({*MEMORY_FOLDERS.values(), PurePosixPath(PROFILE).parent.as_posix()})
 _ACTIVITY_LOG = "me/work-activity-log.md"  # in the profile's folder, but a log
 
 
@@ -45,7 +43,7 @@ def folder_weight(note_path: str) -> float:
     folder = note_path.split("/", 1)[0] if "/" in note_path else ""
     if folder in (INBOX, LOG) or note_path == _ACTIVITY_LOG:
         return 0.5
-    return 1.0 if folder in _CURRENT_FOLDERS else 0.8
+    return 1.0 if folder in _MEMORY_FOLDERS else 0.8
 
 
 EXCERPT_CHARS = 300  # what an agent gets per hit: a fact whole, a long chunk around the match
@@ -199,9 +197,9 @@ def _reranked(
     pool.sort(key=lambda c: final[c.id], reverse=True)
     gate = reranker.threshold() if cut else None
     if gate is not None:
-        # Some hit must pass the gate (the first after weighting need not be the strongest);
-        # then a fact a little weaker still counts.
-        best_ok = bool(pool) and max(raw.values()) >= gate
+        # The best hit must pass the gate with its folder's weight, so a weak guess from a low
+        # folder is no answer; then a fact a little weaker still counts.
+        best_ok = bool(pool) and final[pool[0].id] >= gate
         pool = [c for c in pool if best_ok and raw[c.id] >= gate - CUT_SPREAD]
     return pool, {i: 1 / (1 + math.exp(-f)) for i, f in final.items()}
 
