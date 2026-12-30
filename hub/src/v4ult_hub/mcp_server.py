@@ -3,6 +3,7 @@
 Errors reach the agent as short fixed messages: never the text it sent.
 """
 
+import asyncio
 import errno
 import json
 import logging
@@ -221,7 +222,9 @@ class _HubServer(MCPServer):
             raise ToolError(f"{name}: {_explain(name, error.__cause__)}") from None
         if name in _KINDS:
             try:
-                self._note_access(name, tool.fn_metadata.pre_parse_json(arguments), result, context)
+                sent = tool.fn_metadata.pre_parse_json(arguments)
+                # A worker thread: it may wait for the index, which must not hold up the loop.
+                await asyncio.to_thread(self._note_access, name, sent, result, context)
             except Exception as error:  # noqa: BLE001 - logging must not fail a call that worked
                 log.warning("could not log %s: %s", name, type(error).__name__)
         return result

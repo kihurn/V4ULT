@@ -821,11 +821,17 @@ def test_writes_and_deletes_are_logged_unless_nothing_changed(tmp_path):
     env.settle()
     env.ok("check_item", path=path, item="Eggs", done=True, source="t")
     env.ok("check_item", path=path, item="Jam", done=True, source="t")  # skipped
-    env.ok("replace_document", path=path, body="x", version="stale", source="t")  # conflict
+
+    def replaced(version):
+        args = {"path": path, "body": "x", "version": version, "source": "t"}
+        return env.ok("replace_document", **args)["status"]
+
+    assert replaced("stale") == "conflict"
     version = env.ok("read_document", path=path)["version"]
-    env.ok("replace_document", path=path, body="x", version=version, source="t")  # busy
+    env.core.indexer.record_change(path, external=True)  # the user just touched it
+    assert replaced(version) == "busy"
     env.settle()
-    env.ok("replace_document", path=path, body="x", version=version, source="t")
+    assert replaced(version) == "applied"
     env.ok("add_to_inbox", title="Day", text="x", source="t")
     env.ok("write_memory", ops=[FACT])
     env.settle()
