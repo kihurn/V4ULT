@@ -5,6 +5,7 @@ import signal
 import socket
 import threading
 import time
+from datetime import date
 
 import httpx2
 import pytest
@@ -686,7 +687,11 @@ def test_recall_lines(tmp_path):
     env.ok("write_memory", ops=[_fact("Mom", "Likes sushi"), _fact("Mom", "Likes ramen")])
     env.core.reranker = TableReranker({"ramen": 3.0, "sushi": 1.0})
     got = env.call("recall", question="what food does Mom like").content[0].text
-    assert got.splitlines() == ["- Likes ramen (people/Mom.md)", "- Likes sushi (people/Mom.md)"]
+    day = date.fromtimestamp(env.now).isoformat()
+    assert got.splitlines() == [
+        f"- Likes ramen (people/Mom.md, {day})",
+        f"- Likes sushi (people/Mom.md, {day})",
+    ]
 
 
 def test_recall_nothing(tmp_path):
@@ -713,4 +718,25 @@ def test_recall_keeps_same_fact_about_two_people(tmp_path):
     env.ok("write_memory", ops=[_fact("Mom", "Likes ramen"), _fact("Dad", "Likes ramen")])
     env.core.reranker = TableReranker({"ramen": 2.0})
     lines = env.call("recall", question="who likes ramen").content[0].text.splitlines()
-    assert sorted(lines) == ["- Likes ramen (people/Dad.md)", "- Likes ramen (people/Mom.md)"]
+    day = date.fromtimestamp(env.now).isoformat()
+    assert sorted(lines) == [
+        f"- Likes ramen (people/Dad.md, {day})",
+        f"- Likes ramen (people/Mom.md, {day})",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("head", "shown"),
+    [
+        ("updated: 2026-02-03\ncreated: 2025-01-01", ", 2026-02-03"),
+        ("created: 2025-01-01T10:00:00", ", 2025-01-01"),
+        ("updated: soon", ""),
+        ("updated: '2026-99-99'", ""),
+    ],
+)
+def test_recall_lines_carry_the_note_date(env, head, shown):
+    (env.vault / "Notes").mkdir()
+    (env.vault / "Notes/A.md").write_text(f"---\n{head}\n---\n- kiwi\n", encoding="utf-8")
+    env.core.indexer.sync()
+    env.core.reranker = TableReranker({"kiwi": 2.0})
+    assert env.call("recall", question="kiwi").content[0].text == f"- kiwi (Notes/A.md{shown})"

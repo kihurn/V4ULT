@@ -12,6 +12,8 @@ MEMORY_FOLDERS = {
     NoteType.event: "events",
 }
 INBOX = "inbox"
+LOG = "Log"  # day summaries
+PROJECTS = "projects"
 INDEX = "index.md"
 # The folders the index lists, in this order.
 INDEX_FOLDERS = (

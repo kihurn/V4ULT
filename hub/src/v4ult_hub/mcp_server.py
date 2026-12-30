@@ -8,6 +8,7 @@ import json
 import logging
 import re
 import traceback
+from datetime import date
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
@@ -27,6 +28,7 @@ from v4ult_hub.core import HubCore
 from v4ult_hub.planner_api import check_source
 from v4ult_hub.search import excerpt, search_core
 from v4ult_hub.search import related_notes as find_related
+from v4ult_hub.store import Store
 from v4ult_hub.vault_api import CalendarProposals, _check_source
 from v4ult_hub.vault_layout import INBOX
 from v4ult_hub.vault_models import (
@@ -135,8 +137,18 @@ NOTHING = "Nothing in the notes about that."
 _ENTITY_FOLDERS = ("people/", "places/")  # where the note, not the line, names who a fact is about
 
 
-def recall_lines(hits: list, query: str) -> str:
-    """``- <excerpt> (<path>)`` per hit, best first; a fact said twice is listed once."""
+def _dated(store: Store, path: str) -> str:
+    """``path, YYYY-MM-DD``: when the note was updated, or else made; ``path`` if unknown."""
+    meta = store.note_meta(path)
+    try:
+        day = date.fromisoformat((meta.updated or meta.created)[:10])
+    except (AttributeError, TypeError, ValueError):  # no note, no date, or not a real one
+        return path
+    return f"{path}, {day}"
+
+
+def recall_lines(hits: list, query: str, store: Store) -> str:
+    """``- <excerpt> (<path>, <date>)`` per hit, best first; a fact said twice is listed once."""
     lines, seen = [], set()
     for hit in hits:
         text = excerpt(hit.text, query).removeprefix("- ").removeprefix("* ")
@@ -146,7 +158,7 @@ def recall_lines(hits: list, query: str) -> str:
             key = f"{hit.note_path}|{key}"
         if key not in seen:
             seen.add(key)
-            lines.append(f"- {text} ({hit.note_path})")
+            lines.append(f"- {text} ({_dated(store, hit.note_path)})")
     return "\n".join(lines) or NOTHING
 
 
@@ -206,7 +218,7 @@ def build_mcp(core: HubCore) -> MCPServer:
             reranker=core.reranker,
             cut=True,
         )
-        return recall_lines(hits, req.query)
+        return recall_lines(hits, req.query, core.store)
 
     @mcp.tool()
     def ask_notes(question: str) -> dict[str, Any]:

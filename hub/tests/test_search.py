@@ -247,6 +247,22 @@ def test_folder_weight():
     assert folder_weight("Notes/x.md") == 0.8
     assert folder_weight("inbox/x.md") == 0.5
     assert folder_weight("top.md") == 0.8
+    assert folder_weight("projects/Alpha.md") == 1.0
+    assert folder_weight("Log/2026-01-02 Day summary.md") == 0.5
+    assert folder_weight("me/work-activity-log.md") == 0.5
+    assert folder_weight("me/other.md") == 1.0
+
+
+def test_gate_is_passed_by_the_best_raw_score(tmp_path):
+    s = Store(tmp_path / "i.sqlite", EMB.dim, EMB.name)
+    add(s, "projects/Alpha.md", "kiwi plan")
+    add(s, "inbox/b.md", "kiwi jam")
+    # The raised page is first after weighting, and it alone would fail the gate.
+    fake = FakeReranker({"plan": -0.1, "jam": 0.5}, threshold=0.0)
+    got = search_core(s, EMB, "kiwi", 5, None, None, False, reranker=fake, cut=True)
+    assert [h.note_path for h in got] == ["projects/Alpha.md", "inbox/b.md"]
+    low = FakeReranker({"plan": -0.1, "jam": -0.5}, threshold=0.0)
+    assert search_core(s, EMB, "kiwi", 5, None, None, False, reranker=low, cut=True) == []
 
 
 def test_inbox_loses_tie(tmp_path):

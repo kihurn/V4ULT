@@ -45,6 +45,8 @@ def test_summary():
 def test_recall_lines_parse():
     assert bm.lines_of("recall", "Nothing in the notes about that.") == []
     assert bm.lines_of("recall", "- a (x.md)\n- b (y.md)") == ["- a (x.md)", "- b (y.md)"]
+    dated = "- a (x.md, 2026-01-02)"
+    assert bm.lines_of("recall", dated) == ["- a (x.md)"]  # a date is not part of the fact
     assert bm.lines_of("search_notes", '{"hits": [{"text": "t1"}, {"text": "t2"}]}') == ["t1", "t2"]
 
 

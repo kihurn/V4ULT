@@ -12,6 +12,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import statistics
 import sys
 import time
@@ -19,6 +20,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 NOTHING = "Nothing in the notes about that."
+_DATE = re.compile(r", \d{4}-\d{2}-\d{2}(?=\)$)")  # in "(path, date)": not part of the fact
 
 
 @dataclass
@@ -37,7 +39,8 @@ def read_questions(path: Path) -> list[dict]:
 
 def lines_of(tool: str, raw: str) -> list[str]:
     if tool == "recall":
-        return [] if raw.strip() == NOTHING else [ln for ln in raw.splitlines() if ln.strip()]
+        lines = [] if raw.strip() == NOTHING else raw.splitlines()
+        return [_DATE.sub("", ln) for ln in lines if ln.strip()]
     return [hit["text"] for hit in json.loads(raw)["hits"]]
 
 
