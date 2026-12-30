@@ -35,7 +35,14 @@ def test_seeds_never_overwrite(tmp_path):
     assert (tmp_path / "README.md").read_bytes() == b"mine"
     for rel in vault_layout.SEEDS:
         assert (tmp_path / rel).is_file()
-    assert "write_memory" in (tmp_path / "AGENTS.md").read_text(encoding="utf-8")
+    agents = (tmp_path / "AGENTS.md").read_text(encoding="utf-8")
+    assert "write_memory" in agents and "replace_document" in agents and "approve" not in agents
+    readme = vault_layout.SEEDS["README.md"]  # the one on disk is the user's own
+    assert "`Study/`" in readme and "`Log/`" in readme
+
+
+def test_only_the_guides_are_seeded():
+    assert set(vault_layout.SEEDS) == {"README.md", "AGENTS.md"}
 
 
 def test_build_index_lists_pages_by_folder(tmp_path):

@@ -417,8 +417,6 @@ def test_list_skips_hidden_and_marks_assistant(docs, vault):
         "Assistant/Memory/m.md",
         "README.md",
         "me/me.md",
-        "me/work-activity-log.md",
-        "me/working-preferences.md",
         "Notes/Sub/a.md",
         "Root.md",
     }

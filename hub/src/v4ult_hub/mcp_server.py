@@ -358,7 +358,8 @@ def build_mcp(core: HubCore) -> MCPServer:
     def write_memory(ops: list[MemoryOp]) -> dict[str, Any]:
         """Add, replace or delete facts about people, places, preferences, events or the user.
 
-        The facts wait in the user's inbox until they accept them in the dashboard.
+        They are saved at once, so send only what the user said or confirmed.
+        A reply with ``staged`` means they wait for the user instead.
         """
         if core.settings.agent_inbox:
             ids = core.inbox.stage(ops)

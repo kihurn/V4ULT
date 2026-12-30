@@ -123,7 +123,8 @@ The vault (`/home/kihurn/vault`) is the source of truth:
 README.md  AGENTS.md    (seeded once, then yours)
 index.md                (generated each night; the only file the hub rewrites whole)
 me/me.md                (the profile)
-me/working-preferences.md  me/work-activity-log.md
+Study/                  (study notes)
+Log/                    (day summaries)
 {people,places,preferences,events}/<Entity>.md   (facts from write_memory)
 projects/  topics/  activities/  comparisons/    (pages for you and your agents)
 inbox/                  (free text staged by add_to_inbox)
@@ -162,6 +163,31 @@ rebuilt.
   voice-assistant pipeline.
 - MCP `add_to_inbox(title, text, source)` files `inbox/<YYYY-MM-DD> <title>.md` (hub local
   date); a taken title gets ` 2`, ` 3`, up to 9.
+
+## Agent tools for current facts
+
+- MCP `replace_document(path, body, version, source, frontmatter=None)` replaces a note in one
+  step. `version` comes from `read_document`; `body` is the whole new text below the
+  frontmatter. The old version goes to `.trash/`. It answers `applied`; `conflict` with the
+  `current` note if the page changed since it was read; or `busy` if you are editing it (nothing
+  is written or queued, so send it again). `type` and `created` are never changed, and a `# `
+  title line is kept. It refuses the same paths as the other document tools.
+- MCP `project_context(folder="")` lists the pages in `projects/` whose `status` is `active` or
+  `in progress`, and adds the full page of the project whose `folders` hold `folder` (the longest
+  match). Frontmatter: `status`, `checked` (a date), `folders` (one path or a list). Notes that
+  link to the page and changed after `checked` are named. At most 2,400 characters.
+- Search ranks `projects/` pages with memory, and `Log/`, `inbox/` and
+  `me/work-activity-log.md` lowest. Each `recall` line ends with the note and its date.
+
+## Access log
+
+Every agent read and write over MCP is recorded in `access.sqlite` in the data directory: time,
+kind (`read`, `write`, `delete`), tool, client, project and note paths. Never the question, a
+title or note text. `client` is the first word of the `User-Agent`; `project` is the
+`X-V4ULT-Project` header. Both are what the caller says, not proof. Rows are kept 90 days.
+`GET /app/v1/access?after=0&limit=100` (dashboard listener; `limit` 1 to 500) returns them
+oldest first: those after the id `after`, or the newest without it. Reads that bypass MCP (the
+dashboard, REST, files) are not recorded.
 
 ## Links
 

@@ -552,8 +552,6 @@ def test_seed_vault_idempotent(env):
         "Assistant/Lexicon.md",
         "README.md",
         "me/me.md",
-        "me/work-activity-log.md",
-        "me/working-preferences.md",
     ]
     profile = env.vault / "me/me.md"
     note = parse_note("me/me.md", profile.read_text(encoding="utf-8"))
@@ -572,6 +570,4 @@ def test_seed_vault_idempotent(env):
         "Assistant/Lexicon.md",
         "README.md",
         "me/me.md",
-        "me/work-activity-log.md",
-        "me/working-preferences.md",
     ]

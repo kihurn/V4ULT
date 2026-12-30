@@ -1,4 +1,4 @@
-# Files today's commits into the vault inbox as one "Day summary" note via claude -p.
+# Files today's commits into the vault's Log folder as one "Day summary" note via claude -p.
 # Sends only repo folder names, commit subjects, short hashes and changed file names.
 # Works on Windows PowerShell 5.1 and pwsh.
 param(
@@ -47,8 +47,8 @@ try {
     $text = $parts -join "`n`n"
 
     $mcp = Join-Path $env:USERPROFILE '.v4ult\mcp.json'
-    $prompt = Get-Content (Join-Path $PSScriptRoot 'prompt.md') -Raw
-    $flags = @('-p', '--strict-mcp-config', '--mcp-config', $mcp, '--allowedTools', 'mcp__v4ult__add_to_inbox', '--max-turns', '5')
+    $prompt = (Get-Content (Join-Path $PSScriptRoot 'prompt.md') -Raw).Replace('{{DATE}}', $started.ToString('yyyy-MM-dd'))
+    $flags = @('-p', '--strict-mcp-config', '--mcp-config', $mcp, '--allowedTools', 'mcp__v4ult__create_document', '--max-turns', '5')
 
     if ($DryRun) {
         Write-Output $text

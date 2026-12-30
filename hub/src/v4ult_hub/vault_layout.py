@@ -38,6 +38,8 @@ Start here. Everything the assistant knows is in this vault as plain Markdown.
 - `projects/`, `topics/`, `activities/`, `comparisons/` are pages for you and your agents.
 - `inbox/` holds free text waiting for you to file.
 - `Notes/` and `Tasks/` are your own notes and reminders.
+- `Study/` holds your study notes.
+- `Log/` holds day summaries.
 - `Assistant/` is the hub's own machinery. Leave it alone.
 """
 
@@ -53,9 +55,11 @@ How to use this vault.
 
 ## Writing
 
-- Change memory only with `write_memory`. It waits for the user to approve.
+- Change memory only with `write_memory`. It saves at once, so send only what the user said or
+  confirmed.
+- Change a page with `replace_document`: read it first, and send back its `version`.
 - Put anything else in `inbox/` with `add_to_inbox`.
-- Never edit `me/`, `people/` or `projects/` pages directly.
+- Never edit `me/` or `people/` pages directly.
 
 ## Privacy
 
@@ -65,8 +69,6 @@ How to use this vault.
 SEEDS = {
     "README.md": _README,
     "AGENTS.md": _AGENTS,
-    "me/working-preferences.md": "# Working preferences\n",
-    "me/work-activity-log.md": "# Work activity log\n",
 }
 
 
