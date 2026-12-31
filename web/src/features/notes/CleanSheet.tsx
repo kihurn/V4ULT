@@ -8,8 +8,15 @@ import { applyHunks, hasLoneCr, mapChanges, sentText, type Hunk } from './cleanN
 
 type Result =
   | { state: 'loading' }
-  | { state: 'ready'; sent: Text; hunks: Hunk[]; skipped: number }
+  | { state: 'ready'; sent: Text; hunks: Hunk[]; skipped: number; engine?: keyof typeof ENGINES }
   | { state: 'error'; message: string; final?: boolean }
+
+/** Which model checked the note; an older hub does not say. */
+const ENGINES = {
+  nvidia: 'Checked by NVIDIA. Known private details were hidden first.',
+  local: 'Checked on your own computers.',
+  rules: 'Checked by simple rules: no AI model was used.',
+}
 
 const MOVED = 'The note changed since this preview. Run Clean up again.'
 
@@ -38,7 +45,7 @@ export function CleanSheet({ view, path, onClose }: { view: EditorView; path: st
     }
     setResult({ state: 'loading' })
     formatNote(path, sentText(state), request.signal).then(
-      (changes) => {
+      ({ changes, engine }) => {
         if (request.signal.aborted) return
         const mapped = mapChanges(state, changes)
         if (!mapped) {
@@ -49,7 +56,7 @@ export function CleanSheet({ view, path, onClose }: { view: EditorView; path: st
           const message = 'Every suggested change is on lines with mixed line endings, so none can be applied.'
           return setResult({ state: 'error', message, final: true })
         }
-        setResult({ state: 'ready', sent: state.doc, ...mapped })
+        setResult({ state: 'ready', sent: state.doc, engine, ...mapped })
       },
       (e) => !request.signal.aborted && setResult({ state: 'error', message: failure(e) }),
     )
@@ -70,6 +77,9 @@ export function CleanSheet({ view, path, onClose }: { view: EditorView; path: st
         <p className="error-line" role="alert">
           {result.message}
         </p>
+      )}
+      {result.state === 'ready' && result.engine && ENGINES[result.engine] && (
+        <p className="muted engine-line">{ENGINES[result.engine]}</p>
       )}
       {result.state === 'ready' &&
         (hunks.length === 0 ? (

@@ -35,7 +35,9 @@ export type OrganiseResult = {
   todos: { text: string }[]
   /** Headings the model added in plan mode; absent from an older hub. */
   new_headings?: string[]
-  engine?: 'nvidia' | 'local' | 'rules'
+  engine?: 'nvidia' | 'local' | 'rules' | 'headings'
+  /** The note was kept off NVIDIA. */
+  private?: boolean
 }
 export type SearchOptions = { k?: number; types?: string[]; folder?: string; expand_links?: boolean }
 
@@ -104,15 +106,22 @@ export const tickDoc = (path: string, done: boolean, baseVersion: string) =>
 export async function deleteDoc(path: string, baseVersion: string): Promise<void> {
   await request(`${docUrl(path)}/delete`, 'POST', { base_version: baseVersion })
 }
-export const formatNote = async (path: string, text: string, cancel?: AbortSignal) =>
-  (await json<{ changes: FormatChange[] }>(request('format', 'POST', { path, text }, FORMAT_TIMEOUT_MS, cancel))).changes
+export const formatNote = (path: string, text: string, cancel?: AbortSignal) =>
+  json<{ changes: FormatChange[]; engine?: 'nvidia' | 'local' | 'rules' }>(request('format', 'POST', { path, text }, FORMAT_TIMEOUT_MS, cancel))
 /** The note body sorted into sections. A 422 (ApiError) means the result was not safe to show. */
 export const organiseNote = (path: string, text: string, cancel?: AbortSignal) =>
   json<OrganiseResult>(request('organise/body', 'POST', { path, text }, ORGANISE_TIMEOUT_MS, cancel))
 export const search = async (query: string, options: SearchOptions = {}) =>
   (await json<{ hits: SearchHit[] }>(request('search', 'POST', { query, ...options }))).hits
 
-export type Answer = { text: string; sources: string[]; used_model: boolean }
+export type Answer = {
+  text: string
+  sources: string[]
+  used_model: boolean
+  /** Matched, but private: not sent to any outside model. */
+  private?: string[]
+  engine?: 'nvidia' | 'local' | null
+}
 export const askNotes = (question: string, cancel?: AbortSignal) =>
   json<Answer>(request('ask', 'POST', { question }, ASK_TIMEOUT_MS, cancel))
 

@@ -20,7 +20,9 @@ const ENGINES = {
   nvidia: 'Sorted by NVIDIA. Known private details were hidden first.',
   local: 'Sorted on your own computers.',
   rules: 'Sorted by simple rules: no AI model answered.',
+  headings: 'Your own headings were kept, in your order. No AI needed.',
 }
+const PRIVATE = 'Private note: kept off NVIDIA, sorted by simple rules.'
 
 const MOVED = 'The note changed since this preview. Run Organise again.'
 
@@ -128,6 +130,7 @@ export function OrganiseSheet({
 
   const ready = result.state === 'ready' ? result : null
   const todos = ready?.organised.todos ?? []
+  const engine = ready?.organised.private ? PRIVATE : ready?.organised.engine && ENGINES[ready.organised.engine]
   // The to-dos have their own list below, so their section is not shown twice.
   const sections = (ready?.organised.sections ?? []).filter((s) => !(todos.length && isTodoTitle(s.title)))
   // Nothing to apply and nothing to add: the body already reads as it would come back.
@@ -155,9 +158,7 @@ export function OrganiseSheet({
           {note}
         </p>
       )}
-      {ready?.organised.engine && ENGINES[ready.organised.engine] && (
-        <p className="muted engine-line">{ENGINES[ready.organised.engine]}</p>
-      )}
+      {engine && <p className="muted engine-line">{engine}</p>}
       {empty && !note && (
         <p className="muted" role="status">
           Already organised
