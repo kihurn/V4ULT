@@ -11,15 +11,20 @@ import hashlib
 import json
 import logging
 import re
+import time
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
 
 from v4ult_hub import plan as planner
+from v4ult_hub.cloud import LEFTOVER, CloudPlanner
+from v4ult_hub.documents import relative_path
 from v4ult_hub.format import (
     _BREAK,
     _FENCE,
@@ -38,6 +43,7 @@ log = logging.getLogger(__name__)
 
 EXAMPLES = Path(__file__).with_name("organise_examples")
 _TITLE_WORDS = 12
+_REQUEST_S = 170.0  # cloud and local together: the dashboard gives up at 180 s
 _TOPIC_BELOW = 5  # words in the line under a topic name
 _HEAD_WORDS = 3  # a line that only names a group
 _LABEL_WORDS = 3  # a section the model proposes
@@ -628,6 +634,8 @@ class Organised(BaseModel):
     todos: list[Todo]
     planned: bool | None = None  # plan mode: True if the model's plan was used, False if the rules
     new_headings: list[str] = []  # headings whose words are not lines of the note
+    # Who made this result; None when the note was returned as it was.
+    engine: Literal["nvidia", "local", "rules"] | None = None
 
 
 class OrganiseError(Exception):
@@ -667,13 +675,14 @@ def _already(lines: list[str]) -> Organised:
 
 def _build(
     lines: list[str], labeller: Labeller | None, use_model: bool, budget_s: float = BUDGET_S
-) -> tuple[list[str], Sorted]:
+) -> tuple[list[str], Sorted, bool]:
+    """The lines, their sections, and whether the model answered about any line."""
     units = _units(unwrap_prose_fences(lines))
     labels = _rule_labels(units)
-    if use_model and labeller is not None:
-        labels |= _ask(labeller, units, budget_s)
+    answers = _ask(labeller, units, budget_s) if use_model and labeller is not None else {}
+    labels |= answers
     sorted_ = _sort(units, labels)
-    return _render(sorted_), sorted_
+    return _render(sorted_), sorted_, bool(answers)
 
 
 def _arranged(units: list[Unit], arrangement: "planner.Arrangement") -> Sorted:
@@ -727,14 +736,43 @@ def _planned(
     lines: list[str], labeller: Labeller, *, variant: str, ctx: int, budget_s: float
 ) -> tuple[list[str], Sorted, frozenset[str]] | str:
     units = _units(unwrap_prose_fences(lines))
+    shown = units  # what the model's message is built from
+    if isinstance(labeller, CloudPlanner):
+        # The whole note first, so a labelled name is hidden on earlier lines too. Units are
+        # hidden before the message is built: it cuts long lines, maybe through a number.
+        labeller.hider.hide("\n".join(lines))
+        shown = [replace(unit, text=labeller.hider.hide(unit.text)) for unit in units]
     found = planner.ask(
-        labeller, units, variant=variant, ctx=ctx, deadline=labeller.deadline(budget_s)
+        labeller, shown, variant=variant, ctx=ctx, deadline=labeller.deadline(budget_s)
     )
     if isinstance(found, str):
         return found
     sorted_ = _arranged(units, found)
     new = frozenset(s.title for s in sorted_.sections.values() if s.head is None)
     return _render(sorted_), sorted_, new
+
+
+def _checked_plan(
+    lines: list[str],
+    labeller: Labeller | CloudPlanner,
+    *,
+    variant: str,
+    ctx: int,
+    budget_s: float,
+) -> tuple[list[str], Sorted, frozenset[str]] | str:
+    """``_planned``, or why its result cannot be offered."""
+    found = _planned(lines, labeller, variant=variant, ctx=ctx, budget_s=budget_s)
+    if isinstance(found, str):
+        return found
+    out, sorted_, new = found
+    while out and not out[-1].strip():
+        out.pop()
+    if isinstance(labeller, CloudPlanner) and any(LEFTOVER.search(title) for title in new):
+        return "a placeholder in a heading"
+    problem = lock_problem(lines, out, new)
+    if problem or not any(section.entries for section in sorted_.sections.values()):
+        return f"the plan broke the lock: {problem}"
+    return out, sorted_, new
 
 
 def _todos(sorted_: Sorted, tasks: bool) -> list[Todo]:
@@ -758,6 +796,8 @@ def organise_text(
     variant: str = "ids",
     ctx: int = 8192,
     budget_s: float = BUDGET_S,
+    cloud: CloudPlanner | None = None,
+    cloud_budget_s: float = 60.0,
 ) -> Organised:
     """Organise a note with no ``##`` headings. Skip frontmatter when given the whole note."""
     parts = re.split(r"(\r\n|\r|\n)", text)
@@ -776,27 +816,35 @@ def organise_text(
         found.text = "".join(parts[2 * start :]).removeprefix(bom)
         return found
     planned: bool | None = None
+    engine: Literal["nvidia", "local", "rules"] = "rules"
     new: frozenset[str] = frozenset()
     if mode == "plan":
         planned = False
-        found = (
-            _planned(body, labeller, variant=variant, ctx=ctx, budget_s=budget_s)
-            if labeller is not None
-            else "no model"
-        )
-        if isinstance(found, str):
-            log.warning("organise: no plan (%s); using the rules", found)
-        else:
+        started = time.monotonic()
+        attempts = [(labeller, "local")] if labeller is not None else []
+        if cloud is not None:
+            attempts.insert(0, (cloud, "nvidia"))
+        for model, name in attempts:
+            budget = budget_s
+            if name == "nvidia":
+                budget = min(cloud_budget_s, _REQUEST_S)
+            elif cloud is not None:
+                budget = min(budget_s, max(0.0, _REQUEST_S - (time.monotonic() - started)))
+            try:
+                found = _checked_plan(body, model, variant=variant, ctx=ctx, budget_s=budget)
+            except Exception as error:
+                if name == "local":
+                    raise
+                found = type(error).__name__  # its message could quote the note
+            if isinstance(found, str):
+                log.warning("organise: no %s plan (%s)", name, found)
+                continue
             out, sorted_, new = found
-            while out and not out[-1].strip():
-                out.pop()
-            problem = lock_problem(body, out, new)
-            if not problem and sum(len(sec.entries) for sec in sorted_.sections.values()) >= 1:
-                planned = True
-            else:
-                log.warning("organise: the plan broke the lock (%s); using the rules", problem)
+            planned, engine = True, name
+            break
     for use_model in () if planned else (mode == "lines", False):
-        out, sorted_ = _build(body, labeller, use_model, budget_s)
+        out, sorted_, answered = _build(body, labeller, use_model, budget_s)
+        engine = "local" if answered else "rules"
         if sum(len(sec.entries) for sec in sorted_.sections.values()) < 2:
             return Organised(
                 text="".join(parts[2 * start :]).removeprefix(bom),
@@ -825,6 +873,7 @@ def organise_text(
         todos=_todos(sorted_, tasks=bool(planned)),
         planned=planned,
         new_headings=sorted(new) if planned else [],
+        engine=engine,
     )
 
 
@@ -836,6 +885,15 @@ class OrganiseBody(BaseModel):
     text: str
 
 
+def _in_study(path: str) -> bool:
+    """Whether ``path`` is a note under ``Study/``; anything odd is not."""
+    try:
+        parts = relative_path(path).split("/")
+    except (PermissionError, ValueError):
+        return False
+    return len(parts) > 1 and parts[0] == "Study"
+
+
 def organise_router(
     route_class: type[APIRoute],
     labeller: Labeller | None = None,
@@ -843,6 +901,8 @@ def organise_router(
     mode: str = "lines",
     ctx: int = 8192,
     budget_s: float = BUDGET_S,
+    cloud: Callable[[], CloudPlanner] | None = None,
+    cloud_budget_s: float = 60.0,
 ) -> APIRouter:
     """Preview Organise for a full note or a body supplied by the editor."""
     api = APIRouter(route_class=route_class)
@@ -850,9 +910,22 @@ def organise_router(
     def run(body: OrganiseBody, *, body_only: bool) -> Organised:
         if len(body.text) > MAX_CHARS:
             raise HTTPException(413, "note too long to organise")
+        hosted = None
+        if cloud is not None and mode == "plan" and _in_study(body.path):
+            try:
+                hosted = cloud()
+            except Exception as error:  # noqa: BLE001 - names not read cannot be hidden
+                log.warning("organise: not using the cloud (%s)", type(error).__name__)
         try:
             result = organise_text(
-                body.text, labeller, body_only=body_only, mode=mode, ctx=ctx, budget_s=budget_s
+                body.text,
+                labeller,
+                body_only=body_only,
+                mode=mode,
+                ctx=ctx,
+                budget_s=budget_s,
+                cloud=hosted,
+                cloud_budget_s=cloud_budget_s,
             )
         except OrganiseError as error:
             raise HTTPException(422, str(error)) from None

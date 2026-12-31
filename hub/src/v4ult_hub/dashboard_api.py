@@ -1,6 +1,7 @@
 """The dashboard's ``/app/v1`` API, on its own listener. Not part of Kira's contract."""
 
 import mimetypes
+from collections.abc import Callable
 from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, HTTPException, Query, Request, Response
@@ -15,6 +16,7 @@ from v4ult_hub import push as web_push
 from v4ult_hub.api import invalid_request
 from v4ult_hub.ask import MAX_VEC_DISTANCE, Answer, ask_notes
 from v4ult_hub.cleanup import cleanup_router
+from v4ult_hub.cloud import CloudPlanner, Hider
 from v4ult_hub.config import HubSettings
 from v4ult_hub.core import HubCore
 from v4ult_hub.dashboard_access import BodyLimitMiddleware, OwnerMiddleware
@@ -87,6 +89,21 @@ def organiser_for(settings: HubSettings) -> Labeller | None:
     return Labeller(url, model, gpu, settings.data_dir, cache="organise-labels.json", key=key)
 
 
+def cloud_for(settings: HubSettings) -> Callable[[], CloudPlanner] | None:
+    """Makes the hosted planner for one request, or None without a key. Organise's route only:
+    Clean up and the weekly pass never use it."""
+    key = settings.cloud_key.get_secret_value().strip() if settings.cloud_key else ""
+    if not key:
+        return None
+    return lambda: CloudPlanner(
+        settings.cloud_url,
+        key,
+        settings.cloud_model,
+        Hider(settings.vault_path),  # read fresh: the vault's names change
+        settings.data_dir,
+    )
+
+
 def _router(core: HubCore) -> APIRouter:
     docs = DashboardDocs(core.settings.vault_path, core.indexer, core.documents, core.indexer.now)
     api = APIRouter(prefix="/app/v1", route_class=_Route)
@@ -105,6 +122,8 @@ def _router(core: HubCore) -> APIRouter:
             mode=settings.organise_mode,
             ctx=settings.organise_ctx,
             budget_s=settings.organise_budget_s,
+            cloud=cloud_for(settings),
+            cloud_budget_s=settings.cloud_budget_s,
         )
     )
 

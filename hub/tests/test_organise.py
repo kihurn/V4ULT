@@ -284,7 +284,7 @@ def test_the_route_organises_and_reports_to_dos(tmp_path):
     )
     assert res.status_code == 200
     body = res.json()
-    assert set(body) == {"text", "sections", "todos", "planned", "new_headings"}
+    assert set(body) == {"text", "sections", "todos", "planned", "new_headings", "engine"}
     assert body["planned"] is None  # lines mode
     assert body["sections"][0]["title"] in ("Notes", "To do", "Grocery list")
     assert not (tmp_path / "vault" / "Notes" / "m.md").exists()
@@ -509,3 +509,12 @@ def test_a_user_heading_over_prose_does_not_bullet_it():
 def test_breaks_inside_double_backtick_code_are_literal():
     text = "A sentence is here first.\n\n``a<br><br>b`` and x<br><br>y\n"
     assert clean(text)[1] == "A sentence is here first.\n\n``a<br><br>b`` and x<br>y\n"
+
+
+def test_engine_says_who_made_the_result(tmp_path, monkeypatch):
+    Model(monkeypatch, known("meeting"))
+    text = read("meeting", "in.md")
+    assert organise.organise_text(text, labeller(tmp_path)).engine == "local"
+    assert organise.organise_text(text, None).engine == "rules"
+    assert organise.organise_text(read("meeting", "out.md"), None).engine is None
+    assert organise.organise_text("one line only\n", None).engine is None
