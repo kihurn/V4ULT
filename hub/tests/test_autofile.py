@@ -329,6 +329,7 @@ def test_done_and_undo_over_http(hub):
     client = TestClient(app, client=("127.0.0.1", 50000), headers=login)
     [done] = client.get("/app/v1/cleanup").json()["done"]
     assert (done["kind"], done["path"], done["title"]) == ("link", "Notes/A.md", "A")
+    assert done["detail"] == "Linked to Zorp"
     reply = client.post("/app/v1/cleanup/undo", json={"ids": [done["id"], "nope"]}).json()
     assert [r["status"] for r in reply["results"]] == ["applied", "stale"]
     assert client.get("/app/v1/cleanup").json()["done"] == []

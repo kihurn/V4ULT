@@ -528,7 +528,11 @@ class Autofile:
                 kind=e["kind"],
                 path=e["path"],
                 title=PurePosixPath(e["path"]).stem,
-                detail=e["detail"],
+                detail=(
+                    f"Linked to {e['detail'].split(' -> ')[0]}"
+                    if e["kind"] == "link"
+                    else e["detail"]
+                ),
             )
             for e in self._load("auto.json", [])
             if not e["undone"] and datetime.fromisoformat(e["at"]).timestamp() >= since
