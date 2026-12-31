@@ -243,6 +243,8 @@ PRIVATE = {
     "a password with is and a colon": ("The password is: hunter9zz", ["hunter9zz"]),
     "a password after a dash": ("password - hunter7zz", ["hunter7zz"]),
     "a street number without a comma": ("at No 4471 Jalan Invented", ["4471"]),
+    "a password away from its word": ("password keeper, Zorblat@4471 it is", ["Zorblat", "4471"]),
+    "a password with no word for it": ("wifi then hunter#22", ["hunter", "22"]),
     "a PIN": ("PIN: 4821", ["4821"]),
     "an api key": ("API key = zzzz-yyyy", ["zzzz-yyyy"]),
     "a long token": ("use a1b2c3d4e5f6g7h8i9j0k1l2 here", ["a1b2c3d4e5f6"]),

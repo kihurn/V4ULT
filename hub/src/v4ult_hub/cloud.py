@@ -63,6 +63,8 @@ _SECRET = re.compile(
 )
 _URL_LOGIN = re.compile(r"://([^/ \t\n:@]+:[^/ \t\n@]+)@")
 _KEY_PREFIX = re.compile(r"\b(?:sk-|ghp_|nvapi-|AKIA)[A-Za-z0-9_-]{4,}")
+# Shaped like a password: letters, a digit and a symbol in one word.
+_SHAPED = re.compile(r"(?<!\S)(?=\S*[A-Za-z])(?=\S*\d)(?=\S*(?:[@#!%^&]|\w\$\w))\S{6,}")
 _TOKEN = re.compile(r"(?<![\w+/=-])(?=[\w+/=-]*[A-Za-z])(?=[\w+/=-]*\d)[A-Za-z0-9_+/=-]{20,}")
 _EMAIL = re.compile(r"(?<![\w.+%-])[\w.+%-]+@[\w-]+(?:\.[\w-]+)+")
 _PHONE = re.compile(
@@ -208,6 +210,7 @@ class Hider:
         spans.extend((*found.span(1), "secret") for found in _URL_LOGIN.finditer(text))
         add(_KEY_PREFIX, "secret")
         add(_TOKEN, "secret")
+        add(_SHAPED, "secret")
         add(_STREET, "address")
         add(_EMAIL, "email")
         add(_PHONE, "phone")
