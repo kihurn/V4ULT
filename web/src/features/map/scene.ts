@@ -45,7 +45,7 @@ type Node = {
   color: string
 }
 type Wire = Cable<Node>
-type Pulse = { path: Wire[]; length: number[]; start: number; color: T.Color; back: boolean; returns: boolean; sent: boolean; hit: number; full: boolean }
+type Pulse = { path: Wire[]; length?: number[]; start: number; color: T.Color; back: boolean; returns: boolean; sent: boolean; hit: number; full: boolean }
 
 const WIRES = ['#c8372f', '#e07b22', '#e3bf33', '#3f9e4d', '#2f9fb8', '#3f66d6', '#8f5bd0', '#d0689a', '#b9b4a4']
 const KIND_COLOR = { read: '#6a5cff', write: '#ffa01f', delete: '#ff3b30' }
@@ -298,7 +298,12 @@ export function createScene(canvas: HTMLCanvasElement, labelsBox: HTMLElement, c
       if (fresh) n.pos.copy(n.group.pos)
     }
     const present = new Set(paths)
-    for (const n of notes.values()) if (!present.has(n.id)) n.leaving = true
+    for (const n of notes.values()) {
+      if (present.has(n.id)) continue
+      n.leaving = true
+      // Its cable from V4ULT to the group joins neither end to the note: it has to be told to go.
+      for (const c of [trunkOf(n.id), leafOf(n.id)]) if (c) c.growTo = 0
+    }
     for (const n of groups.values()) if (!layout.groups.has(n.id)) n.leaving = true
 
     for (const n of notes.values()) {
@@ -563,7 +568,7 @@ export function createScene(canvas: HTMLCanvasElement, labelsBox: HTMLElement, c
     return Math.max(1, total)
   }
   function send(path: Wire[], delay: number, color: string, returns: boolean, full: boolean) {
-    pulses.push({ path, length: path.map(curveLength), start: clock + delay, color: new T.Color(color), back: false, returns, sent: false, hit: 0, full })
+    pulses.push({ path, start: clock + delay, color: new T.Color(color), back: false, returns, sent: false, hit: 0, full })
   }
 
   /** The cables of what is hovered or selected, to brighten while the rest dim. */
@@ -591,9 +596,11 @@ export function createScene(canvas: HTMLCanvasElement, labelsBox: HTMLElement, c
       if (p.path.some((c) => c.gone)) return false
       const travelled = (clock - p.start) * SPEED
       if (travelled < 0) return true
+      // Measured as it sets off: a new cable has no shape until it has been drawn.
+      const lengths = (p.length ??= p.path.map(curveLength))
       let done = 0
       p.path.forEach((c, k) => {
-        const length = p.length[k]
+        const length = lengths[k]
         const here = travelled - done
         if (here > 0 && here < length + TRAIL) {
           const i = c.index
@@ -615,7 +622,7 @@ export function createScene(canvas: HTMLCanvasElement, labelsBox: HTMLElement, c
       })
       if (travelled >= done && !p.back && p.returns && !p.sent) {
         p.sent = true
-        next.push({ ...p, path: [...p.path].reverse(), length: [...p.length].reverse(), start: clock + 0.25, back: true, hit: 0 })
+        next.push({ ...p, path: [...p.path].reverse(), length: [...lengths].reverse(), start: clock + 0.25, back: true, hit: 0 })
       }
       return travelled < done + TRAIL
     })
@@ -764,8 +771,9 @@ export function createScene(canvas: HTMLCanvasElement, labelsBox: HTMLElement, c
       found.forEach((n, j) => {
         const trunk = trunkOf(n.id)
         const leaf = leafOf(n.id)
-        if (trunk && leaf)
-          send([main, trunk, leaf], 0.15 + j * 0.16 + (lastOne && j === lastOne ? 0.7 : 0), KIND_COLOR[kind], kind === 'read', j === lastOne)
+        // A note still on its way out of its group is given time to get there.
+        const delay = 0.15 + j * 0.16 + (lastOne && j === lastOne ? 0.7 : 0) + (n.grow < 0.9 ? 0.6 : 0)
+        if (trunk && leaf) send([main, trunk, leaf], delay, KIND_COLOR[kind], kind === 'read', j === lastOne)
       })
     },
 
@@ -779,7 +787,8 @@ export function createScene(canvas: HTMLCanvasElement, labelsBox: HTMLElement, c
     },
 
     /** The window's size, less what the header, panels and navigation cover. */
-    resize(next: Insets) {
+    /** `relayout`: false for a panel over the map, which moves the camera but not the groups. */
+    resize(next: Insets, relayout = true) {
       const reshaped = width !== innerWidth || height !== innerHeight
       insets = next
       width = innerWidth
@@ -791,9 +800,9 @@ export function createScene(canvas: HTMLCanvasElement, labelsBox: HTMLElement, c
       composer?.setSize(width, height)
       camera.aspect = width / height
       const before = aspect
-      aspect = Math.max(100, width - insets.left - insets.right) / Math.max(100, height - insets.top - insets.bottom)
+      if (relayout || reshaped)
+        aspect = Math.max(100, width - insets.left - insets.right) / Math.max(100, height - insets.top - insets.bottom)
       if (!layout) return
-      // A new shape of window lays the groups out again; a panel opening only moves the camera.
       if (Math.abs(aspect - before) > 0.001) apply(false)
       // A new window snaps into place; a panel coming or going eases there.
       frameCamera(reshaped)

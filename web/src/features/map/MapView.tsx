@@ -60,17 +60,17 @@ function remembered(): boolean {
 }
 
 /** What the header, the panels and the navigation cover, so the scene frames itself in the rest. */
-function covered(head: HTMLElement, side: HTMLElement, logShown: boolean): Insets {
+function covered(head: HTMLElement, side: HTMLElement, panelShown: boolean): Insets {
   const nav = document.querySelector('.bottom-nav')?.getBoundingClientRect()
   const headBox = head.getBoundingClientRect()
   const sideBox = side.getBoundingClientRect()
-  const panel = logShown ? innerWidth - sideBox.left + 8 : 14
+  const panel = panelShown ? innerWidth - sideBox.left + 8 : 14
   // Only a wide window has a corner to spare for the header; a narrower one frames the map below it.
   if (innerWidth >= 1024)
     return { left: (nav?.right ?? 0) + 8, right: panel, top: innerWidth >= 1300 ? headBox.top : headBox.bottom, bottom: 24 }
   const dock = nav ? innerHeight - nav.top + 8 : 88
   if (innerWidth > 700) return { left: 8, right: panel, top: headBox.bottom + 4, bottom: dock }
-  return { left: 4, right: 4, top: headBox.bottom + 4, bottom: logShown ? innerHeight - sideBox.top + 4 : dock + 36 }
+  return { left: 4, right: 4, top: headBox.bottom + 4, bottom: panelShown ? innerHeight - sideBox.top + 4 : dock + 36 }
 }
 
 export function MapView({ onOpen }: Readonly<{ onOpen: (path: string) => void }>) {
@@ -120,13 +120,46 @@ export function MapView({ onOpen }: Readonly<{ onOpen: (path: string) => void }>
     }
   }, [])
 
+  const there = useMemo(() => new Set(notes), [notes])
+  const group = useMemo(() => {
+    if (!selected || there.has(selected)) return null
+    const members = notes.filter((p) => groupOf(p).key === selected)
+    return members.length ? { name: groupOf(members[0]).name, members } : null
+  }, [selected, there, notes])
+  const note = selected && there.has(selected) ? selected : null
+
+  // Frame the map in what the panels and the app's bars leave. Only the log's coming or going lays it out again.
+  const panelOpen = logShown || !!note || !!group
+  const laidOut = useRef<[Scene, boolean] | null>(null)
   useEffect(() => {
     if (!scene) return
-    const fit = () => scene.resize(covered(head.current!, side.current!, logShown))
-    fit()
-    addEventListener('resize', fit)
-    return () => removeEventListener('resize', fit)
-  }, [scene, logShown])
+    const bar = document.querySelector('.app-top')
+    const fit = (relayout: boolean) => {
+      // A timer or a running clean-up adds bars above: the header and panels start below them.
+      const root = head.current!.parentElement!
+      if (bar?.querySelector('.timer-bar')) root.style.setProperty('--map-bars', `${bar.getBoundingClientRect().bottom + 8}px`)
+      else root.style.removeProperty('--map-bars')
+      scene.resize(covered(head.current!, side.current!, panelOpen), relayout)
+    }
+    fit(laidOut.current?.[0] !== scene || laidOut.current[1] !== logShown)
+    laidOut.current = [scene, logShown]
+    const onResize = () => fit(true)
+    addEventListener('resize', onResize)
+    let height = bar?.clientHeight
+    const watch =
+      bar && typeof ResizeObserver === 'function'
+        ? new ResizeObserver(() => {
+            if (bar.clientHeight === height) return
+            height = bar.clientHeight
+            fit(false)
+          })
+        : null
+    if (bar) watch?.observe(bar)
+    return () => {
+      removeEventListener('resize', onResize)
+      watch?.disconnect()
+    }
+  }, [scene, logShown, panelOpen])
 
   // The graph before the pulses: a note saved just now has to be there to light up.
   const known = status === 'ready' || notes.length > 0
@@ -143,14 +176,6 @@ export function MapView({ onOpen }: Readonly<{ onOpen: (path: string) => void }>
       )
   }, [scene, fresh])
   useEffect(() => () => pending.current.forEach(clearTimeout), [scene])
-
-  const there = useMemo(() => new Set(notes), [notes])
-  const group = useMemo(() => {
-    if (!selected || there.has(selected)) return null
-    const members = notes.filter((p) => groupOf(p).key === selected)
-    return members.length ? { name: groupOf(members[0]).name, members } : null
-  }, [selected, there, notes])
-  const note = selected && there.has(selected) ? selected : null
 
   useEffect(() => {
     scene?.select(note ?? (group ? selected : null))
