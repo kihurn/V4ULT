@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { askNotes, type Answer } from '../../lib/api'
 
-/** A question answered from the notes by the hub's local model, with links to the notes it used. */
+/** A question answered from the notes by the hub, with links to the notes it used and to any private ones it kept back. */
 export function Ask({ onOpen }: { onOpen: (path: string) => void }) {
   const [question, setQuestion] = useState('')
   const [waiting, setWaiting] = useState(false)
@@ -10,6 +10,20 @@ export function Ask({ onOpen }: { onOpen: (path: string) => void }) {
 
   const running = useRef<AbortController | null>(null)
   useEffect(() => () => running.current?.abort(), [])
+
+  const kept = answer?.private ?? []
+  const sources = (answer?.sources ?? []).filter((path) => !kept.includes(path))
+  const noteRows = (label: string, paths: string[]) => (
+    <ul className="rows" aria-label={label}>
+      {paths.map((path) => (
+        <li key={path}>
+          <button type="button" className="row" onClick={() => onOpen(path)}>
+            <span className="row-main row-title">{path.replace(/\.md$/i, '')}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
 
   function submit(e: FormEvent) {
     e.preventDefault()
@@ -46,7 +60,7 @@ export function Ask({ onOpen }: { onOpen: (path: string) => void }) {
       </form>
       <div role="status" className="ask-status">
         {waiting
-          ? 'Thinking… (local model)'
+          ? 'Thinking…'
           : failed
             ? 'Could not reach the hub. Try again.'
             : answer && !answer.used_model
@@ -56,16 +70,13 @@ export function Ask({ onOpen }: { onOpen: (path: string) => void }) {
       {answer && (
         <div className={`glass card ask-answer ${waiting ? 'is-stale' : ''}`}>
           {answer.used_model && <p>{answer.text}</p>}
-          {!!answer.sources.length && (
-            <ul className="rows" aria-label="Sources">
-              {answer.sources.map((path) => (
-                <li key={path}>
-                  <button type="button" className="row" onClick={() => onOpen(path)}>
-                    <span className="row-main row-title">{path.replace(/\.md$/i, '')}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+          {answer.engine === 'nvidia' && <p className="muted engine-line">Answered by NVIDIA. Known private details were hidden first.</p>}
+          {!!sources.length && noteRows('Sources', sources)}
+          {!!kept.length && (
+            <>
+              <p className="muted private-label">Private, so not sent to NVIDIA. Open them yourself:</p>
+              {noteRows('Private notes', kept)}
+            </>
           )}
         </div>
       )}

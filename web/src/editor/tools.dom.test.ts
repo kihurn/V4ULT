@@ -264,6 +264,7 @@ describe('the formatting bar', () => {
     ['Bold', 'say **hi** now'],
     ['Italic', 'say *hi* now'],
     ['Strikethrough', 'say ~~hi~~ now'],
+    ['Underline', 'say ++hi++ now'],
     ['Code', 'say `hi` now'],
     ['Link', 'say [hi]() now'],
     ['Heading', '# say hi now'],
@@ -280,13 +281,22 @@ describe('the formatting bar', () => {
     expect(note()).toBe('T\r\nsay hi now')
   })
 
-  it.each(['Bold', 'Italic', 'Strikethrough', 'Code', 'Link', 'Bullet list', 'Numbered list', 'Quote', 'Checklist'])('%s twice is off', (label) => {
+  it.each(['Bold', 'Italic', 'Strikethrough', 'Underline', 'Code', 'Link', 'Bullet list', 'Numbered list', 'Quote', 'Checklist'])('%s twice is off', (label) => {
     render('T\nsay hi now')
     select('hi', 0, 2)
     click(label)
     if (label === 'Link') select('hi')
     click(label)
     expect(note()).toBe('T\nsay hi now')
+  })
+
+  it('underlines part of a word, and takes it off again', () => {
+    render('T\nsay hello now')
+    select('hello', 3, 2)
+    click('Underline')
+    expect(note()).toBe('T\nsay hel++lo++ now')
+    click('Underline')
+    expect(note()).toBe('T\nsay hello now')
   })
 
   it('takes bold off from a cursor inside it, and italic inside bold adds rather than strips', () => {

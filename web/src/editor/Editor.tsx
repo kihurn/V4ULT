@@ -6,9 +6,10 @@ import { useEffect, useRef, useState } from 'react'
 import '../styles/editor-tools.css'
 import type { Store } from '../sync/db'
 import { depthOf, NO_DEPTH, type Depth } from './history'
-import { bold, italic, link } from './format'
+import { bold, underlined, italic, link } from './format'
 import { imageUploads, noteFacet } from './images'
 import { markdownEditingKeys } from './keyboard'
+import { underline } from './underline'
 import { livePreview } from './livePreview'
 import { tableActions, tableKeys } from './tables'
 import { createAutosave, joinText, lineBreaks, splitText } from './text'
@@ -46,6 +47,7 @@ const baseKeys = defaultKeymap.filter((k) => k.key !== 'Escape')
 const editingKeys = [
   { key: 'Mod-b', run: (v: EditorView) => (bold(v), true) },
   { key: 'Mod-i', run: (v: EditorView) => (italic(v), true) },
+  { key: 'Mod-u', run: (v: EditorView) => (underlined(v), true) },
   { key: 'Mod-k', run: (v: EditorView) => (link(v), true) },
   ...tableKeys,
   ...markdownEditingKeys,
@@ -98,7 +100,7 @@ export function Editor({ path, text, version, readOnly = false, autoFocus = fals
           past.of(history()),
           keymap.of([...(readOnly ? [] : editingKeys), ...baseKeys, ...historyKeymap]),
           EditorView.updateListener.of((u) => setDepth((d) => depthOf(u.state, d))),
-          markdown({ addKeymap: false }),
+          markdown({ addKeymap: false, extensions: underline }),
           livePreview((t) => latest.current.onOpenLink(t), path),
           noteFacet.of({ path, onError: (e) => latest.current.onError?.(e) }),
           ...(readOnly

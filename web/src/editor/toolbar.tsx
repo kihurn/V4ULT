@@ -14,10 +14,11 @@ import {
   Quote,
   Strikethrough,
   Table,
+  Underline,
 } from 'lucide-react'
 import { useEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { bold, bulletList, checklist, code, divider, heading, italic, link, numberedList, quote, strikethrough, table } from './format'
+import { bold, bulletList, checklist, code, divider, heading, italic, link, numberedList, quote, strikethrough, table, underlined } from './format'
 import { HistoryButtons, type Depth } from './history'
 import { addImages } from './images'
 import { keyboard } from './keyboard'
@@ -28,6 +29,7 @@ const BUTTONS: [string, LucideIcon, ((v: EditorView) => void) | null, string?][]
   ['Bold', Bold, bold, 'B'],
   ['Italic', Italic, italic, 'I'],
   ['Strikethrough', Strikethrough, strikethrough],
+  ['Underline', Underline, underlined, 'U'],
   ['Checklist', ListChecks, checklist],
   ['Bullet list', List, bulletList],
   ['Numbered list', ListOrdered, numberedList],

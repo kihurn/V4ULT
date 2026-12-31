@@ -128,9 +128,10 @@
 .change-before{color:var(--text-faint);font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
 .todo-add{display:flex;align-items:flex-start;gap:12px;flex:1;cursor:pointer}
 .todo-hint{color:var(--text-faint);font-size:12px}
-/* Always in reach, however long the list. */
-.change-actions{position:sticky;bottom:-22px;margin-bottom:-22px;padding:12px 0 22px;background:var(--card-raised)}
-@media(max-width:767px){.change-actions{bottom:calc(-22px - var(--safe-bottom));margin-bottom:calc(-22px - var(--safe-bottom));padding-bottom:calc(22px + var(--safe-bottom))}}
+/* Always in reach: the list is what scrolls, so the buttons need nothing behind them. */
+dialog.modal[open]:has(>.change-actions){display:flex;flex-direction:column}
+.modal:has(>.change-actions)>*,.modal .groups>*{flex:none}
+.modal:has(>.change-actions)>.groups{flex:0 1 auto;min-height:48px;overflow-y:auto;overscroll-behavior:contain;padding:2px 2px 16px;-webkit-mask:linear-gradient(#000 calc(100% - 16px),transparent);mask:linear-gradient(#000 calc(100% - 16px),transparent)}
 
 /* Reminders */
 .quick-add{display:flex;flex-direction:column;gap:2px;padding:6px}
@@ -634,4 +635,20 @@ kbd{font:inherit;font-size:12px;padding:1px 6px;border-radius:5px;background:#ff
 .subject-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .subject-fold>.fold-body>.fold-inner{padding:0}
 .done-lead{color:var(--accent-text)}
+.private-label{margin:12px 14px 2px;font-size:13px}
+.next-run{margin-top:0;font-variant-numeric:tabular-nums}
+.run-progress{appearance:none;width:100%;height:4px;border:0;border-radius:999px;overflow:hidden;background:#ffffff14}
+.run-progress::-webkit-progress-bar{background:#ffffff14}
+.run-progress::-webkit-progress-value{background:var(--accent);transition:width 300ms var(--ease-out)}
+.run-progress::-moz-progress-bar{background:var(--accent)}
+.what-runs .muted{margin:0;padding:0 14px;font-size:14px}
+.run-log>.fold-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;column-gap:12px}
+.run-by{font-weight:500;color:var(--text-faint)}
+@media(max-width:767px){.run-log>.fold-head{flex-direction:column;align-items:flex-start;justify-content:center}.run-by{padding-left:18px}}
+.app-top>.timer-bar.clean-pill{width:fit-content;margin-left:auto;margin-right:auto;border-radius:999px}
+.app-top:not(:has(.search))>.timer-bar~.timer-bar{margin-top:10px}
+.modal .engine-line{margin-bottom:10px}
+.clean-pill button:active{transform:scale(.97)}
+.clean-pill button{transition:transform 160ms var(--ease-out);min-height:40px;padding:0 18px;background:none;border-radius:999px;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+@media(prefers-reduced-motion:reduce){.run-progress::-webkit-progress-value{transition:none}.clean-pill.timer-bar{animation:none}.clean-pill button:active{transform:none}}
 .engine-line{font-size:13px}

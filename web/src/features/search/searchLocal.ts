@@ -1,6 +1,9 @@
 import { stem } from '../reminders/reminders'
 import { matches } from './match'
 
+/** A `++underlined++` run, by the editor's rules (editor/underline.ts): `C++` and `i++` are not one. */
+export const UNDERLINED = /(?<!\+)(?!(?<=[\p{L}\p{N}])\+\+[\d\p{P}\p{S}])\+\+(?![\s+])(.+?)(?<![\s+])\+\+(?!\+)/gu
+
 /** `text` without its Markdown marks, for showing as a snippet. */
 export const plain = (text: string) =>
   text
@@ -10,6 +13,7 @@ export const plain = (text: string) =>
     .replace(/^\s*(#{1,6}\s+|(?:[-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?|>\s?)/gm, '')
     .replace(/^[ \t]*\|?[ \t]*:?-{3,}:?[ \t]*(\|[ \t]*:?-{3,}:?[ \t]*)*\|?[ \t]*$/gm, '') // table separator rows
     .replace(/\|/g, ' ')
+    .replace(/(`[^`]*`)|([^`]+)/g, (_, code, prose) => code ?? prose.replace(UNDERLINED, '$1'))
     .replace(/[*_`~]/g, '')
     .replace(/\s+/g, ' ')
     .trim()

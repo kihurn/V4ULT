@@ -102,7 +102,7 @@ function marksAround(state: EditorState, from: number, to: number, mark: string)
     }
     return null
   }
-  const node = around(state, from, to, mark === '**' ? 'StrongEmphasis' : mark === '*' ? 'Emphasis' : 'InlineCode')
+  const node = around(state, from, to, mark === '**' ? 'StrongEmphasis' : mark === '*' ? 'Emphasis' : mark === '++' ? 'Underline' : 'InlineCode')
   if (!node) return null
   const open = node.firstChild!
   const close = node.lastChild!
@@ -150,6 +150,7 @@ function wrap(view: EditorView, mark: string) {
 export const bold = (view: EditorView) => wrap(view, '**')
 export const italic = (view: EditorView) => wrap(view, '*')
 export const strikethrough = (view: EditorView) => wrap(view, '~~')
+export const underlined = (view: EditorView) => wrap(view, '++')
 
 /** Inline code; a block for several lines. Takes either off again. */
 export function code(view: EditorView) {

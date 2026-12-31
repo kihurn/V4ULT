@@ -3,6 +3,7 @@ import type { SyntaxNode } from '@lezer/common'
 import { type EditorState, type Extension, type Range, StateEffect, StateField } from '@codemirror/state'
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from '@codemirror/view'
 import { embedSource, imageSource } from '../lib/attachments'
+import { UNDERLINED } from '../features/search/searchLocal'
 import { CHECKBOX } from './checkbox'
 import { ImageWidget } from './images'
 import { keyboard } from './keyboard'
@@ -308,7 +309,7 @@ export function splitRow(line: string) {
   return edges.slice(1).map((to, i) => ({ from: edges[i] + 1, to }))
 }
 const cells = (line: string) =>
-  splitRow(line).map((c) => line.slice(c.from, c.to).trim().replace(/\\\|/g, '|').replace(/[*_`]/g, ''))
+  splitRow(line).map((c) => line.slice(c.from, c.to).trim().replace(/\\\|/g, '|').replace(/[*_`]/g, '').replace(UNDERLINED, '$1'))
 
 /** A Markdown table drawn as a table. Display only: the note keeps its pipes, and a tap edits them. */
 class TableWidget extends WidgetType {
@@ -465,13 +466,14 @@ function decorate(view: EditorView, fmEnd: number | null, path: string): Decorat
         } else if (name === 'QuoteMark') {
           const sp = state.sliceDoc(n.to, n.to + 1) === ' ' ? 1 : 0
           mark(n.from, n.to + sp)
-        } else if (name === 'EmphasisMark' || name === 'LinkMark') {
+        } else if (name === 'EmphasisMark' || name === 'LinkMark' || name === 'UnderlineMark') {
           mark(n.from, n.to)
         } else if (name === 'CodeMark' && n.node.parent?.name === 'InlineCode') {
           mark(n.from, n.to)
         } else if (name === 'URL' && n.node.parent?.name === 'Link') {
           mark(n.from, n.to)
         } else if (name === 'StrongEmphasis') out.push(Decoration.mark({ class: 'cm-strong' }).range(n.from, n.to))
+        else if (name === 'Underline') out.push(Decoration.mark({ class: 'cm-underline' }).range(n.from, n.to))
         else if (name === 'Emphasis') out.push(Decoration.mark({ class: 'cm-em' }).range(n.from, n.to))
         else if (name === 'InlineCode') out.push(Decoration.mark({ class: 'cm-code' }).range(n.from, n.to))
         else if (name === 'Link') out.push(Decoration.mark({ class: 'cm-link' }).range(n.from, n.to))

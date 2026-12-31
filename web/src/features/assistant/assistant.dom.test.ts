@@ -42,7 +42,19 @@ it('disables the box while waiting', async () => {
   expect(input.readOnly).toBe(true)
   expect(input.disabled).toBe(false)
   expect(host.querySelector('form')!.getAttribute('aria-busy')).toBe('true')
-  expect(host.querySelector('[role=status]')!.textContent).toBe('Thinking… (local model)')
+  expect(host.querySelector('[role=status]')!.textContent).toBe('Thinking…')
+})
+
+it('lists private notes once, apart from the sources, and says who answered', async () => {
+  const body = { text: 'Oolong.', sources: ['Notes/Tea.md', 'People/Sam.md'], used_model: true, private: ['People/Sam.md'], engine: 'nvidia' }
+  const { host, onOpen } = await ask(Promise.resolve(new Response(JSON.stringify(body))))
+  const rows = (label: string) => [...host.querySelectorAll<HTMLButtonElement>(`ul[aria-label="${label}"] button`)]
+  expect(rows('Sources').map((b) => b.textContent)).toEqual(['Notes/Tea'])
+  expect(rows('Private notes').map((b) => b.textContent)).toEqual(['People/Sam'])
+  expect(host.textContent).toContain('Private, so not sent to NVIDIA. Open them yourself:')
+  expect(host.textContent).toContain('Answered by NVIDIA.')
+  act(() => rows('Private notes')[0].click())
+  expect(onOpen).toHaveBeenCalledWith('People/Sam.md')
 })
 
 it('says so when no model answered', async () => {

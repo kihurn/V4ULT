@@ -35,7 +35,9 @@ export type OrganiseResult = {
   todos: { text: string }[]
   /** Headings the model added in plan mode; absent from an older hub. */
   new_headings?: string[]
-  engine?: 'nvidia' | 'local' | 'rules'
+  engine?: 'nvidia' | 'local' | 'rules' | 'headings'
+  /** The note was kept off NVIDIA. */
+  private?: boolean
 }
 export type SearchOptions = { k?: number; types?: string[]; folder?: string; expand_links?: boolean }
 
@@ -104,15 +106,22 @@ export const tickDoc = (path: string, done: boolean, baseVersion: string) =>
 export async function deleteDoc(path: string, baseVersion: string): Promise<void> {
   await request(`${docUrl(path)}/delete`, 'POST', { base_version: baseVersion })
 }
-export const formatNote = async (path: string, text: string, cancel?: AbortSignal) =>
-  (await json<{ changes: FormatChange[] }>(request('format', 'POST', { path, text }, FORMAT_TIMEOUT_MS, cancel))).changes
+export const formatNote = (path: string, text: string, cancel?: AbortSignal) =>
+  json<{ changes: FormatChange[]; engine?: 'nvidia' | 'local' | 'rules' }>(request('format', 'POST', { path, text }, FORMAT_TIMEOUT_MS, cancel))
 /** The note body sorted into sections. A 422 (ApiError) means the result was not safe to show. */
 export const organiseNote = (path: string, text: string, cancel?: AbortSignal) =>
   json<OrganiseResult>(request('organise/body', 'POST', { path, text }, ORGANISE_TIMEOUT_MS, cancel))
 export const search = async (query: string, options: SearchOptions = {}) =>
   (await json<{ hits: SearchHit[] }>(request('search', 'POST', { query, ...options }))).hits
 
-export type Answer = { text: string; sources: string[]; used_model: boolean }
+export type Answer = {
+  text: string
+  sources: string[]
+  used_model: boolean
+  /** Matched, but private: not sent to any outside model. */
+  private?: string[]
+  engine?: 'nvidia' | 'local' | null
+}
 export const askNotes = (question: string, cancel?: AbortSignal) =>
   json<Answer>(request('ask', 'POST', { question }, ASK_TIMEOUT_MS, cancel))
 
@@ -129,8 +138,20 @@ export const testPush = () => json<{ sent: number; removed: number; failed: numb
 export type CleanupItem = { id: string; kind: string; path: string; title: string; detail: string; fixable: boolean }
 /** Something the hub filed or linked by itself; `at` is ISO text. */
 export type CleanupDone = { id: string; at: string; kind: 'link' | 'subject' | 'move'; path: string; title: string; detail: string }
-/** `done` is newest first; an older hub does not send it. */
-export type CleanupReport = { generated_at: string | number | null; running: boolean; items: CleanupItem[]; done?: CleanupDone[] }
+export type CleanupStep = { n: number; of: number; label: string }
+export type CleanupChange = { kind: 'link' | 'subject' | 'move' | 'list' | 'tidy' | 'index'; path: string; title: string; detail: string }
+export type CleanupRun = { at: string; seconds: number; by: 'night' | 'you'; ok: boolean; found: number; changes: CleanupChange[] }
+/** `done` and `runs` are newest first. An older hub sends neither, nor `next_at` and `step`. */
+export type CleanupReport = {
+  generated_at: string | number | null
+  running: boolean
+  items: CleanupItem[]
+  done?: CleanupDone[]
+  /** The next nightly run, ISO with offset. */
+  next_at?: string
+  step?: CleanupStep | null
+  runs?: CleanupRun[]
+}
 export type CleanupResult = { id: string; status: 'applied' | 'stale' | 'failed'; detail: string }
 
 export const getCleanup = () => json<CleanupReport>(request('cleanup'))
