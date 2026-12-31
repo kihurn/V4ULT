@@ -3,7 +3,7 @@ import { IDBFactory } from 'fake-indexeddb'
 import { beforeEach, expect, it } from 'vitest'
 import { openStore, type Store } from '../../sync/db'
 import { syncOnce, type SyncApi } from '../../sync/sync'
-import { applyPinned, isPinned, moveNote, newFolderName, preview } from './notes'
+import { applyPinned, applySubject, cleanSubject, groupNotes, isPinned, moveNote, newFolderName, preview, subjectOf } from './notes'
 
 let store: Store
 beforeEach(async () => {
@@ -63,4 +63,52 @@ it('accepts a new folder name the hub would take, or an existing one in any case
 it('previews the first words of a note, not a picture', () => {
   const text = '# Trip\n![image](Attachments/image.png)\n![[map.png]]\nA picture:'
   expect(preview({ path: 'Notes/Trip.md', text })).toBe('A picture:')
+})
+
+it('sets the subject without touching any other byte', () => {
+  expect(applySubject('Hi', 'Maths')).toBe('---\nsubject: Maths\n---\nHi')
+  expect(applySubject('\uFEFFHi\r\nx\r\n', 'Maths')).toBe('\uFEFF---\r\nsubject: Maths\r\n---\r\nHi\r\nx\r\n')
+  expect(applySubject('---\r\na: 1\r\n---\r\nHi', 'Maths')).toBe('---\r\na: 1\r\nsubject: Maths\r\n---\r\nHi')
+  for (const [from, to] of [
+    ['subject: Art', 'subject: Maths'],
+    ['subject:Art', 'subject: Maths'],
+    ['subject:', 'subject: Maths'],
+    ['subject : "Old # one"  # mine', 'subject: Maths  # mine'],
+    ["subject: 'it''s' # mine", 'subject: Maths # mine'],
+    ['subject: C# basics', 'subject: Maths'],
+    ['subject: # none yet', 'subject: Maths # none yet'],
+    ['subject:\n  - a\n  - b', 'subject: Maths'],
+  ])
+    expect(applySubject(`\uFEFF---\n${from}\nb: 2\n---\nsubject: body\n`, 'Maths')).toBe(`\uFEFF---\n${to}\nb: 2\n---\nsubject: body\n`)
+})
+
+it('quotes a subject YAML would read as something else, and reads it back', () => {
+  for (const name of ['true', 'No', 'null', '2026', '2026-01-01', 'a: b', 'a #b', '[x]', '- x', 'x:', 'say "hi"', "it's: ok", 'a\\b', '$& $1']) {
+    const text = applySubject('---\nsubject: old\n---\n', name)
+    expect(text).toBe(`---\nsubject: ${JSON.stringify(name)}\n---\n`)
+    expect(name === 'null' ? name : subjectOf(text)).toBe(name)
+  }
+  expect(subjectOf("---\nsubject: 'it''s'\n---\n")).toBe("it's")
+  expect(applySubject('', "Children's Law")).toBe("---\nsubject: Children's Law\n---\n")
+  expect(cleanSubject(`  Two\n lines  ${'x'.repeat(60)}`)).toBe(`Two lines ${'x'.repeat(30)}`)
+})
+
+it('groups by subject, any case as one, and by date without any', () => {
+  const note = (title: string, subject = '', extra = '') => ({
+    path: `Study/${title}.md`,
+    modified: 0,
+    text: subject || extra ? `---\n${subject ? `subject: ${subject}\n` : ''}${extra}---\n` : '',
+  })
+  const list = [
+    note('a', 'maths'), note('Study overview'), note('b', 'Art'), note('c'), note('d', 'Maths'),
+    note('p', 'Art', 'pinned: true\n'), note('Art overview', 'Art'),
+  ]
+  expect(groupNotes(list).map((g) => [g.label, g.docs.map((d) => d.path.slice(6, -3))])).toEqual([
+    ['Pinned', ['p']],
+    ['Overview', ['Study overview']],
+    ['Art', ['b', 'Art overview']],
+    ['Maths', ['a', 'd']],
+    ['Unsorted', ['c']],
+  ])
+  expect(groupNotes([note('a'), note('Study overview')], new Date(2026, 0, 1)).map((g) => g.folds)).toEqual([undefined])
 })

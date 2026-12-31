@@ -1,9 +1,9 @@
-import { Folder, FolderPlus } from 'lucide-react'
+import { Check, Folder, FolderPlus, Plus, Tag } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Dialog } from '../../components/Dialog'
 import type { Store } from '../../sync/db'
 import { folderNames } from './Folders'
-import { folderLabel, folderOf, isMemory, isTask, moveNote, newFolderName } from './notes'
+import { cleanSubject, folderLabel, folderOf, isMemory, isTask, moveNote, newFolderName, subjectOf, subjectsOf } from './notes'
 
 export function MoveDialog({
   path,
@@ -11,6 +11,7 @@ export function MoveDialog({
   store,
   onMoved,
   onClose,
+  onSubject,
 }: {
   path: string
   /** What the editor shows now, which the store may not have yet. */
@@ -18,17 +19,31 @@ export function MoveDialog({
   store: Store
   onMoved: (to: string) => void
   onClose: () => void
+  /** Set the open note's subject; absent while there is no editor to make the change in. */
+  onSubject?: (subject: string) => void
 }) {
   const [folders, setFolders] = useState<string[]>([])
   const [name, setName] = useState<string | null>(null)
   const [error, setError] = useState('')
+  const [subjects, setSubjects] = useState(new Map<string, string>())
+  const [subject, setSubject] = useState<string | null>(null)
+  const current = subjectOf(text()).toLowerCase()
 
   useEffect(() => {
     void store.docs().then((docs) => {
       const own = docs.filter((d) => !isTask(d.path))
       setFolders(folderNames(own, 'Notes').filter((f) => !isMemory(f)))
+      setSubjects(subjectsOf(own.filter((d) => folderOf(d.path) === folderOf(path))))
     })
-  }, [store])
+  }, [store, path])
+
+  /** An existing subject keeps its spelling; the one the note has changes nothing. */
+  function pickSubject(typed: string) {
+    const name = cleanSubject(typed)
+    if (!name) return
+    if (name.toLowerCase() === current) return onClose()
+    onSubject?.(subjects.get(name.toLowerCase()) ?? name)
+  }
 
   async function move(folder: () => string) {
     try {
@@ -39,11 +54,54 @@ export function MoveDialog({
   }
 
   return (
-    <Dialog title="Move to folder" onClose={onClose}>
+    <Dialog title={onSubject && subjects.size ? 'Subject and folder' : 'Move to folder'} onClose={onClose}>
       {error && (
         <p className="error-line" role="alert">
           {error}
         </p>
+      )}
+      {onSubject && subjects.size > 0 && (
+        <>
+          <h3 className="folders-heading">Subject</h3>
+          <ul className="rows move-list" aria-label="Subject">
+            {[...subjects].map(([key, label]) => (
+              <li key={key}>
+                <button type="button" className="row" aria-current={key === current ? 'true' : undefined} onClick={() => pickSubject(label)}>
+                  <Tag size={20} strokeWidth={1.75} aria-hidden="true" />
+                  <span className="row-main row-title">{label}</span>
+                  {key === current && <Check size={18} aria-hidden="true" />}
+                </button>
+              </li>
+            ))}
+            {subject === null && (
+              <li>
+                <button type="button" className="row" onClick={() => setSubject('')}>
+                  <Plus size={20} strokeWidth={1.75} aria-hidden="true" />
+                  <span className="row-main row-title">New subject</span>
+                </button>
+              </li>
+            )}
+          </ul>
+          {subject !== null && (
+            <form
+              onSubmit={(event) => {
+                event.preventDefault()
+                pickSubject(subject)
+              }}
+            >
+              <label className="field">
+                Subject name
+                <input value={subject} maxLength={40} onChange={(event) => setSubject(event.target.value)} autoFocus />
+              </label>
+              <div className="dialog-actions">
+                <button type="submit" className="primary">
+                  Set subject
+                </button>
+              </div>
+            </form>
+          )}
+          <h3 className="folders-heading">Folder</h3>
+        </>
       )}
       <ul className="rows move-list">
         {folders

@@ -12,7 +12,7 @@ import { stem } from '../reminders/reminders'
 import { CleanSheet } from './CleanSheet'
 import { MoveDialog } from './MoveDialog'
 import { OrganiseSheet } from './OrganiseSheet'
-import { applyPinned, displayTitle, finalizeNote, isPinned, renameNote } from './notes'
+import { applyPinned, applySubject, displayTitle, finalizeNote, isPinned, renameNote } from './notes'
 import { TaskCategory } from './TaskCategory'
 
 type Props = {
@@ -63,9 +63,10 @@ export function NoteView({ doc, store, onBack, backLabel, listControl, autoFocus
   const pinned = menu && isPinned(current())
 
   /** An edit like any other: the editor saves it and Undo takes it back. */
-  function togglePin(view: EditorView) {
+  function rewrite(view: EditorView, change: (text: string) => string) {
     const before = view.state.doc.sliceString(0, undefined, '\n')
-    const after = applyPinned(before, !isPinned(before))
+    const after = change(before)
+    if (after === before) return
     let from = 0
     while (from < before.length && before[from] === after[from]) from++
     let to = before.length
@@ -112,7 +113,7 @@ export function NoteView({ doc, store, onBack, backLabel, listControl, autoFocus
                     </button>
                   )}
                   {view && (
-                    <button type="button" role="menuitem" onClick={() => (setMenu(false), togglePin(view))}>
+                    <button type="button" role="menuitem" onClick={() => (setMenu(false), rewrite(view, (t) => applyPinned(t, !isPinned(t))))}>
                       {pinned ? <PinOff size={18} aria-hidden="true" /> : <Pin size={18} aria-hidden="true" />}
                       {pinned ? 'Unpin' : 'Pin'}
                     </button>
@@ -179,6 +180,7 @@ export function NoteView({ doc, store, onBack, backLabel, listControl, autoFocus
           store={store}
           onClose={() => setDialog(null)}
           onMoved={(to) => (setDialog(null), onMoved(to))}
+          onSubject={view ? (subject) => (setDialog(null), rewrite(view, (t) => applySubject(t, subject))) : undefined}
         />
       )}
       {dialog === 'delete' && (

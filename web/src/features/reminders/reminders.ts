@@ -19,10 +19,16 @@ export type Groups = Record<'overdue' | 'today' | 'upcoming' | 'noDate' | 'done'
 
 export const stem = (path: string) => (path.split('/').pop() ?? path).replace(/\.md$/i, '')
 
-/** A value without its quotes or a trailing ` # comment`. A `#` inside quotes, or inside a word, stays. */
+/** A value without its quotes and their escapes, or a trailing ` # comment`. A `#` inside quotes, or inside a word, stays. */
 function scalar(raw: string): string {
   const quoted = /^(["'])(.*?)\1(?:[ \t]+#.*)?$/.exec(raw)
-  return quoted ? quoted[2] : raw.replace(/(?:^|[ \t]+)#.*$/, '')
+  if (!quoted) return raw.replace(/(?:^|[ \t]+)#.*$/, '')
+  if (quoted[1] === "'") return quoted[2].replaceAll("''", "'")
+  try {
+    return JSON.parse(`"${quoted[2]}"`) as string
+  } catch {
+    return quoted[2] // a YAML-only escape
+  }
 }
 
 /** The `key: value` lines of the leading `---` block. */

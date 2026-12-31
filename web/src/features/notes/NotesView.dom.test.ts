@@ -174,3 +174,45 @@ it('on a phone slides the note away before going back to the list, and not when 
   await act(async () => chevron().click())
   expect(setOpen.mock.calls).toEqual([[null]])
 })
+
+const subjectProps = async (open: string | null) => {
+  const noop = () => {}
+  const docs = await store.docs()
+  return { docs, store, folder: 'Study', open, setFolder: noop, setOpen: noop, onOpenLink: noop, onChanged: noop }
+}
+const seed = async () => {
+  await store.create('Study/a.md', '---\nsubject: Maths\n---\na')
+  await store.create('Study/b.md', 'b')
+}
+const named = (name: string) => [...host.querySelectorAll('button')].find((x) => x.textContent?.startsWith(name))!
+
+it('folds a subject group and remembers it, also when the store is broken', async () => {
+  localStorage.clear()
+  await seed()
+  const props = await subjectProps(null)
+  await act(async () => root.render(createElement(Notes, props)))
+  expect(named('Maths').getAttribute('aria-expanded')).toBe('true')
+  await act(async () => named('Maths').click())
+  expect(named('Maths').getAttribute('aria-expanded')).toBe('false')
+  act(() => root.unmount())
+  root = createRoot(host)
+  await act(async () => root.render(createElement(Notes, props)))
+  expect(named('Maths').getAttribute('aria-expanded')).toBe('false')
+  act(() => root.unmount())
+  root = createRoot(host)
+  localStorage.setItem('v4ult.closed:Study', '{broken')
+  await act(async () => root.render(createElement(Notes, props)))
+  expect(named('Maths').getAttribute('aria-expanded')).toBe('true')
+})
+
+it('sets the open note\'s subject through the editor', async () => {
+  await seed()
+  await act(async () => root.render(createElement(Notes, await subjectProps('Study/b.md'))))
+  const press = (el: HTMLElement) => act(async () => el.click())
+  await press(host.querySelector<HTMLElement>('[aria-label="Note menu"]')!)
+  await press(named('Move to folder'))
+  await press(host.querySelector<HTMLElement>('[aria-label="Subject"] button')!)
+  act(() => root.unmount()) // closing flushes the editor's save
+  root = createRoot(host)
+  await vi.waitFor(async () => expect((await store.get('Study/b.md'))!.text).toBe('---\nsubject: Maths\n---\nb'))
+})

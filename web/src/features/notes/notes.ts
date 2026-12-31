@@ -139,6 +139,71 @@ export function applyPinned(text: string, pinned: boolean): string {
   return open + next + close + text.slice(all.length)
 }
 
+/** The note's `subject:` in its frontmatter, or `''`. */
+export function subjectOf(text: string): string {
+  const subject = (frontmatter(text).subject ?? '').trim()
+  return /^(~|null)$/i.test(subject) ? '' : subject
+}
+
+/** The subjects these notes have, keyed by lower case and sorted; one spelling each, whatever the order of the notes. */
+export function subjectsOf(docs: { text: string }[]): Map<string, string> {
+  const names = docs.map((d) => subjectOf(d.text)).filter(Boolean).sort()
+  const byKey = new Map<string, string>()
+  for (const name of names) if (!byKey.has(name.toLowerCase())) byKey.set(name.toLowerCase(), name)
+  return new Map([...byKey].sort((a, b) => a[1].localeCompare(b[1], undefined, { sensitivity: 'base' })))
+}
+
+/** A typed subject as it is saved: one line, at most 40 characters. */
+export const cleanSubject = (typed: string) => Array.from(typed.replace(/\s+/g, ' ').trim()).slice(0, 40).join('').trim()
+
+/** The value on a `subject:` line (the comment after it stays), with any indented or list lines under it. */
+const SUBJECT_LINE =
+  /^subject[ \t]*:(?:[ \t]*(?![ \t#])(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\r\n]|'')*'|(?:[^ \t\r\n]|[ \t]+(?=[^ \t\r\n#]))+))?(?:\r?\n(?:[ \t]+|- ).*)*/m
+
+/** `text` with its frontmatter `subject:` set: that line changes, or one is added. No other byte changes. */
+export function applySubject(text: string, subject: string): string {
+  const newline = text.includes('\r\n') ? '\r\n' : '\n'
+  const bom = text.startsWith('\uFEFF') ? '\uFEFF' : ''
+  // Plain only when YAML cannot read it as anything but this string.
+  const plainSafe = /^\p{L}[\p{L}\p{M}\p{N} _()&+'./-]*$/u.test(subject) && !/^(true|false|yes|no|on|off|null|y|n)$/i.test(subject)
+  const line = `subject: ${plainSafe ? subject : JSON.stringify(subject)}`
+  const match = FRONTMATTER.exec(text)
+  if (!match) return `${bom}---${newline}${line}${newline}---${newline}${text.slice(bom.length)}`
+  const [all, open, head, close] = match
+  // A function, so a `$` in the name is not read as a replacement pattern.
+  const next = SUBJECT_LINE.test(head) ? head.replace(SUBJECT_LINE, () => line) : `${head}${line}${newline}`
+  return open + next + close + text.slice(all.length)
+}
+
+type Listed = { path: string; text: string; modified: number; draft?: boolean }
+/** `folds`: the group can be closed. */
+export type Section<T> = { key: string; label: string; docs: T[]; folds?: boolean }
+
+/**
+ * The list's groups, for notes already newest first: Pinned, then by subject when any note has one (overviews
+ * above them, the rest under Unsorted), else by date.
+ */
+export function groupNotes<T extends Listed>(list: T[], now?: Date): Section<T>[] {
+  const pinned = list.filter((d) => isPinned(d.text))
+  const rest = list.filter((d) => !isPinned(d.text))
+  const sections: Section<T>[] = [{ key: 'pinned', label: 'Pinned', docs: pinned }]
+  const subjects = subjectsOf(list)
+  if (!subjects.size) sections.push(...groupByDate(rest, now).map((g) => ({ ...g, key: `date:${g.label}` })))
+  else {
+    const by = new Map<string, T[]>()
+    for (const doc of rest) {
+      const subject = subjectOf(doc.text).toLowerCase()
+      const key = subject ? `subject:${subject}` : /overview$/i.test(displayTitle(doc)) ? 'overview' : 'unsorted'
+      by.set(key, [...(by.get(key) ?? []), doc])
+    }
+    sections.push({ key: 'overview', label: 'Overview', docs: by.get('overview') ?? [] })
+    for (const [name, label] of subjects)
+      sections.push({ key: `subject:${name}`, label, docs: by.get(`subject:${name}`) ?? [], folds: true })
+    sections.push({ key: 'unsorted', label: 'Unsorted', docs: by.get('unsorted') ?? [], folds: true })
+  }
+  return sections.filter((s) => s.docs.length)
+}
+
 /** A draft with nothing typed. Closing it drops it (`finalizeNote`), so lists show it only while it is open. */
 export const blankDraft = (doc: { text: string; draft?: boolean }) => !!doc.draft && !lines(doc.text).length
 

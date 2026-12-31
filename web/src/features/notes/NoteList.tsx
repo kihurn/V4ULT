@@ -2,7 +2,8 @@ import { Plus, SquarePen, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { LocalDoc, Store } from '../../sync/db'
 import { plain } from '../search/searchLocal'
-import { blankDraft, displayTitle, folderOf, groupByDate, isPinned, preview } from './notes'
+import { blankDraft, displayTitle, folderOf, groupNotes, preview } from './notes'
+import { Fold } from '../../components/Fold'
 import { usePendingDelete } from './pendingDelete'
 import { useLive, usePresence } from '../../lib/presence'
 
@@ -37,11 +38,18 @@ export function NoteList({
         .sort((a, b) => b.modified - a.modified),
     [docs, folder, open, deleting.pending],
   )
-  const groups = useMemo(() => {
-    const pinned = list.filter((d) => isPinned(d.text))
-    const rest = groupByDate(list.filter((d) => !isPinned(d.text)))
-    return pinned.length ? [{ label: 'Pinned', docs: pinned }, ...rest] : rest
-  }, [list])
+  const groups = useMemo(() => groupNotes(list), [list])
+  const [closed, setClosed] = useState<Record<string, string[]>>({})
+  const closedHere = closed[folder] ?? savedClosed(folder)
+  const toggle = (key: string, on: boolean) => {
+    const next = on ? closedHere.filter((k) => k !== key) : [...closedHere, key]
+    setClosed({ ...closed, [folder]: next })
+    try {
+      localStorage.setItem(CLOSED + folder, JSON.stringify(next))
+    } catch (error) {
+      console.error(error) // a full store only forgets the choice at the next launch
+    }
+  }
   const [swiped, setSwiped] = useState<string | null>(null)
   const live = useLive()
   // A deleted row folds away before it goes; the toast stays for its own way out.
@@ -67,9 +75,8 @@ export function NoteList({
         </header>
       )}
       <ul aria-label="Notes" className="date-groups">
-        {groups.map(({ label, docs: section }) => (
-          <li key={label} className="group">
-            <h3 className="group-label date-label">{label}</h3>
+        {groups.map(({ key, label, docs: section, folds }) => {
+          const rows = (
             <ul className="rows glass card" data-live={live}>
         {section.map((doc) => (
           <SwipeRow
@@ -108,8 +115,29 @@ export function NoteList({
           </SwipeRow>
         ))}
             </ul>
-          </li>
-        ))}
+          )
+          return (
+            <li key={`${folder}:${key}`} className="group">
+              {folds ? (
+                <Fold
+                  className="subject-fold"
+                  label={<span className="subject-name">{label}</span>}
+                  end={<span className="count">{section.length}</span>}
+                  // A note just made is never hidden in a closed group.
+                  open={!closedHere.includes(key) || section.some(blankDraft)}
+                  onToggle={(on) => toggle(key, on)}
+                >
+                  {rows}
+                </Fold>
+              ) : (
+                <>
+                  <h3 className="group-label date-label">{label}</h3>
+                  {rows}
+                </>
+              )}
+            </li>
+          )
+        })}
         {!list.length && (
           <li className="empty">
             {compose ? 'No notes here yet. Tap the pen to write one.' : (
@@ -132,6 +160,17 @@ export function NoteList({
 }
 
 const REVEAL = 88
+
+/** The subject groups left closed, one list per folder. */
+const CLOSED = 'v4ult.closed:'
+function savedClosed(folder: string): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(CLOSED + folder) ?? '[]')
+    return Array.isArray(saved) ? saved.filter((k) => typeof k === 'string') : []
+  } catch {
+    return []
+  }
+}
 
 /** A row that swipes left to show Delete. Vertical drags stay native scrolling (`touch-action: pan-y`). */
 function SwipeRow({

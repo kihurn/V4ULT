@@ -6,15 +6,22 @@ export function Fold({
   label,
   end,
   className = '',
+  open: held,
+  onToggle,
   children,
 }: {
   label: ReactNode
   /** Shown at the label's right: a count or a status. */
   end?: ReactNode
   className?: string
+  /** Given with `onToggle`, the caller keeps the open state. */
+  open?: boolean
+  onToggle?: (open: boolean) => void
   children: ReactNode
 }) {
-  const [open, setOpen] = useState(false)
+  const [own, setOwn] = useState(false)
+  const open = held ?? own
+  const setOpen = onToggle ?? setOwn
   const id = useId()
   return (
     <section className={`group fold ${className}`} data-open={open}>
