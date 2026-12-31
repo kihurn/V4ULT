@@ -31,7 +31,7 @@ test('opens offline from the cache and sends a note made offline', async ({ page
   await openNotes(page)
   await expect(notes).toContainText('Seeded')
   await nav(page, 'Activity').click()
-  await expect(page.getByRole('status')).toContainText('offline')
+  await expect(page.getByRole('status').filter({ hasText: 'offline' })).toBeVisible()
 
   await nav(page, 'Notes').click() // the folder stays picked
   await page.getByRole('button', { name: 'New note' }).click()
@@ -40,7 +40,7 @@ test('opens offline from the cache and sends a note made offline', async ({ page
   await page.getByRole('button', { name: 'Back' }).click()
   await expect(notes).toContainText('Made offline')
   await nav(page, 'Activity').click()
-  await expect(page.getByRole('status')).toContainText('1 waiting')
+  await expect(page.getByRole('status').filter({ hasText: '1 waiting' })).toBeVisible()
 
   await context.setOffline(false)
   await expect
@@ -52,7 +52,7 @@ test('opens offline from the cache and sends a note made offline', async ({ page
       { timeout: 45_000 },
     )
     .toContain('Notes/Made offline.md')
-  await expect(page.getByRole('status')).toContainText(/^synced/)
+  await expect(page.getByRole('status').filter({ hasText: /^synced/ })).toBeVisible()
   const sent = await request.get('/app/v1/documents/Notes/Made%20offline.md')
   expect((await sent.json()).text).toBe('Made offline')
 })

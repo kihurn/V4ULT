@@ -3,6 +3,7 @@ import type { EditorState } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import { useEffect, useRef, useState } from 'react'
 import { Dialog } from '../../components/Dialog'
+import { plain } from '../search/searchLocal'
 import { ApiError, organiseNote, TooLargeError, type OrganiseResult } from '../../lib/api'
 import { frontmatterEnd } from '../../editor/livePreview'
 import { nameFromFirstLine } from '../../sync/names'
@@ -174,7 +175,7 @@ export function OrganiseSheet({
               count={s.lines.length}
               startOpen={sections.length === 1}
               badge={newHeadings.has(s.title) ? 'New' : undefined}
-              summary={s.lines.find((l) => l.trim())?.replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, '')}
+              summary={plain(s.lines.find((l) => l.trim()) ?? '')}
             >
               <ul className="change-lines">
                 {s.lines.map((line, j) => (
