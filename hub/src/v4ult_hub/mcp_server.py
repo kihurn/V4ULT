@@ -333,7 +333,8 @@ def build_mcp(core: HubCore) -> MCPServer:
 
     @mcp.tool()
     def ask_notes(question: str) -> dict[str, Any]:
-        """Answer a question from the notes with a local model: text, sources, used_model."""
+        """Answer a question from the notes with a model: text, sources, used_model.
+        ``private`` lists notes that matched but were not shown to it: read those yourself."""
         return ask(core, question.strip(), MAX_VEC_DISTANCE).model_dump()
 
     @mcp.tool()

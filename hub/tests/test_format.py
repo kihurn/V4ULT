@@ -3,7 +3,6 @@
 import importlib.util
 import itertools
 import os
-import threading
 import time
 import unicodedata
 from pathlib import Path
@@ -13,12 +12,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from v4ult_hub import format as fmt
-from v4ult_hub import vaultio
+from v4ult_hub import server, vaultio
 from v4ult_hub.config import HubSettings
 from v4ult_hub.core import HubCore
 from v4ult_hub.dashboard_api import create_dashboard_app
 from v4ult_hub.embed import HashEmbedder
 from v4ult_hub.lexicon import read_lexicon
+from v4ult_hub.server import tidy_memory_notes
 from v4ult_hub.vault_layout import PROFILE
 from v4ult_hub.writer import list_items
 
@@ -724,45 +724,25 @@ def test_script_runs_the_batch_once(tmp_path, capsys):
 # -- the nightly batch
 
 
-def batch(env):
-    return fmt.AssistantBatch(env.core.settings, env.core.indexer, clock=lambda: env.now)
+def tidy(env):
+    return tidy_memory_notes(env.core.settings, env.core.indexer, clock=lambda: env.now)
 
 
 def test_nightly_batch_tidies_and_the_hub_knows_its_own_write(env):
     note = env.write("me/me.md", MESSY.decode())
-    batch(env).start().join(30)
+    changes = [(c.kind, c.path) for c in tidy(env)]
+    assert ("tidy", "me/me.md") in changes and ("index", "index.md") in changes
     assert note.read_bytes() == TIDIED
     # Within the grace period of that write: taken for a human's, it would count as recent.
     now = note.stat().st_mtime + 1
     assert not vaultio.is_human_recent(note, env.core.indexer, now, 5.0, vault=env.vault)
+    assert tidy(env) == []
 
 
-def test_nightly_batch_never_runs_twice_at_once(env, monkeypatch):
-    entered, leave, runs = threading.Event(), threading.Event(), []
-
-    def slow(*args, **kwargs):
-        runs.append(1)
-        entered.set()
-        leave.wait(30)
-        return fmt.Tidied()
-
-    monkeypatch.setattr(fmt, "tidy_assistant", slow)
-    nightly = batch(env)
-    first = nightly.start()  # returns while the batch still runs
-    assert entered.wait(30)
-    assert nightly.start() is None
-    leave.set()
-    first.join(30)
-    nightly.start().join(30)
-    assert len(runs) == 2
-
-
-def test_nightly_batch_failure_is_logged_and_the_next_still_runs(env, monkeypatch, caplog):
+def test_nightly_batch_failure_is_logged_and_the_index_is_still_built(env, monkeypatch, caplog):
     def broken(*args, **kwargs):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(fmt, "tidy_assistant", broken)
-    nightly = batch(env)
-    nightly.start().join(30)
-    nightly.start().join(30)
-    assert caplog.text.count("the Assistant/ tidy-up failed") == 2
+    monkeypatch.setattr(server, "tidy_assistant", broken)
+    assert [c.kind for c in tidy(env)] == ["index"]
+    assert "tidy-up failed" in caplog.text

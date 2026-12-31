@@ -90,8 +90,7 @@ def organiser_for(settings: HubSettings) -> Labeller | None:
 
 
 def cloud_for(settings: HubSettings) -> Callable[[], CloudPlanner] | None:
-    """Makes the hosted planner for one request, or None without a key. Organise's route only:
-    Clean up and the weekly pass never use it."""
+    """Makes the hosted model's client for one request, or None without a key."""
     key = settings.cloud_key.get_secret_value().strip() if settings.cloud_key else ""
     if not key:
         return None
@@ -113,16 +112,16 @@ def _router(core: HubCore) -> APIRouter:
         return {"status": "ok"}
 
     settings = core.settings
-    api.include_router(format_router(_Route, core.labeller))
+    api.include_router(format_router(_Route, core.labeller, core.cloud))
     organiser = core.organiser
     api.include_router(
         organise_router(
             _Route,
             organiser,
-            mode=settings.organise_mode,
+            mode="plan" if core.cloud else settings.organise_mode,
             ctx=settings.organise_ctx,
             budget_s=settings.organise_budget_s,
-            cloud=cloud_for(settings),
+            cloud=core.cloud,
             cloud_budget_s=settings.cloud_budget_s,
         )
     )

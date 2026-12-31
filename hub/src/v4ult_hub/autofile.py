@@ -22,7 +22,7 @@ from pathlib import PurePosixPath
 
 from v4ult_hub import vaultio
 from v4ult_hub.autolink import _LINK_SYNTAX
-from v4ult_hub.cleanup import Done, Names, Result, link_candidates, scan
+from v4ult_hub.cleanup import Change, Done, Names, Result, link_candidates, scan
 from v4ult_hub.config import HubSettings
 from v4ult_hub.documents import DocumentWriter, entry_named
 from v4ult_hub.embed import Embedder
@@ -217,9 +217,12 @@ class Autofile:
 
     # -- a run
 
-    def run(self, dismissed: set[str]) -> None:
-        """Link, label, move, list. ``dismissed`` holds the suggestions the user turned down."""
+    def run(self, dismissed: set[str]) -> list[Change]:
+        """Link, label, move, list; what it changed. ``dismissed`` holds the suggestions the user
+        turned down."""
         with self._working:
+            before = {entry["id"] for entry in self._load("auto.json", [])}
+            listed: list[Change] = []
             notes, names = scan(self._vault)
             now = self._clock()
             ages = {}
@@ -231,9 +234,11 @@ class Autofile:
             run = _Run(notes, names, dismissed, ages, self._load("auto.json", []))
             for step in (self._link, self._label, self._list):
                 try:
-                    step(run)
+                    listed += step(run) or []
                 except Exception:  # one failed step must not stop the others
                     log.exception("autofile: %s failed", step.__name__)
+        made = [Change(**done.model_dump()) for done in self.done() if done.id not in before]
+        return made[::-1] + listed
 
     def _link(self, run: _Run) -> None:
         for rel in run.notes:
@@ -390,7 +395,7 @@ class Autofile:
                 return True
         return False
 
-    def _list(self, run: _Run) -> None:
+    def _list(self, run: _Run) -> list[Change] | None:
         if OVERVIEW not in run.notes or not self._may_change(run, OVERVIEW, _QUIET_S):
             return
         text, digest = vaultio.read_file(self._vault / OVERVIEW)
@@ -410,7 +415,11 @@ class Autofile:
         ]
         fixed = overview_text(text, rows)
         if fixed != text:
-            self._write(OVERVIEW, fixed, digest, "overview", "subject list updated")
+            entry = "subject list updated"
+            if self._write(OVERVIEW, fixed, digest, "overview", entry):
+                title = PurePosixPath(OVERVIEW).stem
+                return [Change(kind="list", path=OVERVIEW, title=title, detail=entry.capitalize())]
+        return None
 
     # -- reading
 

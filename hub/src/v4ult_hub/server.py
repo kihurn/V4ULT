@@ -6,18 +6,20 @@ import logging
 import signal
 import sys
 import threading
+import time
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import uvicorn
 
 from v4ult_hub import vaultio
 from v4ult_hub.api import create_app
-from v4ult_hub.cleanup import run_nightly
+from v4ult_hub.cleanup import Change, run_nightly
 from v4ult_hub.config import HubSettings
 from v4ult_hub.core import HubCore
 from v4ult_hub.dashboard_api import create_dashboard_app
-from v4ult_hub.format import AssistantBatch
+from v4ult_hub.format import tidy_assistant
+from v4ult_hub.indexer import Indexer
 from v4ult_hub.mcp_server import create_mcp_app
 from v4ult_hub.planner import ring_by
 from v4ult_hub.push import Push
@@ -32,6 +34,35 @@ _DRAIN_S = 5  # for requests in flight at shutdown
 
 
 _POLLED = ("/vault/v1/timers", "/app/v1/timers")
+
+
+def tidy_memory_notes(
+    settings: HubSettings, indexer: Indexer, clock: Callable[[], float] = time.time
+) -> list[Change]:
+    """The nightly run's last step: tidy the hub's own notes and ``index.md``, by rules alone.
+    One that fails is logged, and the other still runs."""
+    changes = []
+    try:
+        result = tidy_assistant(
+            settings.vault_path,
+            settings.data_dir,
+            indexer,
+            grace_s=settings.human_edit_grace_s,
+            clock=clock,
+        )
+        changes += [
+            Change(kind="tidy", path=rel, title=PurePosixPath(rel).stem, detail="Spacing and lists")
+            for rel in result.changed
+        ]
+    except Exception:
+        log.exception("the memory notes' tidy-up failed")
+    try:
+        if vaultio.rebuild_index(settings.vault_path, indexer):
+            detail = "List of notes updated"
+            changes.append(Change(kind="index", path=vaultio.INDEX, title="index", detail=detail))
+    except Exception:
+        log.exception("could not rebuild index.md")
+    return changes
 
 
 def _quiet_polling(record: logging.LogRecord) -> bool:
@@ -130,19 +161,10 @@ def main(argv: list[str] | None = None) -> None:
     )
     # Daemon, like the listeners: a send stuck on the network must not block the exit.
     scheduler = threading.Thread(target=push.run, args=(stop,), name="push", daemon=True)
-    tidy = AssistantBatch(settings, core.indexer)
-
-    def after_check() -> None:
-        try:
-            vaultio.rebuild_index(settings.vault_path, core.indexer)
-        except Exception:  # the batch below must still start
-            log.exception("could not rebuild index.md")
-        tidy.start()
-
     nightly = threading.Thread(
         target=run_nightly,
         args=(core.cleanup, stop),
-        kwargs={"then": after_check},
+        kwargs={"then": lambda: tidy_memory_notes(settings, core.indexer)},
         name="cleanup",
         daemon=True,
     )

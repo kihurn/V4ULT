@@ -470,29 +470,71 @@ def test_nightly_runs_when_due(hub):
             hub.now += 30
             return len(runs) == 1 and hub.now > datetime(2026, 12, 1, 3, 5).timestamp()
 
-    hub.cleanup.run = lambda: runs.append(datetime.fromtimestamp(hub.now))
+    hub.cleanup.run = lambda then: runs.append(datetime.fromtimestamp(hub.now)) or True
     cleanup.run_nightly(hub.cleanup, Clock(), lambda: hub.now)
     assert [r.strftime("%H:%M") for r in runs] == ["03:00"]
 
 
-@pytest.mark.parametrize("fails", [False, True])
-def test_nightly_starts_what_follows_after_each_check(hub, fails):
+def test_nightly_waits_for_a_run_that_is_going(hub):
     hub.now = datetime(2026, 12, 1, 2, 59).timestamp()
-    done = []
+    tries = []
 
     class Clock:
         def wait(self, _):
-            hub.now += 3600 * 12
-            return len(done) == 4
+            hub.now += 60
+            return len(tries) == 3
 
-    def follow():
-        done.append("follow")
-        if fails:
-            raise RuntimeError("boom")
+    hub.cleanup.run = lambda then: tries.append(hub.now) or len(tries) == 3
+    cleanup.run_nightly(hub.cleanup, Clock(), lambda: hub.now)
+    assert len(tries) == 3
 
-    hub.cleanup.run = lambda: done.append("check")
-    cleanup.run_nightly(hub.cleanup, Clock(), lambda: hub.now, then=follow)
-    assert done == ["check", "follow", "check", "follow"]
+
+# -- the log of runs
+
+
+def test_a_night_run_logs_its_changes_and_steps(hub):
+    hub.write("projects/Nimbus Two.md", "# Nimbus Two\n")
+    hub.write("Notes/Day.md", "worked on Nimbus Two today\n")
+    hub.write("Notes/Bad.md", "[[Gone]]\n")
+    hub.now += 7 * 86400  # long after those edits
+    seen = []
+
+    def then():
+        seen.append(hub.cleanup.report())
+        return [cleanup.Change(kind="tidy", path="me/me.md", title="me", detail="Spacing")]
+
+    assert hub.cleanup.run(then)
+    assert seen[0].running and (seen[0].step.n, seen[0].step.of) == (4, 4)
+    report = hub.cleanup.report()
+    assert (report.running, report.step) == (False, None)
+    [run] = report.runs
+    assert (run.by, run.ok, run.found) == ("night", True, 1)
+    assert [(c.kind, c.path) for c in run.changes] == [
+        ("link", "Notes/Day.md"),
+        ("tidy", "me/me.md"),
+    ]
+    due = datetime.fromisoformat(report.next_at)
+    assert due.hour == 3 and due.tzinfo and due.timestamp() > hub.now
+
+
+def test_a_failed_step_is_logged_as_failed(hub, monkeypatch):
+    def broken():
+        raise RuntimeError("boom")
+
+    assert hub.cleanup.run(broken)
+    monkeypatch.setattr(cleanup, "scan", lambda vault: broken())
+    assert hub.cleanup.run()
+    assert [run.ok for run in hub.cleanup.report().runs] == [False, False]
+    assert hub.cleanup.run()  # not stuck
+
+
+def test_the_log_keeps_the_newest_runs(hub, monkeypatch):
+    monkeypatch.setattr(cleanup, "_RUNS", 2)
+    for _ in range(3):
+        hub.now += 60
+        hub.cleanup.run()
+    runs = hub.cleanup.report().runs
+    assert len(runs) == 2 and runs[0].at > runs[1].at
 
 
 # -- apply
@@ -611,12 +653,22 @@ def test_routes(hub):
     hub.write("Notes/Bad.md", "[[Gone]]\n")
     api = client(hub, {"Tailscale-User-Login": OWNER})
     url = "/app/v1/cleanup"
-    assert api.get(url).json() == {"generated_at": None, "running": False, "items": [], "done": []}
+    fresh = api.get(url).json()
+    assert datetime.fromisoformat(fresh.pop("next_at")).hour == 3
+    assert fresh == {
+        "generated_at": None,
+        "running": False,
+        "items": [],
+        "done": [],
+        "step": None,
+        "runs": [],
+    }
     assert api.post(f"{url}/run").status_code == 202
     deadline = time.monotonic() + 5
     while api.get(url).json()["running"] and time.monotonic() < deadline:
         time.sleep(0.01)
     body = api.get(url).json()
+    assert [run["by"] for run in body["runs"]] == ["you"]
     broken, empty = sorted(body["items"], key=lambda item: item["kind"])
     assert set(empty) == {"id", "kind", "path", "title", "detail", "fixable"}
     assert (empty["kind"], empty["title"], empty["fixable"]) == ("empty_note", "Idea", True)

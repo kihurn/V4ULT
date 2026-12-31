@@ -22,9 +22,9 @@ from fastapi import APIRouter, HTTPException
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
 
+from v4ult_hub import own_headings
 from v4ult_hub import plan as planner
 from v4ult_hub.cloud import LEFTOVER, CloudPlanner
-from v4ult_hub.documents import relative_path
 from v4ult_hub.format import (
     _BREAK,
     _FENCE,
@@ -634,8 +634,10 @@ class Organised(BaseModel):
     todos: list[Todo]
     planned: bool | None = None  # plan mode: True if the model's plan was used, False if the rules
     new_headings: list[str] = []  # headings whose words are not lines of the note
-    # Who made this result; None when the note was returned as it was.
-    engine: Literal["nvidia", "local", "rules"] | None = None
+    # Who made this result ("headings": the note's own bold lines); None when it was returned
+    # as it was.
+    engine: Literal["nvidia", "local", "rules", "headings"] | None = None
+    private: bool = False  # the note was not sent to the hosted model
 
 
 class OrganiseError(Exception):
@@ -815,6 +817,13 @@ def organise_text(
         found = _already(body)
         found.text = "".join(parts[2 * start :]).removeprefix(bom)
         return found
+    ending = newline if text.endswith(("\n", "\r")) else ""
+    if own := own_headings.lay_out(body):
+        while not own[-1].strip():
+            own.pop()
+        found = _already(own)
+        found.text, found.engine = newline.join(own) + ending, "headings"
+        return found
     planned: bool | None = None
     engine: Literal["nvidia", "local", "rules"] = "rules"
     new: frozenset[str] = frozenset()
@@ -864,7 +873,6 @@ def organise_text(
         )
         if not use_model or labeller is None:
             raise OrganiseError("organising would change the note's words")
-    ending = newline if text.endswith(("\n", "\r")) else ""
     result = newline.join(out) + ending
     sections = [SectionOut(title=s.title, lines=_lines_of(s)) for s in sorted_.sections.values()]
     return Organised(
@@ -885,15 +893,6 @@ class OrganiseBody(BaseModel):
     text: str
 
 
-def _in_study(path: str) -> bool:
-    """Whether ``path`` is a note under ``Study/``; anything odd is not."""
-    try:
-        parts = relative_path(path).split("/")
-    except (PermissionError, ValueError):
-        return False
-    return len(parts) > 1 and parts[0] == "Study"
-
-
 def organise_router(
     route_class: type[APIRoute],
     labeller: Labeller | None = None,
@@ -910,11 +909,14 @@ def organise_router(
     def run(body: OrganiseBody, *, body_only: bool) -> Organised:
         if len(body.text) > MAX_CHARS:
             raise HTTPException(413, "note too long to organise")
-        hosted = None
-        if cloud is not None and mode == "plan" and _in_study(body.path):
+        hosted, private = None, False
+        if cloud is not None and mode == "plan":
             try:
                 hosted = cloud()
+                if not hosted.hider.allows(body.path, body.text):
+                    hosted, private = None, True
             except Exception as error:  # noqa: BLE001 - names not read cannot be hidden
+                hosted = None
                 log.warning("organise: not using the cloud (%s)", type(error).__name__)
         try:
             result = organise_text(
@@ -929,6 +931,7 @@ def organise_router(
             )
         except OrganiseError as error:
             raise HTTPException(422, str(error)) from None
+        result.private = private
         log.info("organise: %d section(s), %d to-do(s)", len(result.sections), len(result.todos))
         return result
 

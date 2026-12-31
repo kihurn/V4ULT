@@ -11,7 +11,7 @@ term to bold in a bullet. It picks among what ``candidates`` offers; it writes n
 
 import itertools
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
 _ITEM = re.compile(r"([ \t]*)([-*+]|\d{1,3}[.)])(?:[ \t]+|$)")
@@ -265,7 +265,9 @@ def is_raw(lines: list[str], kinds: list[str]) -> bool:
     )
 
 
-def candidates(lines: list[str], skip: set[int]) -> tuple[dict[str, list[str]], list[str]]:
+def candidates(
+    lines: list[str], skip: set[int], hide: Callable[[str], str] = str
+) -> tuple[dict[str, list[str]], list[str]]:
     """What the model may be asked about a raw note (nothing for any other): each possible
     heading with the lines under it, and each bullet-to-be that could open with a term.
     """
@@ -274,7 +276,7 @@ def candidates(lines: list[str], skip: set[int]) -> tuple[dict[str, list[str]], 
         return {}, []
 
     def clean(line: str) -> str:  # reads the same before and after the note is laid out
-        return _CHECKBOX.sub("", line.strip().replace("**", ""))[:80]
+        return hide(_CHECKBOX.sub("", line.strip().replace("**", "")))[:80]
 
     headings: dict[str, list[str]] = {}
     for i in _possible(lines, kinds, _headings(lines, kinds)):

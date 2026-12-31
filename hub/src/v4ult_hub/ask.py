@@ -1,12 +1,17 @@
-"""Ask your notes: a local model answers from the best search hits, and names which it used."""
+"""Ask your notes: a model answers from the best search hits, and names which it used.
+
+With a hosted model (``cloud.py``) only the notes it may see are sent, with private details
+hidden; the others that matched are named in ``private``, for the user to open.
+"""
 
 import logging
 import re
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel
 
+from v4ult_hub.cloud import CloudPlanner
 from v4ult_hub.labels import Labeller
 from v4ult_hub.search import search_core
 from v4ult_hub.vault_layout import PROFILE
@@ -27,6 +32,8 @@ PROFILE_HITS = 3  # the best of me/ for a question about the user, not the whole
 NOTE_CHARS = 1200
 FALLBACK_TEXT = "The model is not available; these notes match:"
 NO_MATCH_TEXT = "No notes match."
+PRIVATE_TEXT = "Only private notes match, and those are never sent. Open them to look:"
+PRIVATE_SHOWN = 5
 VERSION = "ask-1"
 SYSTEM = (
     "Answer only from these notes. If they do not say, answer that the notes do not say. "
@@ -50,6 +57,8 @@ class Answer(BaseModel):
     text: str
     sources: list[str]  # vault paths, each one of the notes the model was given
     used_model: bool
+    private: list[str] = []  # notes that matched but were not sent to the hosted model
+    engine: Literal["nvidia", "local"] | None = None  # who answered
 
 
 def _unique(paths: list[str]) -> list[str]:
@@ -59,7 +68,7 @@ def _unique(paths: list[str]) -> list[str]:
 def answer(
     question: str,
     search: Callable[[str], list],
-    labeller: Labeller | None,
+    labeller: Labeller | CloudPlanner | None,
     budget_s: float,
     profile: Callable[[str], list] = lambda q: [],
 ) -> Answer:
@@ -70,14 +79,26 @@ def answer(
         hits += [
             (h.note_path, h.text) for h in profile(question) if (h.note_path, h.text) not in hits
         ]
+    private: list[str] = []
+    hide = str
+    if isinstance(labeller, CloudPlanner):
+        sent = {path: labeller.hider.allows(path) for path in _unique([p for p, _ in hits])}
+        private = [path for path, allowed in sent.items() if not allowed][:PRIVATE_SHOWN]
+        hits = [(path, text) for path, text in hits if sent[path]]
+        hide = labeller.hide  # before the cut, which could go through a number
+        for _, text in hits:
+            hide(text)  # a name one note labels is hidden in the others too
     fallback = Answer(
-        text=FALLBACK_TEXT if hits else NO_MATCH_TEXT,
+        text=FALLBACK_TEXT if hits else PRIVATE_TEXT if private else NO_MATCH_TEXT,
         sources=_unique([p for p, _ in hits])[:FALLBACK_HITS],
         used_model=False,
+        private=private,
     )
     if labeller is None or not hits:
         return fallback
-    notes = "\n\n".join(f"[{i}] {path}\n{text[:NOTE_CHARS]}" for i, (path, text) in enumerate(hits))
+    notes = "\n\n".join(
+        f"[{i}] {path}\n{hide(text)[:NOTE_CHARS]}" for i, (path, text) in enumerate(hits)
+    )
     found = labeller.ask_json(
         VERSION,
         SYSTEM,
@@ -95,7 +116,11 @@ def answer(
         i for i in indices if isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(hits)
     ]
     return Answer(
-        text=found["answer"].strip(), sources=_unique([hits[i][0] for i in valid]), used_model=True
+        text=found["answer"].strip(),
+        sources=_unique([hits[i][0] for i in valid]),
+        used_model=True,
+        private=private,
+        engine="nvidia" if isinstance(labeller, CloudPlanner) else "local",
     )
 
 
@@ -136,4 +161,12 @@ def ask_notes(core: "HubCore", question: str, max_distance: float | None = None)
             reranker=core.reranker,
         )
 
-    return answer(question, search, core.asker, core.settings.ask_budget_s, profile)
+    asker, budget_s = core.asker, core.settings.ask_budget_s
+    if core.cloud is not None:
+        budget_s = core.settings.cloud_budget_s
+        try:
+            asker = core.cloud()
+        except Exception as error:  # noqa: BLE001 - names not read cannot be hidden
+            asker = None
+            log.warning("ask: not using the cloud (%s)", type(error).__name__)
+    return answer(question, search, asker, budget_s, profile)

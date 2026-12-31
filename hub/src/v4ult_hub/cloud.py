@@ -1,6 +1,10 @@
-"""Organise by plan with a hosted chat model (NVIDIA's API), with private details hidden first.
+"""A hosted chat model (NVIDIA's API) for Organise, "Clean up" and Ask, with private details
+hidden first.
 
-``CloudPlanner`` stands where the local ``Labeller`` does in ``plan.ask``. It hides what it is
+``allows`` says which notes may be sent at all: the folders in ``OPEN_FOLDERS``, less any note
+named after the user or a person, or marked ``private: true``.
+
+``CloudPlanner`` stands where the local ``Labeller`` does. It hides what it is
 given itself, right before sending, so there is no way to send a note's words unhidden. The
 answer comes back with placeholders, is cached that way, and is restored on the way out.
 
@@ -15,15 +19,26 @@ import re
 import threading
 import time
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import requests
 
+from v4ult_hub.documents import relative_path
+from v4ult_hub.labels import Task, message
 from v4ult_hub.lexicon import replace_file
-from v4ult_hub.vault_layout import MEMORY_FOLDERS, PROFILE
-from v4ult_hub.vaultio import FrontmatterError, load_frontmatter, split_note
+from v4ult_hub.vault_layout import MEMORY_FOLDERS, NOTES, PROFILE, PROJECTS, STUDY
+from v4ult_hub.vaultio import (
+    FrontmatterError,
+    load_frontmatter,
+    read_file,
+    split_note,
+)
 
 log = logging.getLogger(__name__)
+
+# Folders whose notes may be sent. Any other, a new one too, stays here.
+OPEN_FOLDERS = frozenset({NOTES, STUDY, PROJECTS, "topics", "activities", "comparisons", "Tasks"})
+_MARK = re.compile(r"(?im)^private[ \t]*:[ \t]*[\"']?(?:true|yes|on|1)\b")
 
 _PLACEHOLDER = re.compile(r"\[(?:person|email|phone|number|address|secret) \d+\]", re.IGNORECASE)
 # A placeholder as a model may hand it back, brackets or not.
@@ -97,6 +112,26 @@ def _aliases(text: str) -> list[str]:
     return [str(a) for a in (found if isinstance(found, list) else [found]) if a is not None]
 
 
+def _marked_private(text: str) -> bool:
+    """``private: true`` in the frontmatter; frontmatter that cannot be read counts as marked."""
+    head = split_note(text)[2]
+    if head is None:
+        return text.lstrip("\ufeff \t\r\n").startswith("---") and bool(_MARK.search(text))
+    try:
+        found = load_frontmatter(head).get("private")
+    except FrontmatterError:
+        return True
+    return bool(found) and str(found).casefold() not in ("false", "no", "off", "0")
+
+
+def _words(name: str) -> set[str]:
+    """The parts of a name of several words, and the name without its marks."""
+    words = re.findall(r"[^\W\d_]+", name)
+    if len(words) < 2:
+        return set()
+    return {" ".join(words), *(word for word in words if len(word) >= 3)}
+
+
 class Hider:
     """Swaps private details for placeholders and back. One per organise request: it reads the
     vault when made, and a file it cannot read raises, so that nothing is sent."""
@@ -106,9 +141,11 @@ class Hider:
         self._hidden: dict[str, str] = {}  # value -> placeholder
         self._values: dict[str, str] = {}  # placeholder -> value
         self._said: set[str] = set()  # capitalised words of names the note itself labels
+        self._vault = vault
         names: set[str] = set()
         for path in sorted((vault / _PEOPLE).rglob("*.md")):
             names |= {path.stem, *_aliases(path.read_text(encoding="utf-8"))}
+        self._people = [_whole(n) for name in names for n in (name, *_words(name)) if n.strip()]
         address: set[str] = set()
         profile = vault / PROFILE
         if profile.exists():
@@ -117,14 +154,40 @@ class Hider:
             for found in _I_LIVE.finditer(text):
                 address |= {p.strip() for p in re.split(r"[,;]", found[1]) if len(p.strip()) >= 5}
         for name in list(names):
-            words = re.findall(r"[^\W\d_]+", name)
-            if len(words) > 1:
-                names.add(" ".join(words))
-                names |= {word for word in words if len(word) >= 3}
+            names |= _words(name)
         for kind, values in (("address", address), ("person", names)):
             for value in sorted(values, key=len, reverse=True):
                 if len(value.strip()) >= 2:
                     self._known.append((_whole(value.strip()), kind))
+
+    def allows(self, rel: str, *texts: str) -> bool:
+        """Whether the note ``rel`` may be sent; ``texts`` are what the caller has of it. Also
+        learns the names the note itself labels, so that a part of it can be hidden as well."""
+        try:
+            rel = relative_path(rel)
+        except (PermissionError, ValueError):
+            return False
+        stem = PurePosixPath(rel).stem
+        if rel.split("/")[0] not in OPEN_FOLDERS or "/" not in rel:
+            return False
+        if re.match(r"(?i)me(?![^\W_])", stem) or any(p.search(stem) for p in self._people):
+            return False
+        path = self._vault / rel
+        if path.exists():
+            if not path.resolve().is_relative_to(self._vault.resolve() / rel.split("/")[0]):
+                return False
+            try:
+                saved, _ = read_file(path)
+            except (OSError, ValueError):
+                return False
+            if saved is None:
+                return False
+            texts = (saved, *texts)
+        if any(_marked_private(text) for text in texts):
+            return False
+        for text in texts:
+            self.hide(text)
+        return True
 
     def _spans(self, text: str) -> list[tuple[int, int, str]]:
         spans: list[tuple[int, int, str]] = []
@@ -217,10 +280,13 @@ def _each_string(value: object, change: Callable[[str], str]) -> object:
 
 _CACHE_LOCK = threading.Lock()
 _CACHE_ENTRIES = 2_000
+_BATCH = 12  # questions to a request; the service limits requests, not their size
 
 
 class CloudPlanner:
     """``ask_json`` and ``deadline`` as ``plan.ask`` calls them on a ``Labeller``."""
+
+    engine = "nvidia"  # as the dashboard is told
 
     def __init__(
         self,
@@ -234,10 +300,54 @@ class CloudPlanner:
         self._url = url.rstrip("/") + "/chat/completions"
         self._key, self._model, self._clock = key, model, clock
         self.hider = hider
+        self.answered = False  # whether any answer came back
         self._store = data_dir / "format" / "cloud-plans.json"
 
-    def deadline(self, budget_s: float) -> float:
+    def deadline(self, budget_s: float = 60.0) -> float:
         return self._clock() + budget_s
+
+    def hide(self, text: str) -> str:
+        return self.hider.hide(text)
+
+    def answers(self, asked: list[tuple[Task, list[str]]], deadline: float) -> list[list[object]]:
+        """For each ``(task, questions)``, an answer per question; None where there is none."""
+        result: list[list[object]] = []
+        for task, questions in asked:
+            found: list[object] = []
+            for at in range(0, len(questions), _BATCH):
+                chunk = questions[at : at + _BATCH]
+                got = self.ask_json(
+                    task.version,
+                    f"{task.prompt}\nThere are {len(chunk)} numbered questions. Reply as JSON: "
+                    '{"answers": [one answer for each, in order]}.',
+                    message(chunk),
+                    {
+                        "type": "object",
+                        "properties": {
+                            "answers": {
+                                "type": "array",
+                                "items": task.answer,
+                                "minItems": len(chunk),
+                                "maxItems": len(chunk),
+                            }
+                        },
+                        "required": ["answers"],
+                        "additionalProperties": False,
+                    },
+                    num_ctx=0,
+                    num_predict=40 + 30 * len(chunk),
+                    deadline=deadline,
+                )
+                answers = got.get("answers") if got else None
+                if (
+                    not isinstance(answers, list)
+                    or len(answers) != len(chunk)
+                    or not all(map(task.valid, answers))
+                ):
+                    answers = [None] * len(chunk)
+                found += answers
+            result.append(found)
+        return result
 
     def ask_json(
         self,
@@ -256,6 +366,7 @@ class CloudPlanner:
         digest = hashlib.sha256(asked.encode()).hexdigest()
         cached = self._read().get(digest)
         if isinstance(cached, dict):
+            self.answered = True
             return _each_string(cached, self.hider.restore)
         left = deadline - self._clock()
         if left <= 1:
@@ -305,6 +416,7 @@ class CloudPlanner:
             log.warning("cloud model gave an unusable answer: not an object")
             return None
         self._save(digest, found)
+        self.answered = True
         return _each_string(found, self.hider.restore)
 
     def _read(self) -> dict:

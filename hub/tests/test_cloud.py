@@ -170,9 +170,15 @@ def test_a_study_note_uses_the_cloud(tmp_path, vault, server, route):
 @pytest.mark.parametrize(
     "path",
     [
-        "Notes/net.md",
-        "Study/../Notes/x.md",
-        "Notes/Study/x.md",
+        "people/x.md",
+        "me/me.md",
+        "events/x.md",
+        "a new folder/x.md",
+        "Study/../people/x.md",
+        "people/Study/x.md",
+        "Notes/Me.md",
+        "Notes/zorblat ideas.md",
+        "projects/Dinner with Vimbly.md",
         "study/x.md",
         "Study",
         "Study-old/x.md",
@@ -183,7 +189,38 @@ def test_a_study_note_uses_the_cloud(tmp_path, vault, server, route):
 )
 def test_other_notes_never_reach_the_cloud(tmp_path, vault, server, path):
     out = post(client(tmp_path, vault, server), path=path)
-    assert (out["engine"], server.bodies) == ("local", [])
+    assert (out["engine"], out["private"], server.bodies) == ("local", True, [])
+
+
+@pytest.mark.parametrize("path", ["Notes/net.md", "projects/Meow.md", "Tasks/a/b.md"])
+def test_notes_that_are_not_about_people_use_the_cloud(tmp_path, vault, server, path):
+    out = post(client(tmp_path, vault, server), path=path)
+    assert (out["engine"], out["private"]) == ("nvidia", False)
+
+
+@pytest.mark.parametrize(
+    "head", ["private: true", "private: yes", "Private: x\nprivate: 'true'", "private: true\n: ["]
+)
+def test_a_note_marked_private_stays_here(tmp_path, vault, server, head):
+    (vault / "Notes").mkdir()
+    (vault / "Notes/net.md").write_text(f"---\n{head}\n---\n{NOTE}", encoding="utf-8")
+    # The editor sends the body alone: the mark is in the saved note.
+    out = post(client(tmp_path, vault, server), path="Notes/net.md", route="/organise/body")
+    assert (out["private"], server.bodies) == (True, [])
+    (vault / "Notes/net.md").write_bytes(b"\xff\xfe")
+    assert post(client(tmp_path, vault, server), path="Notes/net.md")["private"]
+    new = f"---\n{head}\n---\n{NOTE}"  # not saved yet
+    assert post(client(tmp_path, vault, server), text=new, path="Notes/new.md")["private"]
+    assert server.bodies == []
+
+
+def test_a_link_out_of_an_open_folder_is_private(tmp_path, vault):
+    (vault / "Notes").mkdir()
+    try:
+        (vault / "Notes/x.md").symlink_to(vault / "me/me.md")
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks not permitted")
+    assert not Hider(vault).allows("Notes/x.md")
 
 
 PRIVATE = {
@@ -406,16 +443,87 @@ def test_a_note_cannot_fake_a_placeholder(tmp_path, vault, server, line):
     assert line.split()[1][:-1] not in server.sent
 
 
-def test_the_dashboard_app_wires_the_cloud_in(tmp_path, vault, server):
-    s = settings(
-        tmp_path, vault, organise_mode="plan", cloud_key=KEY, cloud_url=server.url, format_model=""
+def app_for(tmp_path, vault, server, **more):
+    s = settings(tmp_path, vault, cloud_key=KEY, cloud_url=server.url, format_model="", **more)
+    core = HubCore.build(s, HashEmbedder())
+    app = create_dashboard_app(core, OWNER, None)
+    return core, TestClient(
+        app, client=("127.0.0.1", 50000), headers={"Tailscale-User-Login": OWNER}
     )
-    app = create_dashboard_app(HubCore.build(s, HashEmbedder()), OWNER, None)
-    api = TestClient(app, client=("127.0.0.1", 50000), headers={"Tailscale-User-Login": OWNER})
-    post(api, path="Notes/net.md", route="/app/v1/organise")
-    assert server.bodies == []
+
+
+def test_the_dashboard_app_wires_the_cloud_in(tmp_path, vault, server):
+    # With a key the desktop's model is not made at all.
+    core, api = app_for(tmp_path, vault, server, organise_model="big", organise_url="http://x")
+    assert (core.organiser, core.asker) == (None, None)
+    out = post(api, path="people/net.md", route="/app/v1/organise")
+    assert (out["engine"], out["private"], server.bodies) == ("rules", True, [])
     assert post(api, route="/app/v1/organise")["engine"] == "nvidia"
     assert len(server.bodies) == 1
+
+
+def test_ask_sends_only_open_notes_and_names_the_others(tmp_path, vault, server):
+    core, api = app_for(tmp_path, vault, server)
+    files = {
+        "Notes/Tea.md": "oolong tea is what Zorblat likes, ring 012-345 6789\n",
+        "people/Zorblat Quenby.md": "- oolong tea secret-fact\n",
+        "Notes/Mine.md": "---\nprivate: true\n---\noolong tea hidden-fact\n",
+    }
+    for rel, text in files.items():
+        (vault / rel).parent.mkdir(exist_ok=True)
+        (vault / rel).write_text(text, encoding="utf-8")
+    core.indexer.sync()
+
+    def ask(question):
+        return api.post("/app/v1/ask", json={"question": question}).json()
+
+    server.raw = reply({"answer": "[person 1] likes oolong.", "sources": [0]})
+    got = ask("does Zorblat like oolong tea")
+    assert (got["used_model"], got["engine"]) == (True, "nvidia")
+    assert got["sources"] == ["Notes/Tea.md"]
+    assert set(got["private"]) == {"people/Zorblat Quenby.md", "Notes/Mine.md"}
+    assert "oolong tea is what" in server.sent
+    for secret in ("Zorblat", "345 6789", "secret-fact", "hidden-fact"):
+        assert secret not in server.sent
+    assert "[person" not in got["text"]
+
+    (vault / "Notes/Tea.md").unlink()
+    core.indexer.sync()
+    sent = len(server.bodies)
+    got = ask("oolong tea")
+    assert (got["used_model"], got["sources"], len(server.bodies)) == (False, [], sent)
+    assert got["private"] and "never sent" in got["text"]
+
+
+def test_ask_without_nvidia_lists_the_notes(tmp_path, vault, server):
+    core, api = app_for(tmp_path, vault, server)
+    (vault / "Notes").mkdir()
+    (vault / "Notes/Tea.md").write_text("oolong tea\n", encoding="utf-8")
+    core.indexer.sync()
+    server.status = 503
+    got = api.post("/app/v1/ask", json={"question": "oolong tea"}).json()
+    assert (got["used_model"], got["engine"], got["sources"]) == (False, None, ["Notes/Tea.md"])
+
+
+RAW = (
+    "# Net\n\nWhat the router of Zorblat does\n- packets move, ring 012-345 6789\n- it learns\n"
+    "\nVolume, how much data there is\nmore\n"
+)
+
+
+def test_clean_up_asks_the_cloud_with_details_hidden(tmp_path, vault, server):
+    _, api = app_for(tmp_path, vault, server)
+
+    def clean(path):
+        return api.post("/app/v1/format", json={"path": path, "text": RAW}).json()
+
+    server.raw = reply({"answers": ["heading"]})
+    assert clean("people/net.md")["engine"] == "rules" and server.bodies == []
+    clean("Notes/net.md")
+    assert "how much data" in server.sent
+    assert "Zorblat" not in server.sent and "345 6789" not in server.sent
+    server.status = 503
+    assert clean("Notes/other.md")["changes"] is not None
 
 
 def test_nothing_private_is_logged(tmp_path, vault, server, caplog):

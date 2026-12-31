@@ -46,6 +46,7 @@ _SOURCE = "cleanup"
 _NIGHT_HOUR = 3
 _TICK_S = 60.0
 _WAITING_S = 7 * 86400
+_RUNS = 30  # kept in the log
 _BULLET = re.compile(r"[-*+][ \t]+(.*)")
 _BREAK = re.compile(r"([-*])(?:[ \t]*\1){2,}[ \t]*")  # a thematic break, not a bullet
 
@@ -496,11 +497,40 @@ class Done(BaseModel):
     detail: str
 
 
+class Change(BaseModel):
+    """One note a run changed by itself."""
+
+    kind: Literal["link", "subject", "move", "list", "tidy", "index"]
+    path: str
+    title: str
+    detail: str
+
+
+class Step(BaseModel):
+    n: int
+    of: int
+    label: str
+
+
+class Run(BaseModel):
+    """One finished run, for the log."""
+
+    at: str  # when it began, ISO 8601 with offset
+    seconds: int
+    by: Literal["night", "you"]
+    ok: bool
+    found: int  # items left for the user
+    changes: list[Change] = []
+
+
 class Report(BaseModel):
     generated_at: str | None = None  # ISO 8601 with offset; None before the first run
     running: bool = False
     items: list[Item] = []
     done: list[Done] = []  # newest first
+    next_at: str = ""  # the next nightly run, ISO 8601 with offset
+    step: Step | None = None  # while running
+    runs: list[Run] = []  # newest first
 
 
 class Result(BaseModel):
@@ -544,6 +574,7 @@ class Cleanup:
         self._applying = threading.Lock()
         self._files = threading.Lock()  # the two JSON files and ``_applied``
         self._applied: set[str] = set()  # since the running check began
+        self._step: Step | None = None
 
     # -- the check
 
@@ -558,22 +589,39 @@ class Cleanup:
             raise
         return True
 
-    def run(self) -> None:
-        """Check now, unless a check is running already."""
-        if self._running.acquire(blocking=False):
-            self._check_all()
+    def run(self, then: Callable[[], list[Change]] | None = None) -> bool:
+        """The nightly run: check now, then do ``then``, whose changes go in the log too. False
+        if a check is running already."""
+        if not self._running.acquire(blocking=False):
+            return False
+        self._check_all(then or list)
+        return True
 
-    def _check_all(self) -> None:
-        """The caller holds ``_running``."""
+    def _check_all(self, then: Callable[[], list[Change]] | None = None) -> None:
+        """The caller holds ``_running``. ``then`` is given on the nightly run only."""
+        began = self._clock()
+        run = Run(
+            at=datetime.fromtimestamp(began).astimezone().isoformat(timespec="seconds"),
+            seconds=0,
+            by="you" if then is None else "night",
+            ok=False,
+            found=0,
+        )
+
+        def step(n: int, label: str) -> None:
+            self._step = Step(n=n, of=3 if then is None else 4, label=label)
+
         try:
+            step(1, "Linking and filing notes")
             with self._files:
                 self._applied.clear()
             started = datetime.fromtimestamp(self._clock()).astimezone()
             if self._autofile:  # first, so that the report is about the notes as it leaves them
                 try:
-                    self._autofile.run(self._dismissed())
+                    run.changes += self._autofile.run(self._dismissed())
                 except Exception:
                     log.exception("could not file and link the notes")
+            step(2, "Checking notes")
             notes, names = scan(self._vault)
             items: list[Item] = []
             facts: dict[str, list[str]] = {}
@@ -587,6 +635,7 @@ class Cleanup:
                 except Exception:  # one odd note must not lose the report
                     log.exception("could not check %s", rel)
             items += self._waiting()
+            step(3, "Checking facts")
             if self._labeller:  # the model is asked on Sundays only; other nights reuse its answers
                 items += self._conflicts(facts, ask=started.weekday() == 6)
             with self._files:
@@ -598,9 +647,25 @@ class Cleanup:
                     },
                 )
             log.info("cleanup check: %d item(s)", len(items))
+            run.ok, run.found = True, len({i.id for i in items} - self._dismissed())
         except Exception:
             log.exception("the cleanup check failed")
+        try:
+            if then is not None:
+                step(4, "Tidying memory notes")
+                run.changes += then()
+        except Exception:  # whatever follows must not end the nightly checks
+            log.exception("what follows the cleanup check failed")
+            run.ok = False
         finally:
+            run.seconds = max(0, round(self._clock() - began))
+            try:
+                with self._files:
+                    runs = [run.model_dump(), *self._load("runs.json", [])]
+                    self._save("runs.json", runs[:_RUNS])
+            except Exception:
+                log.exception("could not log the cleanup run")
+            self._step = None
             self._running.release()
 
     def _conflicts(self, facts: dict[str, list[str]], ask: bool) -> list[Item]:
@@ -645,8 +710,12 @@ class Cleanup:
         running = self._running.locked()  # first: a check that ends now has saved
         with self._files:
             report = Report.model_validate(self._load("report.json", {}))
+            report.runs = [Run.model_validate(run) for run in self._load("runs.json", [])]
         dismissed = self._dismissed()
         report.running = running
+        report.step = self._step if running else None
+        due = datetime.fromtimestamp(next_run(self._clock())).astimezone()
+        report.next_at = due.isoformat(timespec="seconds")
         report.items = [
             item
             for item in report.items
@@ -794,21 +863,16 @@ def run_nightly(
     stop: threading.Event,
     clock: Callable[[], float] = time.time,
     *,
-    then: Callable[[], object] = lambda: None,
+    then: Callable[[], list[Change]] = list,
 ) -> None:
-    """Check every night until ``stop`` is set, calling ``then`` after each check.
-
-    ``then`` must return quickly: the next night waits for it.
-    """
+    """Check every night until ``stop`` is set, with ``then`` as the last step."""
     due = next_run(clock())
     # Short waits against the wall clock: one long wait would not count time spent asleep.
     while not stop.wait(_TICK_S):
         if clock() >= due:
-            cleanup.run()
-            try:
-                then()
-            except Exception:  # whatever follows must not end the nightly checks
-                log.exception("could not start what follows the cleanup check")
+            while not cleanup.run(then):  # one the user started is still going
+                if stop.wait(_TICK_S):
+                    return
             due = next_run(clock())
 
 

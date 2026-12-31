@@ -284,7 +284,15 @@ def test_the_route_organises_and_reports_to_dos(tmp_path):
     )
     assert res.status_code == 200
     body = res.json()
-    assert set(body) == {"text", "sections", "todos", "planned", "new_headings", "engine"}
+    assert set(body) == {
+        "text",
+        "sections",
+        "todos",
+        "planned",
+        "new_headings",
+        "engine",
+        "private",
+    }
     assert body["planned"] is None  # lines mode
     assert body["sections"][0]["title"] in ("Notes", "To do", "Grocery list")
     assert not (tmp_path / "vault" / "Notes" / "m.md").exists()

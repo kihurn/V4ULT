@@ -48,11 +48,12 @@ class HubSettings(BaseSettings):
     organise_ctx: int = 8192  # tokens the model is given for a plan
     organise_budget_s: float = 150.0  # the dashboard waits 180 s for the whole request
 
-    # NVIDIA's hosted chat API for Organise in plan mode, notes under Study/ only, with private
-    # details hidden first; the local model is the fallback. No key: nothing is ever sent.
+    # NVIDIA's hosted chat API for Organise (always in plan mode), Clean up and Ask, with private
+    # details hidden first. Notes about people and other private ones are never sent (cloud.py).
+    # No key: nothing is ever sent, and the local models above and below are used.
     cloud_key: SecretStr | None = None
     cloud_url: str = "https://integrate.api.nvidia.com/v1"
-    cloud_model: str = "qwen/qwen4-35b-a3b"
+    cloud_model: str = "nvidia/nemotron-3-ultra-550b-a55b"
     cloud_budget_s: float = 60.0
 
     # Ask your notes: a local model answers from search hits. An empty model turns it off (the

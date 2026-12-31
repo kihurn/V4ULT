@@ -577,7 +577,8 @@ A note with no `##` heading (or deeper) is treated as raw text:
 
 ### The model
 
-Only for a raw note, the hub asks `granite4.1:3b` on its own machine's Ollama:
+Only for a raw note, the hub asks `granite4.1:3b` on its own machine's Ollama, or the hosted
+model below if its key is set (never about a private note):
 
 - Is this short line, which the rules passed over, a heading? Asked only of lines that stand
   alone or sit right above a list, and never of values, addresses or `key: value` lines. The
@@ -606,8 +607,8 @@ the rules alone, with no error. The nightly `Assistant/` tidy never asks the mod
 
 Ask (the box on the dashboard's Assistant screen, `POST /app/v1/ask`, and the MCP tool
 `ask_notes(question)`) searches the notes, gives the best 6 hits (plus `me/me.md` for a question
-that says "me", "my" or "I") to the model, and returns `{text, sources, used_model}`. `sources`
-are the notes the model used. If the model is off, busy or too slow, `used_model` is false and
+that says "me", "my" or "I") to the model, and returns `{text, sources, used_model, private, engine}`. `sources`
+are the notes the model used; `private` are matches the hosted model was not shown. If the model is off, busy or too slow, `used_model` is false and
 `sources` are the top 3 matches. Setup, once: `ollama pull qwen3.5:4b`.
 
 Setup, once: `ollama pull granite4.1:3b`. The model stays in memory for 2 minutes after a
@@ -621,9 +622,9 @@ Never changed: frontmatter, code (fenced, indented, or lines that read as code),
 quotes and callouts, `%%` and HTML comments, and lines that open with a link, embed, URL, HTML,
 tag or emphasis.
 
-After the nightly cleanup check (03:00) the hub tidies the `Assistant/` notes that changed since
-the last run, in the background, by the rules alone. "Run now" on the
-dashboard does not start it. To run it by hand (on the laptop, in `hub/`):
+As the last step of the nightly run (03:00) the hub tidies its own notes (`Assistant/` and the
+memory folders) that changed since the last run, by the rules alone, and rebuilds `index.md`.
+"Run now" on the dashboard does not do this step. To run it by hand (on the laptop, in `hub/`):
 
 ```sh
 .venv/bin/python scripts/format_assistant.py --vault ~/vault --data-dir ~/.local/share/v4ult-hub
@@ -636,19 +637,32 @@ writes to them wait that long.
 Use the hub's own data directory, and not while the nightly run is going: the one-at-a-time lock
 is inside the hub. `Assistant/Changelog.md` is left alone, and so are existing list items and `#` titles, which the memory writer matches on.
 
-### Organise with a hosted model
+### Organise and bold headings
 
-With a key set, `V4ULT_HUB_ORGANISE_MODE=plan` and a note under `Study/`, Organise asks NVIDIA's
-chat API for the plan first, then the local model, then the rules. The result's `engine` says
-which one made it: `nvidia`, `local` or `rules`. Without a key, or for any other note, nothing
-is sent. Clean up, Ask and the weekly pass never use it.
+A note with two or more whole lines in bold (`**Topic**`) has its sections already: Organise
+turns them into headings, in the note's own order, and asks no model (`own_headings.py`,
+`engine` is `headings`). If some are also underlined (`**++Topic++**`), those are `##` and the
+others `###`.
+
+### The hosted model
+
+With a key set, Organise (always as a plan), "Clean up" and Ask use NVIDIA's chat API and no
+local model stands in for it: if it fails, Organise and "Clean up" go by the rules and Ask lists
+the matching notes. Without a key nothing is sent and the local models are used.
+
+Only notes under `Notes/`, `Study/`, `projects/`, `topics/`, `activities/`, `comparisons/` and
+`Tasks/` may be sent, and of those not a note named after you or someone in `people/`, nor one
+with `private: true` in its frontmatter. Every other folder, a new one too, is private. For a
+private note Organise goes by the rules, "Clean up" asks the hub's own `FORMAT_MODEL`, and Ask
+names it in `private` for you to open. The weekly fact check reads only private notes, so it too
+stays on `FORMAT_MODEL`.
 
 | setting | default | |
 | --- | --- | --- |
 | `V4ULT_HUB_CLOUD_KEY` | unset | NVIDIA API key; unset or empty: off |
 | `V4ULT_HUB_CLOUD_URL` | `https://integrate.api.nvidia.com/v1` | base of `/chat/completions` |
-| `V4ULT_HUB_CLOUD_MODEL` | `qwen/qwen4-35b-a3b` | |
-| `V4ULT_HUB_CLOUD_BUDGET_S` | `60` | seconds; the local fallback gets what is left of 170 |
+| `V4ULT_HUB_CLOUD_MODEL` | `nvidia/nemotron-3-ultra-550b-a55b` | |
+| `V4ULT_HUB_CLOUD_BUDGET_S` | `60` | seconds a request may take |
 
 Before a note leaves the machine these are swapped for placeholders such as `[person 1]`, and
 swapped back in the answer: names and aliases from `people/`, your names and address from

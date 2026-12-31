@@ -643,7 +643,8 @@ def test_add_to_inbox_gives_up_after_nine(env):
 
 
 def test_ask_notes_tool_searches_like_the_dashboard(tmp_path, monkeypatch):
-    from v4ult_hub import ask as ask_module, mcp_server
+    from v4ult_hub import ask as ask_module
+    from v4ult_hub import mcp_server
 
     seen = []
     monkeypatch.setattr(

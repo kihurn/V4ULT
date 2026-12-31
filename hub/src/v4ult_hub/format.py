@@ -10,7 +10,6 @@ import hashlib
 import json
 import logging
 import re
-import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Sequence
@@ -18,6 +17,7 @@ from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from itertools import chain, pairwise
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING, Literal
 
 from fastapi import APIRouter, HTTPException
 from fastapi.routing import APIRoute
@@ -31,6 +31,9 @@ from v4ult_hub.layout import Judged, layout_pass
 from v4ult_hub.lexicon import _lines, _scan, replace_file
 from v4ult_hub.vault_layout import MEMORY_FOLDERS, PROFILE
 from v4ult_hub.writer import list_items
+
+if TYPE_CHECKING:  # it imports this module, by way of documents
+    from v4ult_hub.cloud import CloudPlanner
 
 log = logging.getLogger(__name__)
 
@@ -442,7 +445,9 @@ def apply_changes(text: str, changes: list[Change]) -> str:
 # -- the rules, helped by the local model
 
 
-def model_layout(labeller: Labeller) -> Callable[[list[str], str], list[str]]:
+def model_layout(
+    labeller: "Labeller | CloudPlanner",
+) -> Callable[[list[str], str], list[str]]:
     """``lay_out`` with the model's judgment calls; the rules alone where it gives none."""
 
     def layout(lines: list[str], name: str) -> list[str]:
@@ -475,6 +480,7 @@ class FormatBody(BaseModel):
 
 class Changes(BaseModel):
     changes: list[Change]
+    engine: Literal["nvidia", "local", "rules"] = "rules"  # what decided beyond the rules
 
 
 def make_labeller(settings: HubSettings) -> Labeller | None:
@@ -486,19 +492,39 @@ def make_labeller(settings: HubSettings) -> Labeller | None:
     )
 
 
-def format_router(route_class: type[APIRoute], labeller: Labeller | None) -> APIRouter:
-    """``POST /format``, for the dashboard's router. Reads and writes no note."""
+def format_router(
+    route_class: type[APIRoute],
+    labeller: Labeller | None,
+    cloud: "Callable[[], CloudPlanner] | None" = None,
+) -> APIRouter:
+    """``POST /format``, for the dashboard's router. Writes no note. With ``cloud``, the hosted
+    model is asked, except about a private note: that one stays with ``labeller``."""
     api = APIRouter(route_class=route_class)
-    layout = model_layout(labeller) if labeller else lay_out
 
     @api.post("/format")
     def format_note(body: FormatBody) -> Changes:
         if len(body.text) > MAX_CHARS:
             raise HTTPException(413, "note too long to clean up")
         name = PurePosixPath(body.path).stem
+        hosted = None
+        if cloud is not None:
+            try:
+                hosted = cloud()
+                if not hosted.hider.allows(body.path, body.text):
+                    hosted = None
+            except Exception as error:  # noqa: BLE001 - names not read cannot be hidden
+                hosted = None
+                log.warning("format: not using the cloud (%s)", type(error).__name__)
+        model = hosted or labeller
+        layout = model_layout(model) if model else lay_out
         result = format_text(body.text, name=name, layout=layout)
         log.info("format: %d change(s), %d refused", len(result.changes), result.rejected)
-        return Changes(changes=result.changes)
+        engine = "rules"
+        if hosted:
+            engine = "nvidia" if hosted.answered else "rules"
+        elif labeller and result.changes:
+            engine = "local"
+        return Changes(changes=result.changes, engine=engine)
 
     return api
 
@@ -591,47 +617,3 @@ def tidy_assistant(
             log.exception("could not tidy %s", rel)
             result.skipped.append(rel)
     return result
-
-
-class AssistantBatch:
-    """``tidy_assistant`` on its own thread, with the hub's indexer, one run at a time."""
-
-    def __init__(
-        self, settings: HubSettings, indexer: Indexer, clock: Callable[[], float] = time.time
-    ) -> None:
-        self._settings, self._indexer, self._clock = settings, indexer, clock
-        self._running = threading.Lock()
-
-    def start(self) -> threading.Thread | None:
-        """Tidy in the background; None if a run is still going."""
-        if not self._running.acquire(blocking=False):
-            return None
-        try:
-            # Daemon: a long run must not hold up the hub's exit; each write is atomic.
-            thread = threading.Thread(target=self._run, name="assistant-tidy", daemon=True)
-            thread.start()
-        except BaseException:
-            self._running.release()
-            raise
-        return thread
-
-    def _run(self) -> None:
-        try:
-            s = self._settings
-            result = tidy_assistant(
-                s.vault_path,
-                s.data_dir,
-                self._indexer,
-                grace_s=s.human_edit_grace_s,
-                clock=self._clock,
-            )
-            log.info(
-                "Assistant/ tidy-up: %d changed, %d unchanged, %d skipped",
-                len(result.changed),
-                len(result.unchanged),
-                len(result.skipped),
-            )
-        except Exception:
-            log.exception("the Assistant/ tidy-up failed")
-        finally:
-            self._running.release()

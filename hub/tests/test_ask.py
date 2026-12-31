@@ -2,7 +2,6 @@ import os
 from types import SimpleNamespace
 
 import pytest
-
 from test_dashboard_api import AUTH, Env
 
 from v4ult_hub import ask
@@ -109,7 +108,13 @@ def test_ask_route_with_a_model(tmp_path):
     (env.vault / "Notes/Tea.md").write_text("oolong tea")
     env.core.indexer.sync()
     res = env.client(AUTH).post("/app/v1/ask", json={"question": "oolong"})
-    assert res.json() == {"text": "Tea.", "sources": ["Notes/Tea.md"], "used_model": True}
+    assert res.json() == {
+        "text": "Tea.",
+        "sources": ["Notes/Tea.md"],
+        "used_model": True,
+        "private": [],
+        "engine": "local",
+    }
 
 
 def test_profile_symlink_out_of_vault_not_read(tmp_path):

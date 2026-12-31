@@ -69,16 +69,25 @@ class HubCore:
         # Set by build() for a real hub; None (no re-ranking) in tests that wire a core by hand.
         self.reranker: Reranker | None = None
         from v4ult_hub.ask import asker_for
-        from v4ult_hub.dashboard_api import organiser_for  # it imports this module
+        from v4ult_hub.dashboard_api import cloud_for, organiser_for  # it imports this module
         from v4ult_hub.format import make_labeller
 
         # One of each: their locks make Clean up, Organise and the weekly pass take turns.
         self.labeller = make_labeller(settings)
-        self.organiser = organiser_for(settings) or self.labeller
-        self.asker = asker_for(settings)
+        # With the hosted model set, Organise and Ask use it or no model at all. ``labeller``
+        # stays for private notes and the fact check, which are never sent.
+        self.cloud = cloud_for(settings)
+        self.organiser = None if self.cloud else organiser_for(settings) or self.labeller
+        self.asker = None if self.cloud else asker_for(settings)
         self.autofile = Autofile(settings, indexer, documents, embedder, clock)
         self.cleanup = Cleanup(
-            settings, indexer, documents, clock, inbox, self.organiser, self.autofile
+            settings,
+            indexer,
+            documents,
+            clock,
+            inbox,
+            self.labeller if self.cloud else self.organiser,
+            self.autofile,
         )
         self.calendar = ICloudCalendar.from_settings(settings, clock)
         self.planner = Planner(settings.data_dir / "planner.sqlite", self.calendar, clock)
