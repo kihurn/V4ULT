@@ -22,6 +22,7 @@ from urllib.parse import unquote
 from fastapi import APIRouter
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
+from va_contracts.hub import NoteType
 
 from v4ult_hub import conflicts, vaultio
 from v4ult_hub.autolink import _AFTER, _BEFORE, _LINK_SYNTAX, _LINKS, _MIN_NAME, _PROTECTED
@@ -31,10 +32,11 @@ from v4ult_hub.dashboard_models import DeleteBody
 from v4ult_hub.documents import DocumentWriter, checkboxes
 from v4ult_hub.indexer import Indexer, is_conflict, is_ignored
 from v4ult_hub.notes import extract_links, fold_name, link_stem, strip_links, visible
-from v4ult_hub.vault_layout import INBOX, PROFILE, is_memory
+from v4ult_hub.vault_layout import INBOX, MEMORY_FOLDERS, PROJECTS, is_memory
 from v4ult_hub.writer import normalize_fact
 
-if TYPE_CHECKING:  # inbox imports this module
+if TYPE_CHECKING:  # inbox and autofile import this module
+    from v4ult_hub.autofile import Autofile
     from v4ult_hub.inbox import Inbox
     from v4ult_hub.labels import Labeller
 
@@ -50,7 +52,7 @@ _BREAK = re.compile(r"([-*])(?:[ \t]*\1){2,}[ \t]*")  # a thematic break, not a 
 Kind = Literal[
     "reminder_mismatch",
     "broken_link",
-    "link_suggestion",
+    "link_suggestion",  # no longer reported: ``autofile`` adds these links itself
     "empty_note",
     "sync_conflict",
     "duplicate_fact",
@@ -80,6 +82,12 @@ _MD_LINK = re.compile(
     r"(?:\]\(|^[ \t]*\[[^\]\n]*\]:)[ \t]*(?:<([^<>\n]*)>|((?:[^()\n]|\([^()\n]*\))*))",
     re.MULTILINE,
 )
+# The folders whose notes are linked wherever they are named.
+_LINK_TARGETS = frozenset(
+    {PROJECTS, MEMORY_FOLDERS[NoteType.person], MEMORY_FOLDERS[NoteType.place]}
+)
+# A capital means nothing at the start of a sentence, so a plain name needs a word before it.
+_MID_SENTENCE = re.compile(r"[\w,)] $")
 _BLANK_LINES = re.compile(r"\n[ \t\r\0]*(?=\n)")
 # Where a suggestion must not go, besides code: autolink's set, math, and what stands
 # in brackets, a link destination included.
@@ -234,7 +242,7 @@ def _prose(text: str, inline: re.Pattern) -> str:
 # -- the checks
 
 
-def _item(kind: Kind, rel: str, detail: str, fixable: bool) -> Item:
+def make_item(kind: Kind, rel: str, detail: str, fixable: bool) -> Item:
     key = json.dumps([kind, rel, detail]).encode()
     return Item(
         id=hashlib.sha256(key).hexdigest()[:16],
@@ -249,7 +257,7 @@ def _item(kind: Kind, rel: str, detail: str, fixable: bool) -> Item:
 def check_note(rel: str, text: str, names: Names) -> list[Found]:
     original = (_SYNCTHING if is_conflict(rel) else _COPY).sub("", rel)
     if original != rel:
-        return [Found(_item("sync_conflict", rel, f"conflict copy of {original}", False))]
+        return [Found(make_item("sync_conflict", rel, f"conflict copy of {original}", False))]
     found = _broken_links(rel, text, names)
     if is_memory(rel):
         return found + _duplicate_facts(rel, text)
@@ -263,9 +271,8 @@ def check_note(rel: str, text: str, names: Names) -> list[Found]:
     if rel.startswith("Tasks/") or meta.get("type") == "task":
         found += _reminder_mismatch(rel, text, meta)
     elif _is_empty(rel, head, meta, body) and not _linked_elsewhere(rel, names):
-        found.append(Found(_item("empty_note", rel, "no text", True)))
-        return found
-    return found + _link_suggestions(rel, text, names)
+        found.append(Found(make_item("empty_note", rel, "no text", True)))
+    return found
 
 
 def _bullets(text: str):
@@ -298,7 +305,7 @@ def _duplicate_facts(rel: str, text: str) -> list[Found]:
         fixed = text
         for start, end in reversed(spans):
             fixed = fixed[:start] + fixed[end:]
-        item = _item("duplicate_fact", rel, fact, True)
+        item = make_item("duplicate_fact", rel, fact, True)
         found.append(Found(item.model_copy(update={"detail": shown[fact]}), fixed))
     return found
 
@@ -322,10 +329,14 @@ def _qualifies(stem: str) -> bool:
     )
 
 
-def _suggestable(path: str) -> bool:
-    if _COPY.search(path):
-        return False
-    return not _is_assistant(path) and path != PROFILE
+def _linkable(path: str) -> bool:
+    """A page about one named thing. A name like README or MCP never says which note is meant."""
+    return path.split("/")[0] in _LINK_TARGETS and not _COPY.search(path)
+
+
+def _is_plain_name(stem: str) -> bool:
+    """One capitalised word, such as a first name: it can also be an ordinary word."""
+    return len(stem) >= _MIN_NAME and stem.isalpha() and stem[0].isupper() and stem[1:].islower()
 
 
 def _linked(text: str) -> set[str]:
@@ -354,11 +365,12 @@ def _add_canvas_links(names: Names, rel: str, path: Path) -> None:
         log.warning("could not read the links of %s", rel)
 
 
-def _link_suggestions(rel: str, text: str, names: Names) -> list[Found]:
+def link_candidates(rel: str, text: str, names: Names) -> list[Found]:
+    """Each project, person or place ``text`` names without linking it, with the link added."""
     chars = list(_prose(text, _NO_LINK))
     for start, line in _lines(text):
         rest = _LINKS.sub("", line)
-        if _SKIP_LINE.match(line) or "[[" in rest or "]]" in rest:  # or a half-typed link
+        if _SKIP_LINE.match(rest) or "[[" in rest or "]]" in rest:  # or a half-typed link
             _blank(chars, start, start + len(line))
     prose = "".join(chars)
     folded, linked = text.casefold(), _linked(text)
@@ -367,13 +379,17 @@ def _link_suggestions(rel: str, text: str, names: Names) -> list[Found]:
     # Longest first: a longer title claims its text even if it cannot be suggested.
     for paths in sorted(names.stems.values(), key=lambda p: -len(PurePosixPath(p[0]).stem)):
         stem = PurePosixPath(paths[0]).stem
-        if not _qualifies(stem) or stem.casefold() not in folded:
+        plain = _is_plain_name(stem) and len(paths) == 1 and _linkable(paths[0])
+        if not (plain or _qualifies(stem)) or stem.casefold() not in folded:
+            continue
+        # "Melt the butter" and "the melt": the word is in use as a word here.
+        if plain and re.search(_BEFORE + re.escape(stem.lower()) + _AFTER, prose):
             continue
         # A name two notes share would not say which is meant.
         wanted = (
             len(paths) == 1
             and paths[0] != rel
-            and _suggestable(paths[0])
+            and _linkable(paths[0])
             and fold_name(stem) not in linked
         )
         # One word that qualifies by a capital or digit is also an ordinary word
@@ -382,6 +398,8 @@ def _link_suggestions(rel: str, text: str, names: Names) -> list[Found]:
         for match in re.finditer(_BEFORE + re.escape(stem) + _AFTER, prose, case):
             start, end = match.span()
             if any(start < stop and begin < end for begin, stop in taken):
+                continue
+            if plain and not _MID_SENTENCE.search(prose, 0, start):
                 continue
             taken.append((start, end))
             if not wanted:
@@ -392,7 +410,7 @@ def _link_suggestions(rel: str, text: str, names: Names) -> list[Found]:
             # The text must read as before: only brackets were added.
             if strip_links(fixed) == strip_links(text):
                 detail = f"{stem} -> {paths[0]}"
-                found.append(Found(_item("link_suggestion", rel, detail, True), fixed))
+                found.append(Found(make_item("link_suggestion", rel, detail, True), fixed))
                 wanted = False
     return found
 
@@ -424,7 +442,7 @@ def _reminder_mismatch(rel: str, text: str, meta: dict) -> list[Found]:
     at = lines[number][0] + len(marker) + 1  # the character between the brackets
     detail = f"status is {status}, first checkbox is {'ticked' if ticked else 'open'}"
     fixed = text[:at] + ("x" if done else " ") + text[at + 1 :]
-    return [Found(_item("reminder_mismatch", rel, detail, True), fixed)]
+    return [Found(make_item("reminder_mismatch", rel, detail, True), fixed)]
 
 
 def _linked_elsewhere(rel: str, names: Names) -> bool:
@@ -461,16 +479,28 @@ def _broken_links(rel: str, text: str, names: Names) -> list[Found]:
         )
 
     return [
-        Found(_item("broken_link", rel, f"[[{target}]]", False))
+        Found(make_item("broken_link", rel, f"[[{target}]]", False))
         for target in extract_links(_prose(text, _CODE))
         if leads_nowhere(target)
     ]
+
+
+class Done(BaseModel):
+    """A change ``autofile`` made by itself."""
+
+    id: str
+    at: str  # ISO 8601 with offset
+    kind: Literal["link", "subject", "move"]
+    path: str
+    title: str
+    detail: str
 
 
 class Report(BaseModel):
     generated_at: str | None = None  # ISO 8601 with offset; None before the first run
     running: bool = False
     items: list[Item] = []
+    done: list[Done] = []  # newest first
 
 
 class Result(BaseModel):
@@ -498,6 +528,7 @@ class Cleanup:
         clock: Callable[[], float] = time.time,
         inbox: "Inbox | None" = None,
         labeller: "Labeller | None" = None,
+        autofile: "Autofile | None" = None,
     ) -> None:
         self._vault = settings.vault_path
         self._data = settings.data_dir / "cleanup"  # not in the vault: nothing to sync
@@ -506,6 +537,7 @@ class Cleanup:
         self._writer = writer
         self._inbox = inbox
         self._labeller = labeller
+        self._autofile = autofile
         self._docs = DashboardDocs(self._vault, indexer, writer, clock)
         self._clock = clock
         self._running = threading.Lock()
@@ -537,6 +569,11 @@ class Cleanup:
             with self._files:
                 self._applied.clear()
             started = datetime.fromtimestamp(self._clock()).astimezone()
+            if self._autofile:  # first, so that the report is about the notes as it leaves them
+                try:
+                    self._autofile.run(self._dismissed())
+                except Exception:
+                    log.exception("could not file and link the notes")
             notes, names = scan(self._vault)
             items: list[Item] = []
             facts: dict[str, list[str]] = {}
@@ -577,7 +614,7 @@ class Cleanup:
         norm = lambda fact: " ".join(normalize_fact(fact).split())
         found = []
         for rel, a, b in pairs:
-            item = _item("fact_conflict", rel, json.dumps(sorted([norm(a), norm(b)])), False)
+            item = make_item("fact_conflict", rel, json.dumps(sorted([norm(a), norm(b)])), False)
             found.append(item.model_copy(update={"detail": f"{a} / {b}"}))
         return found
 
@@ -598,7 +635,9 @@ class Cleanup:
         if not old:
             return []
         # The id leaves the count out: a dismissed item stays dismissed.
-        return [_item("inbox_waiting", INBOX, "", False).model_copy(update={"detail": str(old)})]
+        return [
+            make_item("inbox_waiting", INBOX, "", False).model_copy(update={"detail": str(old)})
+        ]
 
     # -- what the user sees and ticks
 
@@ -606,10 +645,24 @@ class Cleanup:
         running = self._running.locked()  # first: a check that ends now has saved
         with self._files:
             report = Report.model_validate(self._load("report.json", {}))
-            dismissed = set(self._load("dismissed.json", []))
+        dismissed = self._dismissed()
         report.running = running
-        report.items = [item for item in report.items if item.id not in dismissed]
+        report.items = [
+            item
+            for item in report.items
+            if item.id not in dismissed and item.kind != "link_suggestion"  # an older report's
+        ]
+        report.done = self._autofile.done() if self._autofile else []
         return report
+
+    def _dismissed(self) -> set[str]:
+        with self._files:
+            return set(self._load("dismissed.json", []))
+
+    def undo(self, ids: list[str]) -> list[Result]:
+        if not self._autofile:
+            return [Result(id=id, status="failed", detail="nothing to undo") for id in ids]
+        return self._autofile.undo(ids)
 
     def dismiss(self, ids: list[str]) -> None:
         with self._files:
@@ -774,6 +827,10 @@ def cleanup_router(cleanup: Cleanup, route_class: type[APIRoute]) -> APIRouter:
     @api.post("/apply")
     def apply(body: Ids) -> Results:
         return Results(results=cleanup.apply(body.ids))
+
+    @api.post("/undo")
+    def undo(body: Ids) -> Results:
+        return Results(results=cleanup.undo(body.ids))
 
     @api.post("/dismiss", status_code=204)
     def dismiss(body: Ids) -> None:

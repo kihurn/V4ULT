@@ -21,6 +21,7 @@ from va_contracts.session import SessionIngest, SessionIngestResponse
 
 from v4ult_hub import vaultio
 from v4ult_hub.access_log import AccessLog
+from v4ult_hub.autofile import Autofile
 from v4ult_hub.calendar import ICloudCalendar
 from v4ult_hub.cleanup import Cleanup
 from v4ult_hub.config import HubSettings
@@ -75,7 +76,10 @@ class HubCore:
         self.labeller = make_labeller(settings)
         self.organiser = organiser_for(settings) or self.labeller
         self.asker = asker_for(settings)
-        self.cleanup = Cleanup(settings, indexer, documents, clock, inbox, self.organiser)
+        self.autofile = Autofile(settings, indexer, documents, embedder, clock)
+        self.cleanup = Cleanup(
+            settings, indexer, documents, clock, inbox, self.organiser, self.autofile
+        )
         self.calendar = ICloudCalendar.from_settings(settings, clock)
         self.planner = Planner(settings.data_dir / "planner.sqlite", self.calendar, clock)
         # The server points this at its watcher thread.

@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from v4ult_hub import cleanup
-from v4ult_hub.cleanup import check_note, scan
+from v4ult_hub.cleanup import check_note, link_candidates, scan
 from v4ult_hub.config import HubSettings
 from v4ult_hub.core import HubCore
 from v4ult_hub.dashboard_api import create_dashboard_app
@@ -186,12 +186,13 @@ def test_ids_are_stable_and_distinct(tmp_path):
     assert one.item.id == same.item.id != other.item.id
 
 
-# -- link_suggestion
+# -- link_candidates
 
 
 def suggest(root, text, *titles, rel="Notes/Mine.md"):
-    files = {rel: text} | {t if "/" in t else f"Notes/{t}.md": "x" for t in titles}
-    return check(root, files, rel, "link_suggestion")
+    files = {rel: text} | {t if "/" in t else f"projects/{t}.md": "x" for t in titles}
+    _, names = vault_with(root, files)
+    return link_candidates(rel, text, names)
 
 
 @pytest.mark.parametrize(
@@ -203,7 +204,6 @@ def suggest(root, text, *titles, rel="Notes/Mine.md"):
         ("ITS65504", True),
         ("iPhone", True),
         ("assignment", False),
-        ("Questions", False),
         ("AI", False),  # under three characters
     ],
 )
@@ -216,7 +216,7 @@ def test_suggestion_wraps_the_one_phrase(tmp_path):
     text = head + "See Project Ideas, then\nProject Ideas  \r\n"
     [hit] = suggest(tmp_path, text, "Project Ideas")
     assert hit.item.fixable
-    assert hit.item.detail == "Project Ideas -> Notes/Project Ideas.md"
+    assert hit.item.detail == "Project Ideas -> projects/Project Ideas.md"
     assert hit.fixed == text.replace("See Project Ideas", "See [[Project Ideas]]")
 
 
@@ -273,28 +273,48 @@ def test_suggestion_in_ordinary_text(tmp_path, text):
     assert hit.fixed == text.replace("SSS", "[[SSS]]")
 
 
-@pytest.mark.parametrize("link", ["[[SSS]]", "[[sss|it]]", "![[SSS]]", "[[Notes/SSS#a]]"])
+@pytest.mark.parametrize("link", ["[[SSS]]", "[[sss|it]]", "![[SSS]]", "[[projects/SSS#a]]"])
 def test_already_linked_note_is_left(tmp_path, link):
     assert suggest(tmp_path, f"SSS and {link}\n", "SSS") == []
 
 
 def test_no_suggestion_to_itself_or_to_a_shared_name(tmp_path):
-    assert suggest(tmp_path, "SSS\n", rel="Notes/SSS.md") == []
-    assert suggest(tmp_path / "b", "CVNLP\n", "Notes/CVNLP.md", "Lists/CVNLP.md") == []
+    assert suggest(tmp_path, "SSS\n", rel="projects/SSS.md") == []
+    assert suggest(tmp_path / "b", "CVNLP\n", "projects/CVNLP.md", "Lists/CVNLP.md") == []
 
 
 def test_longer_title_claims_its_text(tmp_path):
     text = "Project Ideas 2026\n"
     [hit] = suggest(tmp_path, text, "Project Ideas", "Project Ideas 2026")
     assert hit.fixed == "[[Project Ideas 2026]]\n"
-    own = "Notes/Project Ideas 2026.md"
+    own = "projects/Project Ideas 2026.md"
     assert suggest(tmp_path / "b", text, "Project Ideas", rel=own) == []
 
 
-def test_assistant_is_no_source_and_only_memory_is_a_target(tmp_path):
-    assert suggest(tmp_path, "SSS\n", "SSS", rel="people/Mum.md") == []
-    assert suggest(tmp_path / "b", "CS50\n", "Assistant/Sessions/CS50.md") == []
+def test_only_projects_people_and_places_are_targets(tmp_path):
+    assert suggest(tmp_path / "a", "CS50\n", "Assistant/Sessions/CS50.md") == []
+    assert suggest(tmp_path / "b", "README and MCP\n", "README.md", "Notes/MCP.md") == []
     assert suggest(tmp_path / "c", "CS50\n", "places/CS50.md")
+
+
+@pytest.mark.parametrize(
+    ("text", "links"),
+    [
+        ("I asked Melt to try\n", True),
+        ("so, Melt it is\n", True),
+        ("Melt the butter\n", False),
+        ("Stir. Melt the butter\n", False),
+        ("- Melt it\n", False),
+        ("the MELT\n", False),
+        ("use Melt to melt it\n", False),  # the word is used as a word too
+        ("Melt is my app. I like Melt a lot\n", True),
+    ],
+)
+def test_a_plain_name_is_linked_only_where_it_is_a_name(tmp_path, text, links):
+    hits = suggest(tmp_path, text, "Melt")
+    assert bool(hits) is links
+    if links:
+        assert hits[0].fixed.replace("[[Melt]]", "Melt") == text
 
 
 def test_conflict_copies_are_no_target(tmp_path):
@@ -496,16 +516,6 @@ def test_apply_fixes_both_directions_and_logs(hub):
     assert hub.apply(a) == [(a.id, "stale")]
 
 
-def test_apply_two_links_in_one_note(hub):
-    hub.write("Notes/SSS.md", "x")
-    hub.write("Notes/CVNLP.md", "x")
-    hub.write("Notes/Mine.md", "SSS and CVNLP\r\n")
-    hub.run()  # keyed by kind and path: both suggestions share them
-    items = hub.cleanup.report().items
-    assert [status for _, status in hub.apply(*items)] == ["applied", "applied"]
-    assert hub.text("Notes/Mine.md") == "[[SSS]] and [[CVNLP]]\r\n"
-
-
 def test_apply_deletes_an_empty_note_to_the_trash(hub):
     hub.write("Notes/Idea.md", "# Idea\n")
     [item] = hub.run().values()
@@ -520,8 +530,6 @@ def test_apply_deletes_an_empty_note_to_the_trash(hub):
     [
         ("Tasks/A.md", task("done", " "), task("done", "x")),  # fixed elsewhere
         ("Tasks/A.md", task("done", " "), task("in_progress", "x")),  # another mismatch
-        ("Notes/Mine.md", "SSS\n", "`SSS`\n"),
-        ("Notes/Mine.md", "SSS\n", "[[SSS]]\n"),
         ("Notes/Idea.md", "", "now with text\n"),
         ("Notes/Idea.md", "", None),
     ],
@@ -535,15 +543,6 @@ def test_a_stale_item_changes_nothing(hub, rel, before, after):
     if after is not None:
         assert hub.text(rel) == after
     assert "cleanup" not in changelog(hub)
-
-
-def test_suggestion_is_stale_once_its_target_is_gone(hub):
-    hub.write("Notes/SSS.md", "x")
-    hub.write("Notes/Mine.md", "SSS\n")
-    [item] = hub.run().values()
-    (hub.vault / "Notes/SSS.md").unlink()
-    assert hub.apply(item) == [(item.id, "stale")]
-    assert hub.text("Notes/Mine.md") == "SSS\n"
 
 
 @pytest.mark.parametrize(("rel", "text"), [("Tasks/A.md", task("done", " ")), ("Idea.md", "")])
@@ -612,7 +611,7 @@ def test_routes(hub):
     hub.write("Notes/Bad.md", "[[Gone]]\n")
     api = client(hub, {"Tailscale-User-Login": OWNER})
     url = "/app/v1/cleanup"
-    assert api.get(url).json() == {"generated_at": None, "running": False, "items": []}
+    assert api.get(url).json() == {"generated_at": None, "running": False, "items": [], "done": []}
     assert api.post(f"{url}/run").status_code == 202
     deadline = time.monotonic() + 5
     while api.get(url).json()["running"] and time.monotonic() < deadline:
@@ -737,24 +736,10 @@ def test_apply_scans_the_vault_once(hub, monkeypatch):
     assert len(scans) == 1
 
 
-def test_a_link_applied_first_keeps_its_empty_target(hub):
-    hub.write("Notes/SSS.md", "")
-    hub.write("Notes/Mine.md", "SSS\n")
-    items = hub.run()
-    link = items["link_suggestion", "Notes/Mine.md"]
-    empty = items["empty_note", "Notes/SSS.md"]
-    assert hub.apply(link, empty) == [(link.id, "applied"), (empty.id, "stale")]
-    assert (hub.vault / "Notes/SSS.md").exists()
-
-
-def test_a_link_to_a_note_deleted_just_before_is_stale(hub):
-    hub.write("Notes/SSS.md", "")
-    hub.write("Notes/Mine.md", "SSS\n")
-    items = hub.run()
-    link = items["link_suggestion", "Notes/Mine.md"]
-    empty = items["empty_note", "Notes/SSS.md"]
-    assert hub.apply(empty, link) == [(empty.id, "applied"), (link.id, "stale")]
-    assert hub.text("Notes/Mine.md") == "SSS\n"
+def test_an_older_reports_link_suggestions_are_left_out(hub):
+    old = cleanup.make_item("link_suggestion", "Notes/A.md", "SSS -> projects/SSS.md", True)
+    hub.cleanup._save("report.json", {"generated_at": None, "items": [old.model_dump()]})
+    assert hub.cleanup.report().items == []
 
 
 def test_deleting_a_note_drops_its_other_items(hub):
