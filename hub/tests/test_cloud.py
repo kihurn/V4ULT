@@ -243,6 +243,8 @@ PRIVATE = {
     "a password with is and a colon": ("The password is: hunter9zz", ["hunter9zz"]),
     "a password after a dash": ("password - hunter7zz", ["hunter7zz"]),
     "a street number without a comma": ("at No 4471 Jalan Invented", ["4471"]),
+    "a password away from its word": ("password keeper, Zorblat@4471 it is", ["Zorblat", "4471"]),
+    "a password with no word for it": ("wifi then hunter#22", ["hunter", "22"]),
     "a PIN": ("PIN: 4821", ["4821"]),
     "an api key": ("API key = zzzz-yyyy", ["zzzz-yyyy"]),
     "a long token": ("use a1b2c3d4e5f6g7h8i9j0k1l2 here", ["a1b2c3d4e5f6"]),
@@ -465,6 +467,7 @@ def test_the_dashboard_app_wires_the_cloud_in(tmp_path, vault, server):
 def test_ask_sends_only_open_notes_and_names_the_others(tmp_path, vault, server):
     core, api = app_for(tmp_path, vault, server)
     files = {
+        "README.md": "oolong tea: how this vault works\n",
         "Notes/Tea.md": "oolong tea is what Zorblat likes, ring 012-345 6789\n",
         "people/Zorblat Quenby.md": "- oolong tea secret-fact\n",
         "Notes/Mine.md": "---\nprivate: true\n---\noolong tea hidden-fact\n",
@@ -477,7 +480,7 @@ def test_ask_sends_only_open_notes_and_names_the_others(tmp_path, vault, server)
     def ask(question):
         return api.post("/app/v1/ask", json={"question": question}).json()
 
-    server.raw = reply({"answer": "[person 1] likes oolong.", "sources": [0]})
+    server.raw = reply({"answer": "[person 1], person 1 and person 44 like it.", "sources": [0]})
     got = ask("does Zorblat like oolong tea")
     assert (got["used_model"], got["engine"]) == (True, "nvidia")
     assert got["sources"] == ["Notes/Tea.md"]
@@ -485,7 +488,7 @@ def test_ask_sends_only_open_notes_and_names_the_others(tmp_path, vault, server)
     assert "oolong tea is what" in server.sent
     for secret in ("Zorblat", "345 6789", "secret-fact", "hidden-fact"):
         assert secret not in server.sent
-    assert "[person" not in got["text"]
+    assert got["text"] == "Zorblat, Zorblat and person 44 like it."
 
     (vault / "Notes/Tea.md").unlink()
     core.indexer.sync()
