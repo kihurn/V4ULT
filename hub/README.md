@@ -604,30 +604,6 @@ the rules alone, with no error. The nightly `Assistant/` tidy never asks the mod
 | `V4ULT_HUB_ASK_URL` | empty | Ollama for Ask; empty: `FORMAT_URL` |
 | `V4ULT_HUB_ASK_BUDGET_S` | `90` | seconds a question may wait for the model |
 
-#### Organise with a hosted model
-
-With a key set, `V4ULT_HUB_ORGANISE_MODE=plan` and a note under `Study/`, Organise asks NVIDIA's
-chat API for the plan first, then the local model, then the rules. The result's `engine` says
-which one made it: `nvidia`, `local` or `rules`. Without a key, or for any other note, nothing
-is sent. Clean up, Ask and the weekly pass never use it.
-
-| setting | default | |
-| --- | --- | --- |
-| `V4ULT_HUB_CLOUD_KEY` | unset | NVIDIA API key; unset or empty: off |
-| `V4ULT_HUB_CLOUD_URL` | `https://integrate.api.nvidia.com/v1` | base of `/chat/completions` |
-| `V4ULT_HUB_CLOUD_MODEL` | `qwen/qwen4-35b-a3b` | |
-| `V4ULT_HUB_CLOUD_BUDGET_S` | `60` | seconds; the local fallback gets what is left of 170 |
-
-Before a note leaves the machine these are swapped for placeholders such as `[person 1]`, and
-swapped back in the answer: names and aliases from `people/`, your names and address from
-`me/me.md` (`My name is ...`, `I live at ...`), emails, phone and IC numbers, runs of 7 or more
-digits, street addresses, passwords, keys and tokens, and the value after a label such as
-`Name:`, `Student ID:` or `Lecturer:`. Code blocks and tables are not sent.
-
-This is pattern matching, not a guarantee. A name the vault does not know, in ordinary text,
-goes out as it is; so does a value on the line below its label, a password written without
-`:`, `=` or `is`, and a short ID with letters in it.
-
 Ask (the box on the dashboard's Assistant screen, `POST /app/v1/ask`, and the MCP tool
 `ask_notes(question)`) searches the notes, gives the best 6 hits (plus `me/me.md` for a question
 that says "me", "my" or "I") to the model, and returns `{text, sources, used_model}`. `sources`
@@ -659,6 +635,30 @@ writes to them wait that long.
 
 Use the hub's own data directory, and not while the nightly run is going: the one-at-a-time lock
 is inside the hub. `Assistant/Changelog.md` is left alone, and so are existing list items and `#` titles, which the memory writer matches on.
+
+### Organise with a hosted model
+
+With a key set, `V4ULT_HUB_ORGANISE_MODE=plan` and a note under `Study/`, Organise asks NVIDIA's
+chat API for the plan first, then the local model, then the rules. The result's `engine` says
+which one made it: `nvidia`, `local` or `rules`. Without a key, or for any other note, nothing
+is sent. Clean up, Ask and the weekly pass never use it.
+
+| setting | default | |
+| --- | --- | --- |
+| `V4ULT_HUB_CLOUD_KEY` | unset | NVIDIA API key; unset or empty: off |
+| `V4ULT_HUB_CLOUD_URL` | `https://integrate.api.nvidia.com/v1` | base of `/chat/completions` |
+| `V4ULT_HUB_CLOUD_MODEL` | `qwen/qwen4-35b-a3b` | |
+| `V4ULT_HUB_CLOUD_BUDGET_S` | `60` | seconds; the local fallback gets what is left of 170 |
+
+Before a note leaves the machine these are swapped for placeholders such as `[person 1]`, and
+swapped back in the answer: names and aliases from `people/`, your names and address from
+`me/me.md` (`My name is ...`, `I live at ...`), emails, phone and IC numbers, runs of 7 or more
+digits, street addresses, passwords, keys and tokens, and the value after a label such as
+`Name:`, `Student ID:` or `Lecturer:`. Code blocks and tables are not sent.
+
+This is pattern matching, not a guarantee. A name the vault does not know, in ordinary text,
+goes out as it is, as does one word of a labelled name used alone; so does a value on the line below its label, a password not written right after
+its word with `:`, `=`, `-` or `is` (so `password for wifi: x` and `enable secret x` go out), and a short ID with letters in it.
 
 ## Known contract gap
 

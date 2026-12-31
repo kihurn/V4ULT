@@ -17,9 +17,12 @@ from fastapi.testclient import TestClient
 from v4ult_hub import organise, plan
 from v4ult_hub.cloud import CloudPlanner, Hider
 from v4ult_hub.config import HubSettings
-from v4ult_hub.dashboard_api import cloud_for
+from v4ult_hub.core import HubCore
+from v4ult_hub.dashboard_api import cloud_for, create_dashboard_app
+from v4ult_hub.embed import HashEmbedder
 
 KEY = "test-key-not-real"
+OWNER = "owner@example.com"
 
 NOTE = """network lecture notes
 
@@ -74,6 +77,7 @@ class Server:
                 pass
 
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.httpd.handle_error = lambda *args: None  # the timeout test hangs up early
         self.url = f"http://127.0.0.1:{self.httpd.server_port}/v1"
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
 
@@ -377,6 +381,43 @@ def test_unreadable_names_mean_no_request(tmp_path, vault, server):
     assert (out["engine"], server.bodies) == ("local", [])
 
 
+@pytest.mark.parametrize(
+    "line", ["#" * 200, "-*#" * 2000, "password: " + "*" * 20000, "a." * 20000, "- " * 2000]
+)
+def test_a_banner_line_does_not_stall_the_hider(vault, line):
+    hider, started = Hider(vault), time.monotonic()
+    hider.hide(line)
+    assert time.monotonic() - started < 5
+
+
+@pytest.mark.parametrize("front", ["---\naliases: [Zee-Q\n---\n", "---\naliases: [Zee-Q]\n"])
+def test_broken_frontmatter_means_no_request(tmp_path, vault, server, front):
+    (vault / "people" / "Broken.md").write_text(front, encoding="utf-8")
+    out = post(client(tmp_path, vault, server))
+    assert (out["engine"], server.bodies) == ("local", [])
+
+
+@pytest.mark.parametrize("line", ["[phone 0123456789]", "[number 900101145678]"])
+def test_a_note_cannot_fake_a_placeholder(tmp_path, vault, server, line):
+    planner = CloudPlanner(server.url, KEY, "m", Hider(vault), tmp_path / "data")
+    planner.ask_json(
+        "v", "s", f"b1| {line}", {}, num_ctx=1, num_predict=9, deadline=planner.deadline(5)
+    )
+    assert line.split()[1][:-1] not in server.sent
+
+
+def test_the_dashboard_app_wires_the_cloud_in(tmp_path, vault, server):
+    s = settings(
+        tmp_path, vault, organise_mode="plan", cloud_key=KEY, cloud_url=server.url, format_model=""
+    )
+    app = create_dashboard_app(HubCore.build(s, HashEmbedder()), OWNER, None)
+    api = TestClient(app, client=("127.0.0.1", 50000), headers={"Tailscale-User-Login": OWNER})
+    post(api, path="Notes/net.md", route="/app/v1/organise")
+    assert server.bodies == []
+    assert post(api, route="/app/v1/organise")["engine"] == "nvidia"
+    assert len(server.bodies) == 1
+
+
 def test_nothing_private_is_logged(tmp_path, vault, server, caplog):
     caplog.set_level(logging.DEBUG)
     text = NOTE + "Zorblat uses password: hunter2zz\n"
@@ -385,5 +426,7 @@ def test_nothing_private_is_logged(tmp_path, vault, server, caplog):
         post(client(tmp_path, vault, server), text=text + f"case {len(server.bodies)}\n")
     s = settings(tmp_path, vault, cloud_key="bad\nkey-secret", cloud_url=server.url)
     organise.organise_text(NOTE + "other\n", Local(), mode="plan", cloud=cloud_for(s)())
+    server.raw, server.heading = None, "Zorblat left early"  # repeats a line: the lock fails
+    post(client(tmp_path, vault, server), text=text + "Zorblat left early today ok then now so\n")
     for secret in (KEY, "key-secret", "Zorblat", "hunter2zz", "[person", "router sends"):
         assert secret not in caplog.text

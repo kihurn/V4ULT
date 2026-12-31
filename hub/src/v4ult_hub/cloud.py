@@ -20,8 +20,8 @@ from pathlib import Path
 import requests
 
 from v4ult_hub.lexicon import replace_file
-from v4ult_hub.notes import parse_note
 from v4ult_hub.vault_layout import MEMORY_FOLDERS, PROFILE
+from v4ult_hub.vaultio import FrontmatterError, load_frontmatter, split_note
 
 log = logging.getLogger(__name__)
 
@@ -31,7 +31,7 @@ LEFTOVER = re.compile(r"\b(?:person|email|phone|number|address|secret)[ _]\d+\b"
 
 # No pattern may use \s: a match must never run across the lines of a message.
 _LABELLED = re.compile(
-    r"(?im)(?:^|\|)[ \t]*(?:TITLE:[ \t]*)?(?:(?:[-*+>]|#{1,6}|\d{1,3}[.)]|\[[ x]\])[ \t]*)*"
+    r"(?im)(?:^|\|)[ \t]*(?:TITLE:[ \t]*)?(?:(?:[-*+>#]|\d{1,3}[.)]|\[[ x]\])[ \t]*)*"
     r"(?:\*\*|__)?[ \t]*"
     r"(?P<label>student[ \t]+name|name|student[ \t]+id|id[ \t]+no\.?|matric[ \t]+no\.?|lecturer"
     r"|tutor|prepared[ \t]+by|submitted[ \t]+by|group[ \t]+members|address)"
@@ -42,13 +42,13 @@ _SECRET = re.compile(
     r"(?i)(?<![a-z])(?:password|passwd|pwd|passcode|pin|token|secret|api[ _-]?key)s?"
     r"(?![a-z])[\"'*_]*[ \t]*"
     # After ":" or "=" the rest of the line (a passphrase has spaces); after "is" one word.
-    r"(?:(?:[:=|]|(?<=[ \t])-(?=[ \t]))[ \t*\"']*(?P<line>[^\n]*[^ \t\n*\"'|.,;])"
+    r"(?:(?:[:=|]|(?<=[ \t])-(?=[ \t]))[ \t*\"']*+(?P<line>[^\n]*[^ \t\n*\"'|.,;])"
     r"|\bis\b[ \t*\"':=]*(?P<word>[^ \t\n\"']*[^ \t\n\"'.,;*]))"
 )
 _URL_LOGIN = re.compile(r"://([^/ \t\n:@]+:[^/ \t\n@]+)@")
 _KEY_PREFIX = re.compile(r"\b(?:sk-|ghp_|nvapi-|AKIA)[A-Za-z0-9_-]{4,}")
 _TOKEN = re.compile(r"(?<![\w+/=-])(?=[\w+/=-]*[A-Za-z])(?=[\w+/=-]*\d)[A-Za-z0-9_+/=-]{20,}")
-_EMAIL = re.compile(r"[\w.+%-]+@[\w-]+(?:\.[\w-]+)+")
+_EMAIL = re.compile(r"(?<![\w.+%-])[\w.+%-]+@[\w-]+(?:\.[\w-]+)+")
 _PHONE = re.compile(
     r"\+\d{1,3}[ -]?\(\d{1,4}\)[ -]?\d{3,4}[ -]?\d{3,4}"
     r"|\(0\d{1,3}\)[ -]?\d{3,4}[ -]?\d{3,4}"
@@ -85,6 +85,17 @@ def _whole(value: str) -> re.Pattern:
     return re.compile(left + body + right, re.IGNORECASE)
 
 
+def _aliases(text: str) -> list[str]:
+    """A person note's other names. Frontmatter that cannot be read raises, never "none"."""
+    head, body = split_note(text)[2:]
+    if head is None:
+        if body.lstrip().startswith("---"):
+            raise FrontmatterError("frontmatter is never closed")
+        return []
+    found = load_frontmatter(head).get("aliases") or []
+    return [str(a) for a in (found if isinstance(found, list) else [found]) if a is not None]
+
+
 class Hider:
     """Swaps private details for placeholders and back. One per organise request: it reads the
     vault when made, and a file it cannot read raises, so that nothing is sent."""
@@ -95,8 +106,7 @@ class Hider:
         self._values: dict[str, str] = {}  # placeholder -> value
         names: set[str] = set()
         for path in sorted((vault / _PEOPLE).rglob("*.md")):
-            note = parse_note(path.name, path.read_text(encoding="utf-8"))
-            names |= {path.stem, *note.aliases}
+            names |= {path.stem, *_aliases(path.read_text(encoding="utf-8"))}
         address: set[str] = set()
         profile = vault / PROFILE
         if profile.exists():
@@ -154,7 +164,8 @@ class Hider:
         return text
 
     def _hide_once(self, text: str) -> str:
-        done = [m.span() for m in _PLACEHOLDER.finditer(text)]
+        # Only ones issued here: a note's own "[phone 0123456789]" is still a number.
+        done = [m.span() for m in _PLACEHOLDER.finditer(text) if m[0].lower() in self._values]
         merged: list[list] = []  # [start, end, kind], overlaps joined
         for start, end, kind in sorted(self._spans(text), key=lambda s: (s[0], -s[1])):
             if merged and start < merged[-1][1]:
