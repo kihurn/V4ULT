@@ -128,9 +128,10 @@
 .change-before{color:var(--text-faint);font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
 .todo-add{display:flex;align-items:flex-start;gap:12px;flex:1;cursor:pointer}
 .todo-hint{color:var(--text-faint);font-size:12px}
-/* Always in reach, however long the list. */
-.change-actions{position:sticky;bottom:-22px;margin-bottom:-22px;padding:12px 0 22px;background:var(--card-raised)}
-@media(max-width:767px){.change-actions{bottom:calc(-22px - var(--safe-bottom));margin-bottom:calc(-22px - var(--safe-bottom));padding-bottom:calc(22px + var(--safe-bottom))}}
+/* Always in reach: the list is what scrolls, so the buttons need nothing behind them. */
+dialog.modal[open]:has(>.change-actions){display:flex;flex-direction:column}
+.modal:has(>.change-actions)>*,.modal .groups>*{flex:none}
+.modal:has(>.change-actions)>.groups{flex:0 1 auto;min-height:120px;overflow-y:auto;overscroll-behavior:contain;padding:2px 2px 16px;-webkit-mask:linear-gradient(#000 calc(100% - 16px),transparent);mask:linear-gradient(#000 calc(100% - 16px),transparent)}
 
 /* Reminders */
 .quick-add{display:flex;flex-direction:column;gap:2px;padding:6px}
