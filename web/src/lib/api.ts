@@ -35,6 +35,7 @@ export type OrganiseResult = {
   todos: { text: string }[]
   /** Headings the model added in plan mode; absent from an older hub. */
   new_headings?: string[]
+  engine?: 'nvidia' | 'local' | 'rules'
 }
 export type SearchOptions = { k?: number; types?: string[]; folder?: string; expand_links?: boolean }
 
@@ -126,7 +127,10 @@ export async function unsubscribePush(endpoint: string): Promise<void> {
 export const testPush = () => json<{ sent: number; removed: number; failed: number }>(request('push/test', 'POST'))
 
 export type CleanupItem = { id: string; kind: string; path: string; title: string; detail: string; fixable: boolean }
-export type CleanupReport = { generated_at: string | number | null; running: boolean; items: CleanupItem[] }
+/** Something the hub filed or linked by itself; `at` is ISO text. */
+export type CleanupDone = { id: string; at: string; kind: 'link' | 'subject' | 'move'; path: string; title: string; detail: string }
+/** `done` is newest first; an older hub does not send it. */
+export type CleanupReport = { generated_at: string | number | null; running: boolean; items: CleanupItem[]; done?: CleanupDone[] }
 export type CleanupResult = { id: string; status: 'applied' | 'stale' | 'failed'; detail: string }
 
 export const getCleanup = () => json<CleanupReport>(request('cleanup'))
@@ -135,6 +139,8 @@ export async function runCleanup(): Promise<void> {
 }
 export const applyCleanup = async (ids: string[]) =>
   (await json<{ results: CleanupResult[] }>(request('cleanup/apply', 'POST', { ids }))).results
+export const undoCleanup = async (ids: string[]) =>
+  (await json<{ results: CleanupResult[] }>(request('cleanup/undo', 'POST', { ids }))).results
 export async function dismissCleanup(ids: string[]): Promise<void> {
   await request('cleanup/dismiss', 'POST', { ids })
 }

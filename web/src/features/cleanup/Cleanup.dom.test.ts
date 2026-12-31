@@ -18,7 +18,7 @@ const item = (id: string, kind: string, fixable = true) => ({
 })
 const items = [
   item('Alpha', 'reminder_mismatch'),
-  item('Beta', 'link_suggestion'),
+  item('Beta', 'duplicate_fact'),
   item('Gamma', 'empty_note'),
   item('Delta', 'broken_link', false),
 ]
@@ -76,8 +76,8 @@ it('lists items by kind, with a checkbox only where there is a fix, and opens a 
   expect([...host.querySelectorAll('h2')].map((h) => h.textContent)).toEqual([
     'Reminder out of step1',
     'Broken link1',
-    'Link suggestion1',
     'Empty note1',
+    'Repeated fact1',
   ])
   expect(host.querySelectorAll('[role=checkbox]')).toHaveLength(3)
   await act(async () => host.querySelector<HTMLButtonElement>('.reminder-open')!.click())
@@ -313,4 +313,60 @@ it('accept all sends every id', async () => {
   await click('Accept all')
   expect(calls.at(-1)).toEqual({ url: '/app/v1/inbox/accept', body: { ids: ['s1', 's2'] } })
   expect(host.querySelector(GROUP)).toBeNull()
+})
+
+const done = (id: string, kind = 'link') => ({
+  id,
+  at: '2026-12-31T03:00:00+00:00',
+  kind,
+  path: `Notes/${id}.md`,
+  title: id,
+  detail: `filed ${id}`,
+})
+const withDone = (list: unknown[], rows = items) => reply({ generated_at: 1000, running: false, items: rows, done: list })
+const DONE = 'section[aria-label="Done for you"]'
+
+it('has no "Done for you" group with an older hub', async () => {
+  await mount()
+  expect(host.querySelector(DONE)).toBeNull()
+})
+
+it('lists what was done last, ten at first, whatever the kind, and opens a note', async () => {
+  route = () => withDone([done('Alpha', 'new_kind'), ...Array.from({ length: 11 }, (_, i) => done(`n${i}`))])
+  await mount()
+  const group = host.querySelector(DONE)!
+  expect([...host.querySelectorAll('section.group')].at(-1)).toBe(group)
+  expect(group.querySelector('h2')!.textContent).toBe('Done for you12')
+  expect(group.querySelectorAll('li')).toHaveLength(10)
+  expect(group.textContent).toContain('filed Alpha')
+  await act(async () => group.querySelector<HTMLButtonElement>('.reminder-open')!.click())
+  expect(onOpen).toHaveBeenCalledWith('Notes/Alpha.md')
+  await click('Show all')
+  expect(group.querySelectorAll('li')).toHaveLength(12)
+})
+
+it('undoes a row, and says why one stayed', async () => {
+  route = () => withDone([done('Alpha'), done('Beta')])
+  await mount()
+  route = () => reply({ results: [{ id: 'Alpha', status: 'applied', detail: '' }] })
+  await click('Undo Alpha')
+  expect(calls.at(-1)).toEqual({ url: '/app/v1/cleanup/undo', body: { ids: ['Alpha'] } })
+  expect(host.querySelector(DONE)!.textContent).not.toContain('filed Alpha')
+  expect(onChanged).toHaveBeenCalledOnce()
+  route = () => reply({ results: [{ id: 'Beta', status: 'stale', detail: 'the note was edited' }] })
+  await click('Undo Beta')
+  expect(host.querySelector(DONE)!.textContent).toContain('Not undone: the note was edited')
+  expect(button('Undo Beta').disabled).toBe(true)
+  expect(onChanged).toHaveBeenCalledOnce()
+  // The next read of the same check keeps the reason.
+  route = () => withDone([done('Beta')])
+  await act(async () => void document.dispatchEvent(new Event('visibilitychange')))
+  expect(host.textContent).toContain('Not undone: the note was edited')
+})
+
+it('says nothing needs cleaning even with rows done for you', async () => {
+  route = () => withDone([done('Alpha')], [])
+  await mount()
+  expect(host.textContent).toContain('Nothing to clean up')
+  expect(host.querySelector(DONE)).not.toBeNull()
 })

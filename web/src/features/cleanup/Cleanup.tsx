@@ -1,4 +1,4 @@
-import { Check, CircleCheck, Info, RefreshCw, X } from 'lucide-react'
+import { Check, CircleCheck, Info, RefreshCw, Sparkles, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Dialog } from '../../components/Dialog'
 import { DotText } from '../../components/DotText'
@@ -17,12 +17,16 @@ import {
   originalOf,
   savedReport,
   saveReport,
+  undoResults,
+  type Done,
   type Item,
   type Report,
 } from './report'
 
 const POLL_MS = 2500
 const RETRY_MS = 15_000
+/** Rows of "Done for you" shown before "Show all". */
+const DONE_SHOWN = 10
 
 /** One staged change as plain text: what the assistant wants to remember, forget or correct. */
 const stagedWhat = (o: api.StagedOp) =>
@@ -55,6 +59,7 @@ export function Cleanup({
   const [error, setError] = useState('')
   // The ids a bulk dismiss is asking about.
   const [confirming, setConfirming] = useState<string[] | null>(null)
+  const [allDone, setAllDone] = useState(false)
   const [staged, setStaged] = useState<api.Staged[]>([])
   // Why the hub did not apply some staged changes, shown once above the group.
   const [stagedNotice, setStagedNotice] = useState('')
@@ -171,6 +176,20 @@ export function Cleanup({
       setReport((prev) => prev && { ...prev, items: prev.items.filter((i) => !ids.includes(i.id)) })
     })
 
+  const undo = (id: string) =>
+    act(async () => {
+      let results: api.CleanupResult[]
+      try {
+        results = await api.undoCleanup([id])
+      } catch (e) {
+        onChanged() // it may have been undone before the answer was lost
+        throw e
+      }
+      epoch.current++
+      setReport((prev) => prev && undoResults(prev, results))
+      if (results.some((r) => r.status === 'applied')) onChanged()
+    })
+
   /** Accept or reject staged changes, then read the inbox again: the hub decides which stay. */
   const settle = (ids: string[], accept: boolean) =>
     act(async () => {
@@ -259,6 +278,32 @@ export function Cleanup({
     )
   }
 
+  function doneRow(d: Done) {
+    const name = d.title || stem(d.path)
+    const here = have.has(d.path)
+    return (
+      <li key={d.id} className="reminder suggestion staged">
+        <span className="row-lead info-lead done-lead">
+          <Sparkles size={18} strokeWidth={1.75} aria-hidden="true" />
+        </span>
+        <div className="suggestion-main">
+          <button type="button" className="reminder-open" disabled={!here} onClick={() => onOpen(d.path)}>
+            <span className="row-title">{name}</span>
+            <span className="suggestion-detail">{d.detail}</span>
+            {d.problem && <span className="suggestion-problem">{d.problem}</span>}
+            {!here && <span className="suggestion-detail">Not on this device</span>}
+          </button>
+        </div>
+        <div className="staged-actions">
+          <button type="button" className="ghost" aria-label={`Undo ${name}`} disabled={locked || !!d.problem} onClick={() => void undo(d.id)}>
+            Undo
+          </button>
+        </div>
+      </li>
+    )
+  }
+  const done = report?.done ?? []
+
   const assistants = (
     <>
       {stagedNotice && (
@@ -306,7 +351,7 @@ export function Cleanup({
         <h1 className="screen-title">
           <DotText text="Cleanup" />
         </h1>
-        <p className="screen-sub">Suggestions from the nightly vault check, to tick and apply.</p>
+        <p className="screen-sub">Links and study subjects are filed automatically each night. Everything else waits for your tick.</p>
         <div className="check-line">
           <p className="screen-sub" role="status">
             {running ? 'Checking the vault…' : report ? checkedLine(report.generated_at) : offline ? 'Offline' : 'Loading…'}
@@ -350,10 +395,26 @@ export function Cleanup({
             <CircleCheck size={22} aria-hidden="true" />
             <div>
               <p className="all-clear-title">Nothing to clean up</p>
-              <p className="muted">The check looks for sync conflicts, reminders out of step, broken links, missing links, empty notes, and repeated or contradicting facts.</p>
+              <p className="muted">The check looks for sync conflicts, reminders out of step, broken links, empty notes, and repeated or contradicting facts.</p>
             </div>
           </div>
         )
+      )}
+      {done.length > 0 && (
+        <section className="group" aria-label="Done for you">
+          <h2 className="group-label">
+            Done for you
+            <span className="count">{done.length}</span>
+          </h2>
+          <ul className="rows glass card" data-live={live}>
+            {(allDone ? done : done.slice(0, DONE_SHOWN)).map(doneRow)}
+          </ul>
+          {!allDone && done.length > DONE_SHOWN && (
+            <button type="button" className="ghost" onClick={() => setAllDone(true)}>
+              Show all
+            </button>
+          )}
+        </section>
       )}
       {chosen.length > 0 && !offline && (
         <>

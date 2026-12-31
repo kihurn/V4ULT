@@ -1,9 +1,10 @@
 // The nightly vault check's report: grouping, apply results, and the copy kept for offline reading.
-import { ApiError, type CleanupItem, type CleanupReport, type CleanupResult } from '../../lib/api'
+import { ApiError, type CleanupDone, type CleanupItem, type CleanupReport, type CleanupResult } from '../../lib/api'
 
 /** `problem` is what the last apply said about an item that stays in the list. */
 export type Item = CleanupItem & { problem?: string }
-export type Report = Omit<CleanupReport, 'items'> & { items: Item[] }
+export type Done = CleanupDone & { problem?: string }
+export type Report = Omit<CleanupReport, 'items' | 'done'> & { items: Item[]; done?: Done[] }
 
 export const STALE = 'Changed since the check. Run again.'
 
@@ -12,7 +13,6 @@ const LABELS: Record<string, string> = {
   sync_conflict: 'Sync conflict',
   reminder_mismatch: 'Reminder out of step',
   broken_link: 'Broken link',
-  link_suggestion: 'Link suggestion',
   empty_note: 'Empty note',
   duplicate_fact: 'Repeated fact',
   fact_conflict: 'Facts that disagree',
@@ -26,25 +26,40 @@ export function groupItems(items: Item[]): { label: string; items: Item[] }[] {
   return groups.filter((g) => g.items.length)
 }
 
-/** A fresh report keeps what apply said about its items, until a new check replaces it. */
+/** A fresh report keeps what apply and undo said, until a new check replaces it. */
 export function mergeReport(prev: Report | null, next: CleanupReport): Report {
   if (!prev || prev.generated_at !== next.generated_at) return next
-  const problems = new Map(prev.items.map((i) => [i.id, i.problem]))
-  return { ...next, items: next.items.map((i) => (problems.get(i.id) ? { ...i, problem: problems.get(i.id) } : i)) }
+  return { ...next, items: keep(prev.items, next.items), ...(next.done && { done: keep(prev.done ?? [], next.done) }) }
 }
 
-/** Applied items leave; stale and failed ones stay and say why. */
-export function applyResults(report: Report, results: CleanupResult[]): Report {
-  const byId = new Map(results.map((r) => [r.id, r]))
-  const items = report.items.flatMap((item) => {
-    const result = byId.get(item.id)
-    if (!result) return [item]
-    if (result.status === 'applied') return []
-    const problem = result.status === 'stale' ? STALE : `Not applied: ${result.detail || 'the hub gave no reason'}`
-    return [{ ...item, problem }]
-  })
-  return { ...report, items }
+function keep<T extends { id: string; problem?: string }>(prev: T[], next: T[]): T[] {
+  const problems = new Map(prev.map((i) => [i.id, i.problem]))
+  return next.map((i) => (problems.get(i.id) ? { ...i, problem: problems.get(i.id) } : i))
 }
+
+/** Applied rows leave; the others stay and say why. */
+function settle<T extends { id: string; problem?: string }>(rows: T[], results: CleanupResult[], why: (r: CleanupResult) => string): T[] {
+  const byId = new Map(results.map((r) => [r.id, r]))
+  return rows.flatMap((row) => {
+    const result = byId.get(row.id)
+    if (!result) return [row]
+    return result.status === 'applied' ? [] : [{ ...row, problem: why(result) }]
+  })
+}
+
+export const applyResults = (report: Report, results: CleanupResult[]): Report => ({
+  ...report,
+  items: settle(report.items, results, (r) =>
+    r.status === 'stale' ? STALE : `Not applied: ${r.detail || 'the hub gave no reason'}`,
+  ),
+})
+
+export const undoResults = (report: Report, results: CleanupResult[]): Report => ({
+  ...report,
+  done: settle(report.done ?? [], results, (r) =>
+    `Not undone: ${r.detail || (r.status === 'stale' ? 'it changed since' : 'the hub gave no reason')}`,
+  ),
+})
 
 /** The note a conflict copy came from, going by its name; `''` when `path` is not a copy. */
 export function originalOf(path: string): string {
@@ -77,7 +92,8 @@ export function savedReport(): Report | null {
   try {
     const saved = JSON.parse(localStorage.getItem(CACHE) ?? 'null') as Report | null
     // `running` was true only when it was saved.
-    return saved && Array.isArray(saved.items) ? { ...saved, running: false } : null
+    if (!saved || !Array.isArray(saved.items)) return null
+    return { ...saved, running: false, done: Array.isArray(saved.done) ? saved.done : undefined }
   } catch {
     return null
   }

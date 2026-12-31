@@ -239,3 +239,17 @@ it('tracks created to-dos by position, so two with the same text are told apart'
   expect(text).toContain('not added to Reminders: call Sam.')
   expect(text).toContain('Added: call Sam.')
 })
+
+it('Organise says which model sorted the note, and nothing for a hub that does not say', async () => {
+  for (const [engine, line] of [
+    ['nvidia', 'Sorted by NVIDIA. Known private details were hidden first.'],
+    ['local', 'Sorted on your own computers.'],
+    ['rules', 'Sorted by simple rules: no AI model answered.'],
+    [undefined, ''],
+  ]) {
+    reply(200, { ...organised, engine })
+    await open('Organise')
+    expect(host.querySelector('.engine-line')?.textContent ?? '').toBe(line)
+    await click(button('Cancel'))
+  }
+})

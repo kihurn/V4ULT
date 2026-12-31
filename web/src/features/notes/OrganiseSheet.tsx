@@ -15,6 +15,13 @@ type Result =
   | { state: 'ready'; doc: EditorState['doc']; from: number; organised: OrganiseResult }
   | { state: 'error'; message: string; final?: boolean }
 
+/** Which model the hub sorted with; an older hub does not say. */
+const ENGINES = {
+  nvidia: 'Sorted by NVIDIA. Known private details were hidden first.',
+  local: 'Sorted on your own computers.',
+  rules: 'Sorted by simple rules: no AI model answered.',
+}
+
 const MOVED = 'The note changed since this preview. Run Organise again.'
 
 /** A line holding a CR or LF is a mixed-endings note (or a stray CR): its breaks would not survive the rewrite. */
@@ -147,6 +154,9 @@ export function OrganiseSheet({
         <p className="error-line" role="alert">
           {note}
         </p>
+      )}
+      {ready?.organised.engine && (
+        <p className="muted engine-line">{ENGINES[ready.organised.engine]}</p>
       )}
       {empty && !note && (
         <p className="muted" role="status">
