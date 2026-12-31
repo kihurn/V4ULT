@@ -124,7 +124,7 @@ export function NoteList({
                   label={<span className="subject-name">{label}</span>}
                   end={<span className="count">{section.length}</span>}
                   // A note just made is never hidden in a closed group.
-                  open={!closedHere.includes(key) || section.some(blankDraft)}
+                  open={!closedHere.includes(key) || section.some((d) => d.draft)}
                   onToggle={(on) => toggle(key, on)}
                 >
                   {rows}

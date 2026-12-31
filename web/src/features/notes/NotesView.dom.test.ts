@@ -216,3 +216,23 @@ it('sets the open note\'s subject through the editor', async () => {
   root = createRoot(host)
   await vi.waitFor(async () => expect((await store.get('Study/b.md'))!.text).toBe('---\nsubject: Maths\n---\nb'))
 })
+
+it('keeps a long existing subject whole when it is picked', async () => {
+  const long = 'Comparative constitutional systems and their history'
+  const own = `---\nsubject: ${long}\n---\na`
+  await store.create('Study/a.md', own)
+  await store.create('Study/b.md', 'b')
+  const press = (el: HTMLElement) => act(async () => el.click())
+  const pickOn = async (path: string) => {
+    await act(async () => root.render(createElement(Notes, await subjectProps(path))))
+    await press(host.querySelector<HTMLElement>('[aria-label="Note menu"]')!)
+    await press(named('Move to folder'))
+    await press(host.querySelector<HTMLElement>('[aria-label="Subject"] button')!)
+    act(() => root.unmount())
+    root = createRoot(host)
+  }
+  await pickOn('Study/b.md')
+  await vi.waitFor(async () => expect((await store.get('Study/b.md'))!.text).toBe(`---\nsubject: ${long}\n---\nb`))
+  await pickOn('Study/a.md')
+  expect((await store.get('Study/a.md'))!.text).toBe(own)
+})

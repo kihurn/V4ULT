@@ -155,7 +155,7 @@ export function OrganiseSheet({
           {note}
         </p>
       )}
-      {ready?.organised.engine && (
+      {ready?.organised.engine && ENGINES[ready.organised.engine] && (
         <p className="muted engine-line">{ENGINES[ready.organised.engine]}</p>
       )}
       {empty && !note && (

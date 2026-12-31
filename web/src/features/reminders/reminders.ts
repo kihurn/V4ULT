@@ -21,13 +21,14 @@ export const stem = (path: string) => (path.split('/').pop() ?? path).replace(/\
 
 /** A value without its quotes and their escapes, or a trailing ` # comment`. A `#` inside quotes, or inside a word, stays. */
 function scalar(raw: string): string {
-  const quoted = /^(["'])(.*?)\1(?:[ \t]+#.*)?$/.exec(raw)
+  const quoted = /^(?:"((?:[^"\\]|\\.)*)"|'((?:[^']|'')*)')(?:[ \t]+#.*)?$/.exec(raw)
   if (!quoted) return raw.replace(/(?:^|[ \t]+)#.*$/, '')
-  if (quoted[1] === "'") return quoted[2].replaceAll("''", "'")
+  const [, double, single] = quoted
+  if (single !== undefined) return single.replaceAll("''", "'")
   try {
-    return JSON.parse(`"${quoted[2]}"`) as string
+    return JSON.parse(`"${double}"`) as string
   } catch {
-    return quoted[2] // a YAML-only escape
+    return double // a YAML-only escape
   }
 }
 

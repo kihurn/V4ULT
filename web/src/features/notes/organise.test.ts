@@ -83,7 +83,7 @@ it('sets the subject without touching any other byte', () => {
 })
 
 it('quotes a subject YAML would read as something else, and reads it back', () => {
-  for (const name of ['true', 'No', 'null', '2026', '2026-01-01', 'a: b', 'a #b', '[x]', '- x', 'x:', 'say "hi"', "it's: ok", 'a\\b', '$& $1']) {
+  for (const name of ['true', 'No', 'null', '2026', '2026-01-01', 'a: b', 'a #b', '[x]', '- x', 'x:', 'say "hi"', "it's: ok", 'a\\b', '$& $1', 'Unit "A" #2']) {
     const text = applySubject('---\nsubject: old\n---\n', name)
     expect(text).toBe(`---\nsubject: ${JSON.stringify(name)}\n---\n`)
     expect(name === 'null' ? name : subjectOf(text)).toBe(name)

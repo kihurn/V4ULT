@@ -37,12 +37,10 @@ export function MoveDialog({
     })
   }, [store, path])
 
-  /** An existing subject keeps its spelling; the one the note has changes nothing. */
-  function pickSubject(typed: string) {
-    const name = cleanSubject(typed)
-    if (!name) return
+  /** The subject the note already has changes nothing; `name` is written as it is. */
+  function pickSubject(name: string) {
     if (name.toLowerCase() === current) return onClose()
-    onSubject?.(subjects.get(name.toLowerCase()) ?? name)
+    onSubject?.(name)
   }
 
   async function move(folder: () => string) {
@@ -86,7 +84,9 @@ export function MoveDialog({
             <form
               onSubmit={(event) => {
                 event.preventDefault()
-                pickSubject(subject)
+                // Only a typed name is cut to length; an existing one keeps its spelling.
+                const name = cleanSubject(subject)
+                if (name) pickSubject(subjects.get(name.toLowerCase()) ?? name)
               }}
             >
               <label className="field">
