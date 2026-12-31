@@ -290,6 +290,15 @@ describe('the formatting bar', () => {
     expect(note()).toBe('T\nsay hi now')
   })
 
+  it('underlines part of a word, and takes it off again', () => {
+    render('T\nsay hello now')
+    select('hello', 3, 2)
+    click('Underline')
+    expect(note()).toBe('T\nsay hel++lo++ now')
+    click('Underline')
+    expect(note()).toBe('T\nsay hello now')
+  })
+
   it('takes bold off from a cursor inside it, and italic inside bold adds rather than strips', () => {
     render('T\n**bold** x')
     select('bold', 2)

@@ -6,7 +6,7 @@ const SPACE = /\s|^$/
 const PUNCT = /[\p{P}\p{S}]/u
 const WORD = /[\p{L}\p{N}]/u
 
-/** The strikethrough flanking rules, and no opening inside a word: `C++11 and C++17` stays as it is. */
+/** The strikethrough flanking rules, but no opening between a word and a digit: `C++11 and C++17` stays as it is. */
 export const underline: MarkdownConfig = {
   defineNodes: ['Underline', 'UnderlineMark'],
   parseInline: [
@@ -18,7 +18,7 @@ export const underline: MarkdownConfig = {
         const after = cx.slice(pos + 2, pos + 3)
         const [sBefore, sAfter] = [SPACE.test(before), SPACE.test(after)]
         const [pBefore, pAfter] = [PUNCT.test(before), PUNCT.test(after)]
-        const open = !sAfter && (!pAfter || sBefore || pBefore) && !WORD.test(before)
+        const open = !sAfter && (!pAfter || sBefore || pBefore) && !(WORD.test(before) && /\d/.test(after))
         const close = !sBefore && (!pBefore || sAfter || pAfter)
         return cx.addDelimiter(DELIM, pos, pos + 2, open, close)
       },

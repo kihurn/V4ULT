@@ -18,9 +18,16 @@ describe('++underline++', () => {
     ['**++Types of NoSQL databases++**', '++Types of NoSQL databases++', 'Types of NoSQL databases'],
     ['++a **bold** word++', '++a **bold** word++', 'a bold word'],
     ['(++x++).', '++x++', '(x).'],
+    ['un++like++ly', '++like++', 'unlikely'],
+    ['hel++lo++', '++lo++', 'hello'],
   ])('%s', (doc, span, text) => {
     expect(found(doc)).toEqual([span])
     expect(plain(doc)).toBe(text)
+  })
+
+  it('pairs a later underline, not an earlier C++', () => {
+    expect(found('C++, and ++x++')).toEqual(['++x++'])
+    expect(plain('C++, and ++x++')).toBe('C++, and x')
   })
 
   it.each(['C++', 'i++', 'a ++ b', 'C++ and G++', 'C++11 and C++17', 'i++; j++', '+++ x +++', '`++x++`', '```\n++x++\n```'])(

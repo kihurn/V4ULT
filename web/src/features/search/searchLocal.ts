@@ -2,7 +2,7 @@ import { stem } from '../reminders/reminders'
 import { matches } from './match'
 
 /** A `++underlined++` run, by the editor's rules (editor/underline.ts): `C++` and `i++` are not one. */
-export const UNDERLINED = /(?<![\p{L}\p{N}+])\+\+(?![\s+])(.+?)(?<![\s+])\+\+(?!\+)/gu
+export const UNDERLINED = /(?<!\+)(?!(?<=[\p{L}\p{N}])\+\+[\d\p{P}\p{S}])\+\+(?![\s+])(.+?)(?<![\s+])\+\+(?!\+)/gu
 
 /** `text` without its Markdown marks, for showing as a snippet. */
 export const plain = (text: string) =>
