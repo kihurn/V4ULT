@@ -292,6 +292,21 @@ class Store:
         resolved = {target: self.resolve_link(target) for target in {t for _, t in rows}}
         return list(dict.fromkeys(s for s, target in rows if resolved[target] == note_path))
 
+    def changes(self) -> int:
+        """Rows written since this hub started: the same number means nothing was."""
+        with self._lock:
+            return self._db.total_changes
+
+    def graph(self) -> tuple[list[str], list[tuple[str, str]]]:
+        """Every note's path, sorted, and each link between two of them, by ``resolve_link``."""
+        with self._lock:  # held throughout, so no link names a note that has just gone
+            notes = [row[0] for row in self._query("SELECT path FROM notes ORDER BY path")]
+            known = set(notes)
+            rows = self._query("SELECT DISTINCT source, target FROM links")
+            ends = {target: self.resolve_link(target) for target in {t for _, t in rows}}
+        found = [(source, ends[target]) for source, target in rows if source in known]
+        return notes, [(a, b) for a, b in found if b is not None and a != b]
+
     def resolve_entity(self, folder: str, name: str) -> str | None:
         """A note directly in ``folder`` named ``name``, else one listing it as an alias."""
         wanted = fold_name(name)

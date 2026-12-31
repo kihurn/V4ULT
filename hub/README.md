@@ -189,6 +189,11 @@ title or note text. `client` is the first word of the `User-Agent`; `project` is
 oldest first: those after the id `after`, or the newest without it. Reads that bypass MCP (the
 dashboard, REST, files) are not recorded.
 
+`GET /app/v1/map?version=&after=&wait=` (dashboard listener) feeds the Map screen: every note's
+path, the links between notes as pairs of positions in that list, and the log rows after the id
+`after`. `notes` and `links` are null when `version` is still current. With `wait` (seconds, at
+most 20) the reply is held until a note or link changes or an agent reads or writes.
+
 ## Links
 
 - Search with `expand_links` also brings in the notes the hits link to, then the notes that
