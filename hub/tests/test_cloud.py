@@ -430,3 +430,14 @@ def test_nothing_private_is_logged(tmp_path, vault, server, caplog):
     post(client(tmp_path, vault, server), text=text + "Zorblat left early today ok then now so\n")
     for secret in (KEY, "key-secret", "Zorblat", "hunter2zz", "[person", "router sends"):
         assert secret not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "label", ["Group members", "Lecturer name", "Tutor's name", "Full name", "Members"]
+)
+def test_one_part_of_a_labelled_name_is_hidden_wherever_it_stands(tmp_path, label):
+    text = f"Zorblax did the slides\n{label}: Quill Zorblax, Vim Tandoor\nask Tandoor or Quill\n"
+    hider = Hider(tmp_path)
+    hidden = hider.hide(text)
+    assert not any(name in hidden for name in ("Zorblax", "Quill", "Vim", "Tandoor"))
+    assert hider.restore(hidden) == text

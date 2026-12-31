@@ -33,11 +33,12 @@ LEFTOVER = re.compile(r"\b(?:person|email|phone|number|address|secret)[ _]\d+\b"
 _LABELLED = re.compile(
     r"(?im)(?:^|\|)[ \t]*(?:TITLE:[ \t]*)?(?:(?:[-*+>#]|\d{1,3}[.)]|\[[ x]\])[ \t]*)*"
     r"(?:\*\*|__)?[ \t]*"
-    r"(?P<label>student[ \t]+name|name|student[ \t]+id|id[ \t]+no\.?|matric[ \t]+no\.?|lecturer"
-    r"|tutor|prepared[ \t]+by|submitted[ \t]+by|group[ \t]+members|address)"
+    r"(?P<label>(?:(?:full|student|lecturer|tutor|member|partner)(?:['’]?s)?[ \t]+)?names?|student[ \t]+id|id[ \t]+no\.?|matric[ \t]+no\.?|lecturers?"
+    r"|tutors?|prepared[ \t]+by|submitted[ \t]+by|(?:group[ \t]+)?members?|address)"
     r"[ \t]*(?:\*\*|__)?[ \t]*(?::|\||[ \t]-(?=[ \t]))[ \t]*(?:\*\*|__)?[ \t]*"
     r"(?P<value>[^\n]*?)[ \t|*_]*$"
 )
+_NAME_WORD = re.compile(r"(?<![^\W_])[^\W\d_a-z][^\W\d_]{2,}")
 _SECRET = re.compile(
     r"(?i)(?<![a-z])(?:password|passwd|pwd|passcode|pin|token|secret|api[ _-]?key)s?"
     r"(?![a-z])[\"'*_]*[ \t]*"
@@ -104,6 +105,7 @@ class Hider:
         self._known: list[tuple[re.Pattern, str]] = []  # (pattern, kind)
         self._hidden: dict[str, str] = {}  # value -> placeholder
         self._values: dict[str, str] = {}  # placeholder -> value
+        self._said: set[str] = set()  # capitalised words of names the note itself labels
         names: set[str] = set()
         for path in sorted((vault / _PEOPLE).rglob("*.md")):
             names |= {path.stem, *_aliases(path.read_text(encoding="utf-8"))}
@@ -136,6 +138,8 @@ class Hider:
             if "id" in label.split() or label.startswith(("id", "matric")):
                 kind = "number"
             spans.append((*found.span("value"), kind))
+            if kind == "person":  # one member's name, or a first name, may stand alone elsewhere
+                self._said |= set(_NAME_WORD.findall(_PLACEHOLDER.sub(" ", found["value"])))
         for found in _SECRET.finditer(text):
             spans.append((*found.span("line" if found["line"] else "word"), "secret"))
         spans.extend((*found.span(1), "secret") for found in _URL_LOGIN.finditer(text))
@@ -151,6 +155,8 @@ class Hider:
             spans.append((found.start(), found.end(), kind))
         for pattern, kind in self._known:
             add(pattern, kind)
+        for word in self._said:
+            add(re.compile(rf"(?<![^\W_]){re.escape(word)}(?![^\W_])"), "person")
         # A value already hidden once (a labelled name, a password) is hidden wherever it is.
         for value, placeholder in self._hidden.items():
             if len(value) >= 4:
