@@ -59,7 +59,8 @@ _BESIDE = re.compile(
 
 OVERVIEW = f"{STUDY}/Study overview.md"
 _START, _END = "<!-- subjects -->", "<!-- /subjects -->"
-_LIST_LINE = re.compile(r"- \*\*[^*\n]+:\*\* ")
+_LIST_LINE = re.compile(r"- \*\*([^*\n]+):\*\* (.*)")
+_ITEMS = re.compile(r"(?:(?:\[\[[^\[\]\n]*\]\]|\*\*[^*\n]+\*\*)(?:, |$))*")
 
 
 def _words(text: str) -> list[str]:
@@ -155,9 +156,19 @@ def overview_text(text: str, groups: list[tuple[str, list[str]]]) -> str:
     """``text`` with the list between the markers replaced; other bytes stay.
 
     The first time, the markers go around the list that is there. With neither, no change.
+    What the user wrote after a subject's links stays there.
     """
     newline = "\r\n" if "\r\n" in text else "\n"
-    rows = [f"- **{name}:** {', '.join(links)}{newline}" for name, links in groups]
+    remarks = {}
+    for line in text.splitlines():
+        found = _LIST_LINE.fullmatch(line.rstrip())
+        if found and (remark := _ITEMS.sub("", found[2], count=1)):
+            remarks[found[1].casefold()] = (found[1], remark)
+    rows = []
+    for name, links in groups:
+        _, remark = remarks.pop(name.casefold(), ("", ""))
+        rows.append(f"- **{name}:** {', '.join([*links, *filter(None, [remark])])}{newline}")
+    rows += [f"- **{name}:** {remark}{newline}" for name, remark in remarks.values()]
     if text.count(_START) == text.count(_END) == 1:
         start = text.index(_START) + len(_START)
         end = text.index(_END)
@@ -385,15 +396,18 @@ class Autofile:
         text, digest = vaultio.read_file(self._vault / OVERVIEW)
         if text is None:
             return
-        groups: dict[str, tuple[str, list[str]]] = {}
+        groups: dict[str, tuple[str, list[str]]] = {}  # folded subject -> its name and notes
         for note in self._read(run, STUDY):
             if _is_overview(note.title) and note.subject is None:
                 continue
             subject = str(note.subject).strip() if note.subject is not None else ""
             group = groups.setdefault(subject.casefold(), (subject or "Unsorted", []))
-            group[1].append(_link_to(note.rel, run.names))
+            group[1].append(note.rel)
         order = sorted(groups, key=lambda key: (not key, key))
-        rows = [(groups[k][0], sorted(groups[k][1], key=str.casefold)) for k in order]
+        rows = [
+            (groups[k][0], [_link_to(rel, run.names) for rel in sorted(groups[k][1], key=_by_name)])
+            for k in order
+        ]
         fixed = overview_text(text, rows)
         if fixed != text:
             self._write(OVERVIEW, fixed, digest, "overview", "subject list updated")
@@ -617,10 +631,14 @@ def _new_subjects(unsorted: list[Note]) -> list[tuple[Note, str]]:
     ]
 
 
+def _by_name(rel: str) -> str:
+    return PurePosixPath(rel).stem.casefold()
+
+
 def _link_to(rel: str, names: Names) -> str:
     stem = PurePosixPath(rel).stem
     if _LINK_SYNTAX.search(stem):
-        return stem
+        return f"**{stem.replace('*', '')}**"
     if len(names.stems.get(fold_name(stem), [])) > 1:
         return f"[[{rel.removesuffix('.md')}|{stem}]]"
     return f"[[{stem}]]"

@@ -291,6 +291,17 @@ def test_the_overview_follows_the_labels(study):
     assert study.everything() == before
 
 
+def test_the_overview_keeps_remarks_after_the_links():
+    text = "- **CNS:** [[Old]], [[B]], see [[Course]] too\n- **Gone:** [[X]], my remark\n"
+    groups = [("CNS", ["[[A]]", "**C# x**"])]
+    once = overview_text(text, groups)
+    assert once == (
+        "<!-- subjects -->\n- **CNS:** [[A]], **C# x**, see [[Course]] too\n"
+        "- **Gone:** my remark\n<!-- /subjects -->\n"
+    )
+    assert overview_text(once, groups) == once
+
+
 @pytest.mark.parametrize(
     "text",
     ["no list\n", "- **A:** x\ntext\n- **B:** y\n", "<!-- subjects -->\n- **A:** x\n"],
