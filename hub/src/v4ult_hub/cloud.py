@@ -42,8 +42,8 @@ _SECRET = re.compile(
     r"(?i)(?<![a-z])(?:password|passwd|pwd|passcode|pin|token|secret|api[ _-]?key)s?"
     r"(?![a-z])[\"'*_]*[ \t]*"
     # After ":" or "=" the rest of the line (a passphrase has spaces); after "is" one word.
-    r"(?:(?:[:=]|\|)[ \t*\"']*(?P<line>[^\n]*[^ \t\n*\"'|.,;])"
-    r"|\bis\b[ \t*\"']*(?P<word>[^ \t\n\"']*[^ \t\n\"'.,;*]))"
+    r"(?:(?:[:=|]|(?<=[ \t])-(?=[ \t]))[ \t*\"']*(?P<line>[^\n]*[^ \t\n*\"'|.,;])"
+    r"|\bis\b[ \t*\"':=]*(?P<word>[^ \t\n\"']*[^ \t\n\"'.,;*]))"
 )
 _URL_LOGIN = re.compile(r"://([^/ \t\n:@]+:[^/ \t\n@]+)@")
 _KEY_PREFIX = re.compile(r"\b(?:sk-|ghp_|nvapi-|AKIA)[A-Za-z0-9_-]{4,}")
@@ -62,7 +62,7 @@ _NOT_A_NUMBER = re.compile(
     r"|(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?:/\d{1,2})?(?![\d.])"
 )
 _STREET = re.compile(
-    r"(?i:(?:(?:\bNo\.?[ \t]*)?\b\d+[A-Za-z]?(?:[-/]\d+)?[ \t]*,[ \t]*)?"
+    r"(?i:(?:(?:\bNo\.?[ \t]*\d+[A-Za-z]?(?:[-/]\d+)?[ \t]*,?|\b\d+[A-Za-z]?(?:[-/]\d+)?[ \t]*,)[ \t]*)?"
     r"\b(?:Jalan|Jln\.?|Lorong)[ \t]+[^,\n;|]+)"
     r"|\b\d{1,5}[A-Za-z]?,?[ \t]+(?:[A-Z][\w'.-]*[ \t]+){1,4}(?i:Street|Road|Avenue)\b"
 )
