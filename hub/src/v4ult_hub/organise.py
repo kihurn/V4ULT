@@ -182,9 +182,7 @@ def _blocks(lines: list[str], fixed: set[int]) -> Counter[tuple[str, ...]]:
     return found
 
 
-def lock_problem(
-    before: list[str], after: list[str], headings: frozenset[str] = _STANDARD
-) -> str:
+def lock_problem(before: list[str], after: list[str], headings: frozenset[str] = _STANDARD) -> str:
     """Empty if ``after`` is only the lines of ``before`` laid out differently, else why not.
 
     Every line of ``before`` with words appears once in ``after`` with its text unchanged, or,
@@ -685,7 +683,9 @@ def _arranged(units: list[Unit], arrangement: "planner.Arrangement") -> Sorted:
     for n, (heading, source) in enumerate(arrangement.sections):
         head = Unit("head", text=units[source].text) if source is not None else None
         made.append(Section(f"plan#{n}", heading, head))
-    heads = {source: made[n] for n, (_, source) in enumerate(arrangement.sections) if source is not None}
+    heads = {
+        source: made[n] for n, (_, source) in enumerate(arrangement.sections) if source is not None
+    }
     entries: dict[int, Entry] = {}  # unit index -> the entry it is or hangs under
     last: Entry | Section | None = None
     for i, unit in enumerate(units):
@@ -717,7 +717,9 @@ def _arranged(units: list[Unit], arrangement: "planner.Arrangement") -> Sorted:
     for section in made:
         if section.entries or section.lead:
             key = _key(section.title)
-            result.sections[key if key not in result.sections else f"{key}#{len(result.sections)}"] = section
+            result.sections[
+                key if key not in result.sections else f"{key}#{len(result.sections)}"
+            ] = section
     return result
 
 
@@ -725,7 +727,9 @@ def _planned(
     lines: list[str], labeller: Labeller, *, variant: str, ctx: int, budget_s: float
 ) -> tuple[list[str], Sorted, frozenset[str]] | str:
     units = _units(unwrap_prose_fences(lines))
-    found = planner.ask(labeller, units, variant=variant, ctx=ctx, deadline=labeller.deadline(budget_s))
+    found = planner.ask(
+        labeller, units, variant=variant, ctx=ctx, deadline=labeller.deadline(budget_s)
+    )
     if isinstance(found, str):
         return found
     sorted_ = _arranged(units, found)
@@ -791,7 +795,7 @@ def organise_text(
                 planned = True
             else:
                 log.warning("organise: the plan broke the lock (%s); using the rules", problem)
-    for use_model in (() if planned else (mode == "lines", False)):
+    for use_model in () if planned else (mode == "lines", False):
         out, sorted_ = _build(body, labeller, use_model, budget_s)
         if sum(len(sec.entries) for sec in sorted_.sections.values()) < 2:
             return Organised(
