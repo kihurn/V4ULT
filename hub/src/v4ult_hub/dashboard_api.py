@@ -34,6 +34,7 @@ from v4ult_hub.dashboard_models import (
 from v4ult_hub.format import format_router
 from v4ult_hub.inbox import inbox_router
 from v4ult_hub.labels import Labeller
+from v4ult_hub.memory_map import MemoryMap, map_router
 from v4ult_hub.organise import organise_router
 from v4ult_hub.vault_api import GuardedRoute, run_search
 from v4ult_hub.vault_models import VaultSearchRequest
@@ -132,6 +133,10 @@ def _router(core: HubCore) -> APIRouter:
         after: int = Query(0, ge=0, lt=2**63), limit: int = Query(100, ge=1, le=500)
     ) -> list[dict]:
         return core.access_log.since(after, limit)
+
+    api.include_router(
+        map_router(MemoryMap(core.store, core.access_log), lambda: core.planner.closing(), _Route)
+    )
 
     @api.post("/search")
     def search(req: VaultSearchRequest) -> SearchResponse:

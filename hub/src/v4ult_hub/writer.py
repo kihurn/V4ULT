@@ -318,6 +318,14 @@ class MemoryWriter:
         status, reason = outcome(write, f"{op.type.value}/{op.entity}")
         return status, key, reason
 
+    def note_of(self, op: MemoryOp) -> str | None:
+        """The existing note this op is about."""
+        try:
+            rel = self._resolve(op)
+        except Skip:
+            return None
+        return rel if (self._vault / rel).is_file() else None
+
     def _resolve(self, op: MemoryOp) -> str:
         """The note for this entity: an existing one under any case or alias, else a new path."""
         if op.type is NoteType.session:

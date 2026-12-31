@@ -851,8 +851,8 @@ def test_writes_and_deletes_are_logged_unless_nothing_changed(tmp_path):
     ]
     assert got[4][:2] == ("write", "add_to_inbox") and got[4][2][0].startswith("inbox/"), inbox
     assert got[5:] == [
-        ("write", "write_memory", []),
-        ("delete", "write_memory", []),
+        ("write", "write_memory", [f"people/{FACT['entity']}.md"]),
+        ("delete", "write_memory", [f"people/{FACT['entity']}.md"]),
         ("delete", "delete_document", [path]),
     ]
 

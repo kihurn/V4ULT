@@ -33,7 +33,7 @@ _JOIN_S = 10.0
 _DRAIN_S = 5  # for requests in flight at shutdown
 
 
-_POLLED = ("/vault/v1/timers", "/app/v1/timers")
+_POLLED = ("/vault/v1/timers", "/app/v1/timers", "/app/v1/map")
 
 
 def tidy_memory_notes(

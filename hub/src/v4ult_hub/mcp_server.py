@@ -240,7 +240,11 @@ class _HubServer(MCPServer):
             if ops and all(op.get("op") == "delete" for op in ops):
                 kind = "delete"
         client, project = _header_labels(context)
-        paths = list(dict.fromkeys(_paths(tool, got, self._core.store)))
+        paths = _paths(tool, got, self._core.store)
+        if tool == "write_memory" and not got.get("staged"):  # its reply names no note
+            ops = [MemoryOp.model_validate(op) for op in arguments["ops"]]
+            paths = [path for op in ops if (path := self._core.memory.note_of(op))]
+        paths = list(dict.fromkeys(paths))
         self._core.access_log.record(kind, tool, client, project, paths)
 
 

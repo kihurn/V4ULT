@@ -92,5 +92,14 @@ class AccessLog:
             for row in (found if after else reversed(found))
         ]
 
+    def last(self) -> int:
+        """The newest row's id, 0 with none."""
+        try:
+            with self._lock:
+                db = self._open()
+                return (db.execute("SELECT max(id) FROM access").fetchone()[0] or 0) if db else 0
+        except sqlite3.Error:
+            return 0
+
     def _prune(self, db: sqlite3.Connection) -> None:
         db.execute("DELETE FROM access WHERE at < ?", (self._clock() - _KEEP_S,))
