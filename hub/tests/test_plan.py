@@ -248,3 +248,29 @@ def test_a_section_whose_one_line_is_its_heading_stays():
     )
     plan.fold_singles(arr)
     assert [h for h, _ in arr.sections] == ["A", "Eggs"]
+
+
+def test_a_line_made_the_heading_of_nothing_stays_a_line():
+    # The model often heads a section with a lone line and puts nothing under it.
+    note = "networks\n\nvlan splits a switch\ntrunk carries vlans\nask about the exam\n"
+    lone = {
+        "sections": [sec("s1", "Switching"), sec("s2", "Exam", "b3")],
+        "blocks": [blk("b1", "s1"), blk("b2", "s1"), blk("b3", "s2", task=True)],
+    }
+    result = organise_text(note, FakeModel(lone), mode="plan")
+    assert result.planned is True
+    assert result.text == (
+        "# networks\n\n## Switching\n- vlan splits a switch\n- trunk carries vlans\n"
+        "- [ ] ask about the exam\n"
+    )
+
+
+def test_a_heading_line_the_model_files_elsewhere_stays_a_line():
+    note = "networks\n\nvlan splits a switch\ntrunk carries vlans\nask about the exam\n"
+    astray = {
+        "sections": [sec("s1", "Switching"), sec("s2", "Exam", "b3")],
+        "blocks": [blk("b1", "s1"), blk("b2", "s1"), blk("b3", "s1")],
+    }
+    result = organise_text(note, FakeModel(astray), mode="plan")
+    assert result.planned is True
+    assert result.text.endswith("- trunk carries vlans\n- ask about the exam\n")

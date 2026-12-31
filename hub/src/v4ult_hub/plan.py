@@ -232,6 +232,14 @@ def check(
     for i, placed_ in blocks.items():  # a parent in another section holds nothing
         if placed_.parent is not None and blocks[placed_.parent].section != placed_.section:
             placed_.parent = None
+    for n, (heading, source) in enumerate(sections):
+        # A line heading nothing would be lost with its empty section: it stays a point.
+        if (
+            source is not None
+            and not any(placed_.section == n for i, placed_ in blocks.items() if i != source)
+            and not (source + 1 < len(units) and units[source + 1].kind == "kept")
+        ):
+            sections[n] = (heading, None)
     return sections, blocks
 
 
