@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Assistant } from "./features/assistant/Assistant";
 import { useCalendar } from "./features/calendar/useCalendar";
+import { CleanPill } from "./features/cleanup/CleanPill";
 import { Cleanup } from "./features/cleanup/Cleanup";
 import { Notes, createNote, useWide } from "./features/notes/NotesView";
 import { finalizeNote, folderOf, isAssistant, shownFolder, useDocs } from "./features/notes/notes";
@@ -127,6 +128,7 @@ export default function App() {
         <header className="app-top">
           {(tab === "today" || tab === "notes" || tab === "reminders") && <SearchBox value={query} onChange={setQuery} />}
           <TimerBar />
+          {tab !== "cleanup" && <CleanPill onOpen={() => (setQuery(""), go({ tab: "cleanup" }))} />}
         </header>
         <main className="app-main" data-dir={moved.dir}>
           {command !== null ? (

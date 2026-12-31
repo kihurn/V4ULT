@@ -1,5 +1,5 @@
 // The nightly vault check's report: grouping, apply results, and the copy kept for offline reading.
-import { ApiError, type CleanupDone, type CleanupItem, type CleanupReport, type CleanupResult } from '../../lib/api'
+import { ApiError, type CleanupDone, type CleanupItem, type CleanupReport, type CleanupResult, type CleanupRun } from '../../lib/api'
 
 /** `problem` is what the last apply said about an item that stays in the list. */
 export type Item = CleanupItem & { problem?: string }
@@ -86,14 +86,57 @@ export function checkedLine(at: Report['generated_at'], now = new Date()): strin
   return `Last checked ${time}`
 }
 
+const clock = (date: Date) => date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+/** Calendar days from `from` to `to`, by the local date. */
+const daysApart = (from: Date, to: Date) =>
+  Math.round((new Date(to).setHours(0, 0, 0, 0) - new Date(from).setHours(0, 0, 0, 0)) / 86_400_000)
+
+/** "Next automatic run: tonight 03:00, in 12 h 4 min"; `''` without a time still to come. */
+export function nextRunLine(at: string | undefined, now = new Date()): string {
+  const next = new Date(at ?? NaN)
+  const minutes = Math.ceil((next.getTime() - now.getTime()) / 60_000)
+  if (!(minutes > 0)) return ''
+  const days = daysApart(now, next)
+  const day =
+    days === 0 ? 'today' : days === 1 ? (next.getHours() < 6 ? 'tonight' : 'tomorrow') : next.toLocaleDateString([], { day: 'numeric', month: 'short' })
+  const h = Math.floor(minutes / 60)
+  const left = h ? `${h} h${minutes % 60 ? ` ${minutes % 60} min` : ''}` : `${minutes} min`
+  return `Next automatic run: ${day} ${clock(next)}, in ${left}`
+}
+
+export const changeCount = (n: number) => (n ? `${n} change${n === 1 ? '' : 's'}` : 'Nothing to change')
+
+/** What the app says when a run it watched ends. */
+export function finishedLine({ runs }: CleanupReport): string {
+  const last = runs?.[0]
+  if (!last) return 'Clean up finished'
+  return last.ok ? `Clean up finished: ${changeCount(last.changes.length).toLowerCase()}` : 'Clean up did not finish'
+}
+
+/** A run's row in the log: "Today 03:00 · 3 changes". */
+export function runLabel(run: CleanupRun, now = new Date()): string {
+  const date = new Date(run.at)
+  const days = daysApart(date, now)
+  const day = days === 0 ? 'Today' : days === 1 ? 'Yesterday' : date.toLocaleDateString([], { day: 'numeric', month: 'short' })
+  return `${day} ${clock(date)} · ${run.ok ? changeCount(run.changes.length) : 'Did not finish'}`
+}
+
+/** "Automatic · took 2 min 5 s" */
+export function runBy({ by, seconds }: CleanupRun): string {
+  const s = Math.max(1, Math.round(seconds))
+  const took = s < 60 ? `${s} s` : `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}`
+  return `${by === 'you' ? 'You' : 'Automatic'} · took ${took}`
+}
+
 const CACHE = 'v4ult.cleanup'
 
 export function savedReport(): Report | null {
   try {
     const saved = JSON.parse(localStorage.getItem(CACHE) ?? 'null') as Report | null
-    // `running` was true only when it was saved.
+    // `running` and `step` were true only when it was saved.
     if (!saved || !Array.isArray(saved.items)) return null
-    return { ...saved, running: false, done: Array.isArray(saved.done) ? saved.done : undefined }
+    const list = <T,>(value: T[] | undefined) => (Array.isArray(value) ? value : undefined)
+    return { ...saved, running: false, step: null, done: list(saved.done), runs: list(saved.runs) }
   } catch {
     return null
   }

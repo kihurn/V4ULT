@@ -129,8 +129,20 @@ export const testPush = () => json<{ sent: number; removed: number; failed: numb
 export type CleanupItem = { id: string; kind: string; path: string; title: string; detail: string; fixable: boolean }
 /** Something the hub filed or linked by itself; `at` is ISO text. */
 export type CleanupDone = { id: string; at: string; kind: 'link' | 'subject' | 'move'; path: string; title: string; detail: string }
-/** `done` is newest first; an older hub does not send it. */
-export type CleanupReport = { generated_at: string | number | null; running: boolean; items: CleanupItem[]; done?: CleanupDone[] }
+export type CleanupStep = { n: number; of: number; label: string }
+export type CleanupChange = { kind: 'link' | 'subject' | 'move' | 'list' | 'tidy' | 'index'; path: string; title: string; detail: string }
+export type CleanupRun = { at: string; seconds: number; by: 'night' | 'you'; ok: boolean; found: number; changes: CleanupChange[] }
+/** `done` and `runs` are newest first. An older hub sends neither, nor `next_at` and `step`. */
+export type CleanupReport = {
+  generated_at: string | number | null
+  running: boolean
+  items: CleanupItem[]
+  done?: CleanupDone[]
+  /** The next nightly run, ISO with offset. */
+  next_at?: string
+  step?: CleanupStep | null
+  runs?: CleanupRun[]
+}
 export type CleanupResult = { id: string; status: 'applied' | 'stale' | 'failed'; detail: string }
 
 export const getCleanup = () => json<CleanupReport>(request('cleanup'))

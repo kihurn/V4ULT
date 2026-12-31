@@ -2,6 +2,7 @@ import { Check, CircleCheck, Info, RefreshCw, Sparkles, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Dialog } from '../../components/Dialog'
 import { DotText } from '../../components/DotText'
+import { Fold } from '../../components/Fold'
 import * as api from '../../lib/api'
 import { useLive } from '../../lib/presence'
 import type { LocalDoc } from '../../sync/db'
@@ -14,7 +15,10 @@ import {
   groupItems,
   isOffline,
   mergeReport,
+  nextRunLine,
   originalOf,
+  runBy,
+  runLabel,
   savedReport,
   saveReport,
   undoResults,
@@ -22,11 +26,14 @@ import {
   type Item,
   type Report,
 } from './report'
+import { usePoll } from './usePoll'
 
 const POLL_MS = 2500
 const RETRY_MS = 15_000
+const IDLE_MS = 60_000
 /** Rows of "Done for you" shown before "Show all". */
 const DONE_SHOWN = 10
+const RUNS_SHOWN = 7
 
 /** One staged change as plain text: what the assistant wants to remember, forget or correct. */
 const stagedWhat = (o: api.StagedOp) =>
@@ -60,6 +67,11 @@ export function Cleanup({
   // The ids a bulk dismiss is asking about.
   const [confirming, setConfirming] = useState<string[] | null>(null)
   const [allDone, setAllDone] = useState(false)
+  const [allRuns, setAllRuns] = useState(false)
+  // For the countdown to the next run.
+  const [now, setNow] = useState(() => new Date())
+  const tick = useCallback(() => setNow(new Date()), [])
+  usePoll(tick, IDLE_MS)
   const [staged, setStaged] = useState<api.Staged[]>([])
   // Why the hub did not apply some staged changes, shown once above the group.
   const [stagedNotice, setStagedNotice] = useState('')
@@ -106,25 +118,13 @@ export function Cleanup({
 
   useEffect(() => {
     const disconnected = () => setOffline(true)
-    const front = () => void (document.visibilityState === 'visible' && load())
-    void load()
-    window.addEventListener('online', load)
     window.addEventListener('offline', disconnected)
-    document.addEventListener('visibilitychange', front)
-    return () => {
-      window.removeEventListener('online', load)
-      window.removeEventListener('offline', disconnected)
-      document.removeEventListener('visibilitychange', front)
-    }
-  }, [load])
+    return () => window.removeEventListener('offline', disconnected)
+  }, [])
 
   const running = !!report?.running && !offline
-  useEffect(() => {
-    if (!running && !offline) return
-    // Offline too: one slow answer must not leave the tab locked while the network is up.
-    const timer = setInterval(() => void load(), running ? POLL_MS : RETRY_MS)
-    return () => clearInterval(timer)
-  }, [running, offline, load])
+  // Offline too: one slow answer must not leave the tab locked while the network is up.
+  usePoll(load, running ? POLL_MS : offline ? RETRY_MS : IDLE_MS)
 
   const items = report?.items ?? []
   const locked = offline || busy || running
@@ -303,6 +303,23 @@ export function Cleanup({
     )
   }
   const done = report?.done ?? []
+  const runs = report?.runs ?? []
+  const step = running ? report?.step : null
+  const next = running || offline ? '' : nextRunLine(report?.next_at, now)
+
+  function changeRow(c: api.CleanupChange, i: number) {
+    const here = have.has(c.path)
+    return (
+      <li key={i} className="reminder suggestion staged">
+        <div className="suggestion-main">
+          <button type="button" className="reminder-open" disabled={!here} onClick={() => onOpen(c.path)}>
+            <span className="row-title">{c.title || stem(c.path)}</span>
+            <span className="suggestion-detail">{c.detail}</span>
+          </button>
+        </div>
+      </li>
+    )
+  }
 
   const assistants = (
     <>
@@ -354,14 +371,23 @@ export function Cleanup({
         <p className="screen-sub">Links and study subjects are filed automatically each night. Everything else waits for your tick.</p>
         <div className="check-line">
           <p className="screen-sub" role="status">
-            {running ? 'Checking the vault…' : report ? checkedLine(report.generated_at) : offline ? 'Offline' : 'Loading…'}
+            {step ? `Step ${step.n} of ${step.of}: ${step.label}` : running ? 'Checking the vault…' : report ? checkedLine(report.generated_at) : offline ? 'Offline' : 'Loading…'}
           </p>
           <button type="button" className="run" disabled={locked} onClick={() => void run()}>
             <RefreshCw size={15} className={running ? 'spin' : ''} aria-hidden="true" />
             {running ? 'Running' : 'Run now'}
           </button>
         </div>
+        {step && <progress className="run-progress" value={step.n} max={step.of} aria-label="Clean up progress" />}
+        {next && <p className="screen-sub next-run">{next}</p>}
       </header>
+      <Fold className="what-runs" label="What gets cleaned up?">
+        <p className="muted">
+          A run adds links between notes, sorts study notes by subject and moves stray ones to Study, refreshes the study
+          overview and tidies the layout of memory notes. It also checks for sync conflicts, broken links, empty notes, and
+          repeated or clashing facts, and leaves those for you to tick.
+        </p>
+      </Fold>
       {offline && (
         <div className="glass card banner">
           <p className="notice">
@@ -412,6 +438,25 @@ export function Cleanup({
           {!allDone && done.length > DONE_SHOWN && (
             <button type="button" className="ghost" onClick={() => setAllDone(true)}>
               Show all
+            </button>
+          )}
+        </section>
+      )}
+      {runs.length > 0 && (
+        <section className="group" aria-label="Log">
+          <h2 className="group-label">Log</h2>
+          {(allRuns ? runs : runs.slice(0, RUNS_SHOWN)).map((r) => (
+            <Fold key={r.at} className="run-log" label={runLabel(r, now)} end={<span className="run-by">{runBy(r)}</span>}>
+              {r.changes.length ? (
+                <ul className="rows glass card">{r.changes.map(changeRow)}</ul>
+              ) : (
+                <p className="muted">No changes were made.</p>
+              )}
+            </Fold>
+          ))}
+          {!allRuns && runs.length > RUNS_SHOWN && (
+            <button type="button" className="ghost" onClick={() => setAllRuns(true)}>
+              Show all runs
             </button>
           )}
         </section>
