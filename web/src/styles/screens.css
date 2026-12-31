@@ -131,7 +131,7 @@
 /* Always in reach: the list is what scrolls, so the buttons need nothing behind them. */
 dialog.modal[open]:has(>.change-actions){display:flex;flex-direction:column}
 .modal:has(>.change-actions)>*,.modal .groups>*{flex:none}
-.modal:has(>.change-actions)>.groups{flex:0 1 auto;min-height:120px;overflow-y:auto;overscroll-behavior:contain;padding:2px 2px 16px;-webkit-mask:linear-gradient(#000 calc(100% - 16px),transparent);mask:linear-gradient(#000 calc(100% - 16px),transparent)}
+.modal:has(>.change-actions)>.groups{flex:0 1 auto;min-height:48px;overflow-y:auto;overscroll-behavior:contain;padding:2px 2px 16px;-webkit-mask:linear-gradient(#000 calc(100% - 16px),transparent);mask:linear-gradient(#000 calc(100% - 16px),transparent)}
 
 /* Reminders */
 .quick-add{display:flex;flex-direction:column;gap:2px;padding:6px}
@@ -647,6 +647,8 @@ kbd{font:inherit;font-size:12px;padding:1px 6px;border-radius:5px;background:#ff
 @media(max-width:767px){.run-log>.fold-head{flex-direction:column;align-items:flex-start;justify-content:center}.run-by{padding-left:18px}}
 .app-top>.timer-bar.clean-pill{width:fit-content;margin-left:auto;margin-right:auto;border-radius:999px}
 .app-top:not(:has(.search))>.timer-bar~.timer-bar{margin-top:10px}
-.clean-pill button{min-height:40px;padding:0 18px;background:none;border-radius:999px;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
-@media(prefers-reduced-motion:reduce){.run-progress::-webkit-progress-value{transition:none}.clean-pill.timer-bar{animation:none}}
+.modal .engine-line{margin-bottom:10px}
+.clean-pill button:active{transform:scale(.97)}
+.clean-pill button{transition:transform 160ms var(--ease-out);min-height:40px;padding:0 18px;background:none;border-radius:999px;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+@media(prefers-reduced-motion:reduce){.run-progress::-webkit-progress-value{transition:none}.clean-pill.timer-bar{animation:none}.clean-pill button:active{transform:none}}
 .engine-line{font-size:13px}

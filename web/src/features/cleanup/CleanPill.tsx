@@ -8,6 +8,7 @@ import { usePoll } from './usePoll'
 
 const RUNNING_MS = 2500
 const IDLE_MS = 60_000
+const RETRY_MS = 15_000
 const DONE_MS = 6000
 
 export function CleanPill({ onOpen }: { onOpen: () => void }) {
@@ -34,7 +35,8 @@ export function CleanPill({ onOpen }: { onOpen: () => void }) {
       ),
     [],
   )
-  usePoll(load, running ? RUNNING_MS : IDLE_MS)
+  // `seen` without `running`: a poll failed during a run.
+  usePoll(load, running ? RUNNING_MS : seen.current ? RETRY_MS : IDLE_MS)
   useEffect(() => {
     if (!done) return
     const timer = setTimeout(() => setDone(''), DONE_MS)

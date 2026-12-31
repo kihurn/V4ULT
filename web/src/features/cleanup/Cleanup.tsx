@@ -315,6 +315,7 @@ export function Cleanup({
           <button type="button" className="reminder-open" disabled={!here} onClick={() => onOpen(c.path)}>
             <span className="row-title">{c.title || stem(c.path)}</span>
             <span className="suggestion-detail">{c.detail}</span>
+            {!here && c.path && <span className="suggestion-detail">Not on this device</span>}
           </button>
         </div>
       </li>
