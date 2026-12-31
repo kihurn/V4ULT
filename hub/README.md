@@ -429,9 +429,8 @@ in `journalctl -u v4ult-hub`. A new pair ends every subscription, so subscribe a
 ## Cleanup
 
 Every night at 03:00 local time, and when the dashboard asks, the hub checks the vault for tasks
-whose `status` disagrees with their first checkbox, `[[links]]` that lead nowhere, notes that
-mention another note's title without linking it, empty notes and conflict copies. Nothing in the
-vault changes until an item is ticked. Applying one reads the note again and answers `stale` if
+whose `status` disagrees with their first checkbox, `[[links]]` that lead nowhere, empty notes
+and conflict copies. None of these changes until its item is ticked. Applying one reads the note again and answers `stale` if
 the item no longer holds or someone edited the note in the last 5 seconds. A deleted empty note
 goes to `.trash/`. A run missed while the hub was off is not made up.
 
@@ -530,6 +529,24 @@ length started again within 60 seconds is the same timer unless `another` is tru
 ended more than 120 seconds ago, because the hub was off or asleep, is marked missed and sends
 no push. Ended timers are listed for 10 minutes; records are kept for 7 days. A push needs the
 VAPID keys (see Push reminders); the timers themselves do not.
+
+## Links, subjects and filing
+
+Before each check (nightly, or `POST /app/v1/cleanup/run`) the hub links and files notes by
+itself (`autofile.py`). No language model is used.
+
+- **Links:** the first mention of a page in `projects/`, `people/` or `places/` becomes a link.
+- **Subjects:** a `Study/` note without a `subject` gets one if its title holds a subject that
+  exists, or if it is clearly like one subject's notes. Otherwise it stays unsorted. Three notes
+  whose titles start with the same code (`OPS week 1`) make a new subject.
+- **Filing:** a note in `Notes/` that is very like a subject's notes moves to `Study/`. Notes
+  with pictures or files beside them stay.
+- **Overview:** the list between the markers in `Study/Study overview.md` follows the subjects.
+
+A `subject` you set is never changed. Every change but the overview's list is in `done` in the
+report and can be undone with `POST /app/v1/cleanup/undo` (`{"ids": [...]}`). One that was
+undone, or taken out by hand, is not made again. The record is `cleanup/auto.json` in the data
+directory.
 
 ## Format cleanup
 
