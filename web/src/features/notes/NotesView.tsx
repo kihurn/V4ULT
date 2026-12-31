@@ -60,7 +60,7 @@ function holdKeyboard() {
   setTimeout(() => el.remove(), 5000)
 }
 
-const TAB_NAMES = { today: 'Activity', notes: 'Notes', reminders: 'Reminders', assistant: 'Assistant', cleanup: 'Cleanup' }
+const TAB_NAMES = { today: 'Activity', notes: 'Notes', reminders: 'Reminders', assistant: 'Assistant', map: 'Map', cleanup: 'Cleanup' }
 
 const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 

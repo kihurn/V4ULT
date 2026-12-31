@@ -3,6 +3,7 @@ import {
   Bell,
   Bot,
   CalendarRange,
+  Network,
   NotebookPen,
   Sparkles,
 } from "lucide-react";
@@ -12,6 +13,7 @@ const tabs = [
   { id: "notes", label: "Notes", Icon: NotebookPen },
   { id: "reminders", label: "Reminders", Icon: Bell },
   { id: "assistant", label: "Assistant", Icon: Bot },
+  { id: "map", label: "Map", Icon: Network },
   { id: "cleanup", label: "Cleanup", Icon: Sparkles },
 ] as const;
 

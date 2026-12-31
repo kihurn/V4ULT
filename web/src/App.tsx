@@ -3,6 +3,7 @@ import { Assistant } from "./features/assistant/Assistant";
 import { useCalendar } from "./features/calendar/useCalendar";
 import { CleanPill } from "./features/cleanup/CleanPill";
 import { Cleanup } from "./features/cleanup/Cleanup";
+import { MapView } from "./features/map/MapView";
 import { Notes, createNote, useWide } from "./features/notes/NotesView";
 import { finalizeNote, folderOf, isAssistant, shownFolder, useDocs } from "./features/notes/notes";
 import { EMPTY_REMINDER_DRAFT, Reminders } from "./features/reminders/RemindersView";
@@ -20,7 +21,7 @@ import { useOpenRequest } from "./lib/openRequest";
 import { useEscape } from "./components/useEscape";
 import { useScreens } from "./components/useScreens";
 
-const TAB_ORDER: Tab[] = ["today", "notes", "reminders", "assistant", "cleanup"];
+const TAB_ORDER: Tab[] = ["today", "notes", "reminders", "assistant", "map", "cleanup"];
 import type { Store } from "./sync/db";
 import { getStore, useSync } from "./sync/useSync";
 import "./styles/screens.css";
@@ -105,6 +106,12 @@ export default function App() {
     go(isAssistant(path) ? { tab: "assistant", open: path } : { tab: "notes", folder: folderOf(path), open: path });
   }
 
+  /** The map hears of a new note before the next sync brings it here. */
+  function openFromMap(path: string) {
+    if (!docs.some((d) => d.path === path)) syncNow()
+    openNote(path)
+  }
+
   function openLink(target: string) {
     const name = target.split(/[#|]/)[0].trim();
     const hit = docs.find((d) => stem(d.path).toLowerCase() === name.toLowerCase());
@@ -166,6 +173,8 @@ export default function App() {
             />
           ) : tab === "assistant" ? (
             <Assistant docs={docs} store={store} open={open} setOpen={setOpen} onOpenLink={openLink} onOpen={openNote} />
+          ) : tab === "map" ? (
+            <MapView onOpen={openFromMap} />
           ) : (
             <Cleanup docs={docs} onOpen={openNote} onChanged={sync.syncNow} />
           )}

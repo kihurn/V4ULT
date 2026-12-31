@@ -280,3 +280,32 @@ export async function dismissTimer(id: string): Promise<void> {
 export async function undo(change: string): Promise<void> {
   await request('undo', 'POST', { change })
 }
+
+export type AccessRow = {
+  id: number
+  /** Epoch seconds. */
+  at: number
+  kind: 'read' | 'write' | 'delete'
+  tool: string
+  client: string
+  project: string
+  paths: string[]
+}
+/** `notes` and `links` (index pairs into `notes`) are null when the caller's version is still the hub's. */
+export type MapAnswer = {
+  version: string
+  notes: string[] | null
+  links: [number, number][] | null
+  last: number
+  access: AccessRow[]
+}
+
+/** With `wait`, the reply is held until the version differs or there are access rows newer than `after`. */
+export function getMap(version?: string, after?: number, wait?: number, cancel?: AbortSignal) {
+  const params = new URLSearchParams()
+  if (version !== undefined) params.set('version', version)
+  if (after !== undefined) params.set('after', String(after))
+  if (wait) params.set('wait', String(wait))
+  const query = params.size ? `?${params}` : ''
+  return json<MapAnswer>(request(`map${query}`, 'GET', undefined, TIMEOUT_MS + (wait ?? 0) * 1000, cancel))
+}

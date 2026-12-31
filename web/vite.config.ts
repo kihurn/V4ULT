@@ -51,7 +51,8 @@ export default defineConfig({
         clientsClaim: true,
         globPatterns: ['**/*.{js,css,html,png,json}'],
         // background.png: unused, 660 kB. push-sw.js: the worker stores its imported scripts itself.
-        globIgnores: ['background.png', 'push-sw.js'],
+        // scene: the 3D map's chunk, large and only fetched when the map is opened.
+        globIgnores: ['background.png', 'push-sw.js', 'assets/scene-*.js'],
         importScripts: [`/push-sw.js?v=${pushSw}`],
         navigateFallbackDenylist: [/^\/app\//],
         // Inter, so the installed app looks the same offline.
