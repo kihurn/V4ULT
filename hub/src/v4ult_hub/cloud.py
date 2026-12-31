@@ -1,0 +1,311 @@
+"""Organise by plan with a hosted chat model (NVIDIA's API), with private details hidden first.
+
+``CloudPlanner`` stands where the local ``Labeller`` does in ``plan.ask``. It hides what it is
+given itself, right before sending, so there is no way to send a note's words unhidden. The
+answer comes back with placeholders, is cached that way, and is restored on the way out.
+
+Hiding goes by patterns and by the names the vault knows. An unknown name in ordinary text is
+not recognised and goes out as it is.
+"""
+
+import hashlib
+import json
+import logging
+import re
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+import requests
+
+from v4ult_hub.lexicon import replace_file
+from v4ult_hub.notes import parse_note
+from v4ult_hub.vault_layout import MEMORY_FOLDERS, PROFILE
+
+log = logging.getLogger(__name__)
+
+_PLACEHOLDER = re.compile(r"\[(?:person|email|phone|number|address|secret) \d+\]", re.IGNORECASE)
+# A placeholder as a model may hand it back, brackets or not.
+LEFTOVER = re.compile(r"\b(?:person|email|phone|number|address|secret)[ _]\d+\b", re.IGNORECASE)
+
+# No pattern may use \s: a match must never run across the lines of a message.
+_LABELLED = re.compile(
+    r"(?im)(?:^|\|)[ \t]*(?:TITLE:[ \t]*)?(?:(?:[-*+>]|#{1,6}|\d{1,3}[.)]|\[[ x]\])[ \t]*)*"
+    r"(?:\*\*|__)?[ \t]*"
+    r"(?P<label>student[ \t]+name|name|student[ \t]+id|id[ \t]+no\.?|matric[ \t]+no\.?|lecturer"
+    r"|tutor|prepared[ \t]+by|submitted[ \t]+by|group[ \t]+members|address)"
+    r"[ \t]*(?:\*\*|__)?[ \t]*(?::|\||[ \t]-(?=[ \t]))[ \t]*(?:\*\*|__)?[ \t]*"
+    r"(?P<value>[^\n]*?)[ \t|*_]*$"
+)
+_SECRET = re.compile(
+    r"(?i)(?<![a-z])(?:password|passwd|pwd|passcode|pin|token|secret|api[ _-]?key)s?"
+    r"(?![a-z])[\"'*_]*[ \t]*"
+    # After ":" or "=" the rest of the line (a passphrase has spaces); after "is" one word.
+    r"(?:(?:[:=]|\|)[ \t*\"']*(?P<line>[^\n]*[^ \t\n*\"'|.,;])"
+    r"|\bis\b[ \t*\"']*(?P<word>[^ \t\n\"']*[^ \t\n\"'.,;*]))"
+)
+_URL_LOGIN = re.compile(r"://([^/ \t\n:@]+:[^/ \t\n@]+)@")
+_KEY_PREFIX = re.compile(r"\b(?:sk-|ghp_|nvapi-|AKIA)[A-Za-z0-9_-]{4,}")
+_TOKEN = re.compile(r"(?<![\w+/=-])(?=[\w+/=-]*[A-Za-z])(?=[\w+/=-]*\d)[A-Za-z0-9_+/=-]{20,}")
+_EMAIL = re.compile(r"[\w.+%-]+@[\w-]+(?:\.[\w-]+)+")
+_PHONE = re.compile(
+    r"\+\d{1,3}[ -]?\(\d{1,4}\)[ -]?\d{3,4}[ -]?\d{3,4}"
+    r"|\(0\d{1,3}\)[ -]?\d{3,4}[ -]?\d{3,4}"
+    r"|(?<![\d.])0\d{1,2}\.\d{3,4}\.\d{4}(?![\d.])"
+)
+_IC = re.compile(r"(?<!\d)\d{6}-?\d{2}-?\d{4}(?!\d)")
+_DIGITS = re.compile(r"\+?\d(?:[ -]?\d){6,}")
+# Blanked before looking for runs of digits: normal in networking and study notes.
+_NOT_A_NUMBER = re.compile(
+    r"(?<![\d-])(?:\d{4}-\d\d?-\d\d?|\d\d?-\d\d?-\d{4}|(?:19|20)\d\d-(?:19|20)\d\d)(?![\d-])"
+    r"|(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?:/\d{1,2})?(?![\d.])"
+)
+_STREET = re.compile(
+    r"(?i:(?:(?:\bNo\.?[ \t]*)?\b\d+[A-Za-z]?(?:[-/]\d+)?[ \t]*,[ \t]*)?"
+    r"\b(?:Jalan|Jln\.?|Lorong)[ \t]+[^,\n;|]+)"
+    r"|\b\d{1,5}[A-Za-z]?,?[ \t]+(?:[A-Z][\w'.-]*[ \t]+){1,4}(?i:Street|Road|Avenue)\b"
+)
+
+_MY_NAME = re.compile(
+    r"(?i)\bmy (?:full |github )?(?:user)?name is[ \t]+(.+?)"
+    r"(?=(?<!\b\w)\.(?:[ \t]|$)|[,;(]|[ \t]+and[ \t]|$)",
+    re.MULTILINE,
+)
+_I_LIVE = re.compile(r"(?i)\bI live at[ \t]+(.+?)[ \t.]*$", re.MULTILINE)
+
+_PEOPLE = next(folder for kind, folder in MEMORY_FOLDERS.items() if kind.value == "person")
+
+
+def _whole(value: str) -> re.Pattern:
+    """``value`` as whole words, any case; an underscore ends a word."""
+    body = r"[ \t]+".join(re.escape(word) for word in value.split())
+    left = r"(?<![^\W_])" if value[:1].isalnum() else ""
+    right = r"(?![^\W_])" if value[-1:].isalnum() else ""
+    return re.compile(left + body + right, re.IGNORECASE)
+
+
+class Hider:
+    """Swaps private details for placeholders and back. One per organise request: it reads the
+    vault when made, and a file it cannot read raises, so that nothing is sent."""
+
+    def __init__(self, vault: Path) -> None:
+        self._known: list[tuple[re.Pattern, str]] = []  # (pattern, kind)
+        self._hidden: dict[str, str] = {}  # value -> placeholder
+        self._values: dict[str, str] = {}  # placeholder -> value
+        names: set[str] = set()
+        for path in sorted((vault / _PEOPLE).rglob("*.md")):
+            note = parse_note(path.name, path.read_text(encoding="utf-8"))
+            names |= {path.stem, *note.aliases}
+        address: set[str] = set()
+        profile = vault / PROFILE
+        if profile.exists():
+            text = profile.read_text(encoding="utf-8").replace("*", "")
+            names |= {found[1] for found in _MY_NAME.finditer(text)}
+            for found in _I_LIVE.finditer(text):
+                address |= {p.strip() for p in re.split(r"[,;]", found[1]) if len(p.strip()) >= 5}
+        for name in list(names):
+            words = re.findall(r"[^\W\d_]+", name)
+            if len(words) > 1:
+                names.add(" ".join(words))
+                names |= {word for word in words if len(word) >= 3}
+        for kind, values in (("address", address), ("person", names)):
+            for value in sorted(values, key=len, reverse=True):
+                if len(value.strip()) >= 2:
+                    self._known.append((_whole(value.strip()), kind))
+
+    def _spans(self, text: str) -> list[tuple[int, int, str]]:
+        spans: list[tuple[int, int, str]] = []
+
+        def add(pattern: re.Pattern, kind: str, within: str = text) -> None:
+            spans.extend((m.start(), m.end(), kind) for m in pattern.finditer(within))
+
+        for found in _LABELLED.finditer(text):
+            label = found["label"].casefold()
+            kind = "address" if label == "address" else "person"
+            if "id" in label.split() or label.startswith(("id", "matric")):
+                kind = "number"
+            spans.append((*found.span("value"), kind))
+        for found in _SECRET.finditer(text):
+            spans.append((*found.span("line" if found["line"] else "word"), "secret"))
+        spans.extend((*found.span(1), "secret") for found in _URL_LOGIN.finditer(text))
+        add(_KEY_PREFIX, "secret")
+        add(_TOKEN, "secret")
+        add(_STREET, "address")
+        add(_EMAIL, "email")
+        add(_PHONE, "phone")
+        add(_IC, "number")
+        blanked = _NOT_A_NUMBER.sub(lambda m: "x" * len(m[0]), text)
+        for found in _DIGITS.finditer(blanked):
+            kind = "phone" if found[0].startswith(("+", "0")) else "number"
+            spans.append((found.start(), found.end(), kind))
+        for pattern, kind in self._known:
+            add(pattern, kind)
+        # A value already hidden once (a labelled name, a password) is hidden wherever it is.
+        for value, placeholder in self._hidden.items():
+            if len(value) >= 4:
+                add(_whole(value), placeholder[1:].split()[0])
+        return spans
+
+    def hide(self, text: str) -> str:
+        # Again until nothing changes: a value found once (a labelled name) may stand elsewhere.
+        while (hidden := self._hide_once(text)) != text:
+            text = hidden
+        return text
+
+    def _hide_once(self, text: str) -> str:
+        done = [m.span() for m in _PLACEHOLDER.finditer(text)]
+        merged: list[list] = []  # [start, end, kind], overlaps joined
+        for start, end, kind in sorted(self._spans(text), key=lambda s: (s[0], -s[1])):
+            if merged and start < merged[-1][1]:
+                merged[-1][1] = max(merged[-1][1], end)
+            else:
+                merged.append([start, end, kind])
+        out, at = [], 0
+        for start, end, kind in merged:
+            # What is a placeholder already stays; only the text around it is hidden.
+            for skip_from, skip_to in [
+                *(d for d in done if d[1] > start and d[0] < end),
+                (end, end),
+            ]:
+                piece = text[start : max(start, skip_from)]
+                value = piece.strip()
+                if any(c.isalnum() for c in value):
+                    lead = start + len(piece) - len(piece.lstrip())
+                    out += [text[at:lead], self._placeholder(value, kind)]
+                    at = lead + len(value)
+                start = max(start, skip_to)
+        return "".join(out) + text[at:]
+
+    def _placeholder(self, value: str, kind: str) -> str:
+        if value not in self._hidden:
+            count = 1 + sum(p.startswith(f"[{kind} ") for p in self._values)
+            self._hidden[value] = f"[{kind} {count}]"
+            self._values[self._hidden[value]] = value
+        return self._hidden[value]
+
+    def restore(self, text: str) -> str:
+        return _PLACEHOLDER.sub(lambda m: self._values.get(m[0].lower(), m[0]), text)
+
+
+def _each_string(value: object, change: Callable[[str], str]) -> object:
+    if isinstance(value, str):
+        return change(value)
+    if isinstance(value, list):
+        return [_each_string(item, change) for item in value]
+    if isinstance(value, dict):
+        return {key: _each_string(item, change) for key, item in value.items()}
+    return value
+
+
+_CACHE_LOCK = threading.Lock()
+_CACHE_ENTRIES = 2_000
+
+
+class CloudPlanner:
+    """``ask_json`` and ``deadline`` as ``plan.ask`` calls them on a ``Labeller``."""
+
+    def __init__(
+        self,
+        url: str,
+        key: str,
+        model: str,
+        hider: Hider,
+        data_dir: Path,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._url = url.rstrip("/") + "/chat/completions"
+        self._key, self._model, self._clock = key, model, clock
+        self.hider = hider
+        self._store = data_dir / "format" / "cloud-plans.json"
+
+    def deadline(self, budget_s: float) -> float:
+        return self._clock() + budget_s
+
+    def ask_json(
+        self,
+        version: str,
+        system: str,
+        user: str,
+        schema: dict,
+        *,
+        num_ctx: int,
+        num_predict: int,
+        deadline: float,
+    ) -> dict | None:
+        """One whole answer shaped by ``schema``, or None. ``num_ctx`` is the local model's."""
+        user = self.hider.hide(user)
+        asked = json.dumps([self._url, self._model, version, system, schema, user])
+        digest = hashlib.sha256(asked.encode()).hexdigest()
+        cached = self._read().get(digest)
+        if isinstance(cached, dict):
+            return _each_string(cached, self.hider.restore)
+        left = deadline - self._clock()
+        if left <= 1:
+            return None
+        body = {
+            "model": self._model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            "temperature": 0,
+            "seed": 1,
+            "max_tokens": num_predict + 1000,
+            "stream": False,
+            "chat_template_kwargs": {"enable_thinking": False},
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": "plan", "strict": True, "schema": schema},
+            },
+        }
+        # Errors are logged by type only: their text can quote the key.
+        try:
+            with requests.Session() as session:
+                session.trust_env = False  # a netrc entry would replace the key
+                reply = session.post(
+                    self._url,
+                    json=body,
+                    headers={"Authorization": f"Bearer {self._key}"},
+                    timeout=(3, left),
+                    allow_redirects=False,
+                )
+            if reply.status_code != 200:
+                log.warning("cloud model refused: HTTP %d", reply.status_code)
+                return None
+            choice = reply.json()["choices"][0]
+            if choice.get("finish_reason") != "stop":
+                log.warning("cloud model did not finish its answer")
+                return None
+            found = json.loads(choice["message"]["content"])
+        except requests.RequestException as error:
+            log.warning("cloud model unavailable: %s", type(error).__name__)
+            return None
+        except (ValueError, LookupError, TypeError, AttributeError, RecursionError) as error:
+            log.warning("cloud model gave an unusable answer: %s", type(error).__name__)
+            return None
+        if not isinstance(found, dict):
+            log.warning("cloud model gave an unusable answer: not an object")
+            return None
+        self._save(digest, found)
+        return _each_string(found, self.hider.restore)
+
+    def _read(self) -> dict:
+        try:
+            found = json.loads(self._store.read_bytes())
+            return found if isinstance(found, dict) else {}
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError):
+            log.warning("ignoring the unreadable cloud cache")
+            return {}
+
+    def _save(self, digest: str, answer: dict) -> None:
+        with _CACHE_LOCK:
+            cache = self._read() | {digest: answer}
+            try:
+                replace_file(
+                    self._store, json.dumps(dict(list(cache.items())[-_CACHE_ENTRIES:])).encode()
+                )
+            except OSError:
+                log.warning("could not save the cloud cache")
