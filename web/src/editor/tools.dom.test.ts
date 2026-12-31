@@ -264,6 +264,7 @@ describe('the formatting bar', () => {
     ['Bold', 'say **hi** now'],
     ['Italic', 'say *hi* now'],
     ['Strikethrough', 'say ~~hi~~ now'],
+    ['Underline', 'say ++hi++ now'],
     ['Code', 'say `hi` now'],
     ['Link', 'say [hi]() now'],
     ['Heading', '# say hi now'],
@@ -280,7 +281,7 @@ describe('the formatting bar', () => {
     expect(note()).toBe('T\r\nsay hi now')
   })
 
-  it.each(['Bold', 'Italic', 'Strikethrough', 'Code', 'Link', 'Bullet list', 'Numbered list', 'Quote', 'Checklist'])('%s twice is off', (label) => {
+  it.each(['Bold', 'Italic', 'Strikethrough', 'Underline', 'Code', 'Link', 'Bullet list', 'Numbered list', 'Quote', 'Checklist'])('%s twice is off', (label) => {
     render('T\nsay hi now')
     select('hi', 0, 2)
     click(label)
