@@ -498,6 +498,20 @@ def test_ask_sends_only_open_notes_and_names_the_others(tmp_path, vault, server)
     assert got["private"] and "never sent" in got["text"]
 
 
+def test_private_notes_do_not_crowd_out_the_ones_that_may_be_sent(tmp_path, vault, server):
+    core, api = app_for(tmp_path, vault, server)
+    (vault / "preferences").mkdir()
+    (vault / "Notes").mkdir()
+    for i in range(9):
+        (vault / f"preferences/p{i}.md").write_text("oolong tea oolong tea\n", encoding="utf-8")
+    (vault / "Notes/Day.md").write_text("bought " * 60 + "oolong tea\n", encoding="utf-8")
+    core.indexer.sync()
+    server.raw = reply({"answer": "Yes.", "sources": [0]})
+    got = api.post("/app/v1/ask", json={"question": "oolong tea"}).json()
+    assert (got["used_model"], got["sources"]) == (True, ["Notes/Day.md"])
+    assert 0 < len(got["private"]) <= 5
+
+
 def test_ask_without_nvidia_lists_the_notes(tmp_path, vault, server):
     core, api = app_for(tmp_path, vault, server)
     (vault / "Notes").mkdir()

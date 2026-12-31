@@ -26,6 +26,7 @@ log = logging.getLogger(__name__)
 # meaning-only hit needs this; a keyword hit always counts. The dashboard and MCP both ask with it.
 MAX_VEC_DISTANCE = 0.80
 HITS = 6
+WIDE_HITS = 30  # looked through for the hosted model, which may not see the private ones
 FALLBACK_HITS = 3
 PROFILE_FOLDER = PROFILE.split("/")[0]
 PROFILE_HITS = 3  # the best of me/ for a question about the user, not the whole file
@@ -77,22 +78,27 @@ def answer(
     profile: Callable[[str], list] = lambda q: [],
 ) -> Answer:
     """``search`` and ``profile`` give hits with ``note_path`` and ``text``: ``profile`` the best of me/."""
-    hits = [(h.note_path, h.text) for h in search(question)[:HITS]]
-    if _ME.search(question) or _I.search(question):
-        # Last, so the hits keep their numbers.
-        hits += [
-            (h.note_path, h.text) for h in profile(question) if (h.note_path, h.text) not in hits
-        ]
+    hits = [(h.note_path, h.text) for h in search(question)]
     private: list[str] = []
     hide = str
     if isinstance(labeller, CloudPlanner):
+        # Before the cut: private notes must not take the places of the ones that may be sent.
+        top = {path for path, _ in hits[:HITS]}
         sent = {path: labeller.hider.allows(path) for path in _unique([p for p, _ in hits])}
-        private = [path for path, allowed in sent.items() if not allowed and "/" in path]
-        private = private[:PRIVATE_SHOWN]  # a root file is the vault's own guide, not a note
+        # A root file is the vault's own guide, not a note.
+        private = [p for p, allowed in sent.items() if not allowed and p in top and "/" in p]
         hits = [(path, text) for path, text in hits if sent[path]]
         hide = labeller.hide  # before the cut, which could go through a number
-        for _, text in hits:
-            hide(text)  # a name one note labels is hidden in the others too
+    hits = hits[:HITS]
+    if _ME.search(question) or _I.search(question):
+        about_me = [(h.note_path, h.text) for h in profile(question)]
+        if isinstance(labeller, CloudPlanner):
+            private = _unique([path for path, _ in about_me] + private)  # me/ is never sent
+        else:  # last, so the hits keep their numbers
+            hits += [hit for hit in about_me if hit not in hits]
+    private = private[:PRIVATE_SHOWN]
+    for _, text in hits:
+        hide(text)  # a name one note labels is hidden in the others too
     fallback = Answer(
         text=FALLBACK_TEXT if hits else PRIVATE_TEXT if private else NO_MATCH_TEXT,
         sources=_unique([p for p, _ in hits])[:FALLBACK_HITS],
@@ -150,7 +156,7 @@ def ask_notes(core: "HubCore", question: str, max_distance: float | None = None)
             core.store,
             core.embedder,
             q,
-            HITS,
+            HITS if core.cloud is None else WIDE_HITS,
             None,
             None,
             False,
